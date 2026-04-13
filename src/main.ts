@@ -49,18 +49,21 @@ interface SimRunner {
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const overlay = document.getElementById('overlay') as HTMLCanvasElement;
 const hint = document.getElementById('hint') as HTMLSpanElement;
+const deviceGravityBtn = document.getElementById('btn-device-gravity') as HTMLButtonElement;
+const tiltIndicator = document.getElementById('tilt-indicator') as HTMLDivElement;
 const playBtn = document.getElementById('btn-play') as HTMLButtonElement;
 const stepBtn = document.getElementById('btn-step') as HTMLButtonElement;
 const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
 const resetParticlesBtn = document.getElementById('btn-reset-particles') as HTMLButtonElement;
 const resetWallsBtn = document.getElementById('btn-reset-walls') as HTMLButtonElement;
 const resetAllBtn = document.getElementById('btn-reset-all') as HTMLButtonElement;
+const topToggleBtn = document.getElementById('top-toggle') as HTMLButtonElement;
 const panelToggleBtn = document.getElementById('panel-toggle') as HTMLButtonElement;
 const uiRoot = document.getElementById('controls') as HTMLDivElement;
 const octx = overlay.getContext('2d')!;
 
 const params: Params = {
-  particleShape: 'ellipse',
+  particleShape: 'sphere',
   kn: 5e6,
   kt: 5e6,
   e: 0.35,
@@ -69,9 +72,9 @@ const params: Params = {
   ew: 0.35,
   mu: 0.42,
   muw: 0.1,
-  g: 980,
+  g: 1500,
   gx: 0,
-  gy: 980,
+  gy: 1500,
   damp: 0.45,
   dt: 1 / 240,
   substeps: 4,
@@ -119,7 +122,7 @@ const uiState: UIState = {
   maxSpeed: params.maxSpeed,
   wallRadius: params.wallRadius,
   spawnCount: 50,
-  radius: 12,
+  radius: 20,
   radiusJitter: 0.1,
   filled: true,
   fill: '#173f14',
@@ -158,6 +161,7 @@ let fps = 60;
 let lastFrameTime = performance.now();
 let paused = false;
 let panelHidden = false;
+let topControlsHidden = false;
 let selectionMode: SelectionMode = 'none';
 let nextWallGroupId = 1;
 const wallMotions = new Map<number, WallMotionConfig>();
@@ -172,6 +176,7 @@ syncDeviceGravityUI();
 seedParticles(180);
 setTool('gen');
 syncPanelToggle();
+syncTopControlsToggle();
 
 playBtn.onclick = () => {
   paused = !paused;
@@ -216,6 +221,15 @@ resetAllBtn.onclick = () => {
 panelToggleBtn.onclick = () => {
   panelHidden = !panelHidden;
   syncPanelToggle();
+};
+
+topToggleBtn.onclick = () => {
+  topControlsHidden = !topControlsHidden;
+  syncTopControlsToggle();
+};
+
+deviceGravityBtn.onclick = () => {
+  void toggleDeviceGravity();
 };
 
 for (const button of Array.from(document.querySelectorAll('#toolbar .btn')) as HTMLButtonElement[]) {
@@ -653,7 +667,31 @@ async function toggleDeviceGravity() {
 }
 
 function syncDeviceGravityUI() {
-  ui.setDeviceGravityStatus(deviceGravity.status());
+  const status = deviceGravity.status();
+  ui.setDeviceGravityStatus(status);
+
+  if (!status.supported) {
+    deviceGravityBtn.textContent = 'Tilt N/A';
+    deviceGravityBtn.disabled = true;
+    tiltIndicator.textContent = 'Tilt Unavailable';
+    tiltIndicator.className = 'status-pill error';
+    return;
+  }
+
+  deviceGravityBtn.disabled = false;
+  if (status.active) {
+    deviceGravityBtn.textContent = 'Disable Tilt';
+    tiltIndicator.textContent = 'Tilt Active';
+    tiltIndicator.className = 'status-pill active';
+  } else if (uiState.gravityControlMode === 'device') {
+    deviceGravityBtn.textContent = status.permission === 'denied' ? 'Retry Tilt' : 'Enable Tilt';
+    tiltIndicator.textContent = status.permission === 'denied' ? 'Tilt Blocked' : 'Tilt Waiting';
+    tiltIndicator.className = `status-pill ${status.permission === 'denied' ? 'error' : 'pending'}`;
+  } else {
+    deviceGravityBtn.textContent = 'Enable Tilt';
+    tiltIndicator.textContent = 'Tilt Off';
+    tiltIndicator.className = 'status-pill';
+  }
 }
 
 async function ensureDeviceGravityActive() {
@@ -1438,6 +1476,13 @@ function syncPanelToggle() {
   panelToggleBtn.textContent = panelHidden ? '>' : '<';
   panelToggleBtn.setAttribute('aria-expanded', panelHidden ? 'false' : 'true');
   panelToggleBtn.title = panelHidden ? 'Show controls panel' : 'Hide controls panel';
+}
+
+function syncTopControlsToggle() {
+  document.body.classList.toggle('top-hidden', topControlsHidden);
+  topToggleBtn.textContent = topControlsHidden ? 'v' : '^';
+  topToggleBtn.setAttribute('aria-expanded', topControlsHidden ? 'false' : 'true');
+  topToggleBtn.title = topControlsHidden ? 'Show top controls' : 'Hide top controls';
 }
 
 function setTool(tool: Tool) {

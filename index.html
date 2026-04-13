@@ -19,35 +19,41 @@
       min-width: 320px;
     }
 
-    #topbar,
-    #toolbar,
+    #top-controls,
     #controls {
       position: fixed;
       left: 12px;
       z-index: 10;
     }
 
-    #topbar {
+    #top-controls {
       top: 10px;
+      width: min(720px, calc(100vw - 24px));
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: transform 180ms ease, opacity 180ms ease;
+      transform-origin: top left;
+    }
+
+    #top-controls-main {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    #topbar,
+    #toolbar {
       display: flex;
       flex-wrap: wrap;
       gap: 4px;
       align-items: center;
-      width: min(620px, calc(100vw - 24px));
-      justify-content: flex-start;
-    }
-
-    #toolbar {
-      top: 42px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      width: min(620px, calc(100vw - 24px));
+      width: 100%;
       justify-content: flex-start;
     }
 
     #controls {
-      top: 78px;
+      top: 114px;
       max-height: calc(100vh - 90px);
       overflow: auto;
       width: min(340px, calc(100vw - 24px));
@@ -57,7 +63,7 @@
 
     #panel-toggle {
       position: fixed;
-      top: 84px;
+      top: 120px;
       left: calc(min(340px, calc(100vw - 24px)) + 18px);
       z-index: 11;
       width: 22px;
@@ -65,6 +71,16 @@
       padding: 6px 3px;
       border-radius: 0 12px 12px 0;
       transition: left 180ms ease, background 120ms ease, border-color 120ms ease;
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    #top-toggle {
+      align-self: flex-start;
+      width: 30px;
+      min-height: 26px;
+      padding: 2px 4px;
+      border-radius: 0 0 10px 10px;
       font-size: 14px;
       line-height: 1;
     }
@@ -79,6 +95,16 @@
       left: 0;
     }
 
+    body.top-hidden #top-controls {
+      transform: translateY(calc(-100% + 26px));
+      opacity: 0.94;
+    }
+
+    body.top-hidden #controls,
+    body.top-hidden #panel-toggle {
+      top: 54px;
+    }
+
     .btn {
       appearance: none;
       display: inline-flex;
@@ -87,13 +113,15 @@
       border: 1px solid #24465f;
       background: #173247;
       color: #f3f8fb;
-      padding: 5px 8px;
+      min-height: 34px;
+      padding: 7px 10px;
       border-radius: 10px;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
       cursor: pointer;
       text-decoration: none;
       transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+      -webkit-tap-highlight-color: transparent;
     }
 
     .btn:hover {
@@ -296,8 +324,8 @@
     }
 
     .ui-arrow-box svg {
-      width: 90px;
-      height: 90px;
+      width: 96px;
+      height: 96px;
       overflow: visible;
     }
 
@@ -306,6 +334,44 @@
       font-size: 11px;
       color: #afc5d8;
       text-align: center;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 34px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(55, 75, 91, 0.9);
+      background: rgba(12, 20, 27, 0.72);
+      color: #d7e6f3;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .status-pill::before {
+      content: '';
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #7b8794;
+      box-shadow: 0 0 0 2px rgba(123, 135, 148, 0.18);
+    }
+
+    .status-pill.pending::before {
+      background: #ffd166;
+      box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.2);
+    }
+
+    .status-pill.active::before {
+      background: #7cff8b;
+      box-shadow: 0 0 0 4px rgba(124, 255, 139, 0.18);
+    }
+
+    .status-pill.error::before {
+      background: #ff7a7a;
+      box-shadow: 0 0 0 2px rgba(255, 122, 122, 0.18);
     }
 
     .ui-color input[type='color'] {
@@ -355,43 +421,74 @@
     }
 
     @media (max-width: 720px) {
-      #topbar,
-      #toolbar {
+      #top-controls {
         width: calc(100vw - 24px);
-        justify-content: flex-start;
       }
 
       #controls {
         width: min(320px, calc(100vw - 24px));
       }
 
+      #controls,
+      #panel-toggle {
+        top: 148px;
+      }
+
+      body.top-hidden #controls,
+      body.top-hidden #panel-toggle {
+        top: 54px;
+      }
+
       .hint {
         max-width: calc(100vw - 24px);
+      }
+
+      .btn {
+        min-height: 40px;
+        padding: 9px 12px;
+        font-size: 13px;
+      }
+
+      .status-pill {
+        min-height: 40px;
+        font-size: 13px;
+      }
+
+      .ui-actions {
+        flex-wrap: wrap;
       }
     }
   </style>
 </head>
 <body>
-  <div id="topbar">
-    <button class="btn" id="btn-play">Pause</button>
-    <button class="btn secondary" id="btn-step">Step</button>
-    <button class="btn" id="btn-spawn">Spawn Burst</button>
-    <button class="btn secondary" id="btn-reset-particles">Reset Particles</button>
-    <button class="btn secondary" id="btn-reset-walls">Reset Walls</button>
-    <button class="btn secondary" id="btn-reset-all">Reset All</button>
-    <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
-    <span class="hint" id="hint"></span>
-  </div>
+  <div id="top-controls">
+    <div id="top-controls-main">
+      <div id="topbar">
+        <button class="btn secondary" id="btn-device-gravity">Enable Tilt</button>
+        <div class="status-pill" id="tilt-indicator" aria-live="polite">Tilt Off</div>
+        <button class="btn" id="btn-play">Pause</button>
+        <button class="btn secondary" id="btn-step">Step</button>
+        <button class="btn" id="btn-spawn">Spawn Burst</button>
+        <button class="btn secondary" id="btn-reset-particles">Reset Particles</button>
+        <button class="btn secondary" id="btn-reset-walls">Reset Walls</button>
+        <button class="btn secondary" id="btn-reset-all">Reset All</button>
+        <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
+        <span class="hint" id="hint"></span>
+      </div>
 
-  <div id="toolbar">
-    <button class="btn" data-tool="gen">Generator</button>
-    <button class="btn" data-tool="hand">Hand</button>
-    <button class="btn" data-tool="shovel">Shovel</button>
-    <button class="btn" data-tool="pen-line">Line</button>
-    <button class="btn" data-tool="pen-rect">Rect</button>
-    <button class="btn" data-tool="pen-circle">Circle</button>
-    <button class="btn" data-tool="pen-tri">Triangle</button>
-    <button class="btn" data-tool="del-wall">Delete wall</button>
+      <div id="toolbar">
+        <button class="btn" data-tool="gen">Generator</button>
+        <button class="btn" data-tool="hand">Hand</button>
+        <button class="btn" data-tool="shovel">Shovel</button>
+        <button class="btn" data-tool="pen-line">Line</button>
+        <button class="btn" data-tool="pen-rect">Rect</button>
+        <button class="btn" data-tool="pen-circle">Circle</button>
+        <button class="btn" data-tool="pen-tri">Triangle</button>
+        <button class="btn" data-tool="del-wall">Delete wall</button>
+      </div>
+    </div>
+
+    <button class="btn secondary" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main">^</button>
   </div>
 
   <button class="btn secondary" id="panel-toggle" aria-expanded="true" aria-controls="controls">Hide</button>
