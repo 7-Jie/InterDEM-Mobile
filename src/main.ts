@@ -3,7 +3,7 @@ import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { mountUI, type UIDeviceGravityStatus, type UIState } from './ui';
 
-type Tool = 'gen' | 'hand' | 'shovel' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall';
+type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'shovel' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall';
 type WallMotionMode = 'idle' | 'running' | 'paused';
 type GeometryKind = 'line' | 'polygon' | 'circle';
 type SelectionMode = 'none' | 'dynamic-wall' | 'factory' | 'sink';
@@ -50,7 +50,8 @@ const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const overlay = document.getElementById('overlay') as HTMLCanvasElement;
 const hint = document.getElementById('hint') as HTMLSpanElement;
 const deviceGravityBtn = document.getElementById('btn-device-gravity') as HTMLButtonElement;
-const tiltIndicator = document.getElementById('tilt-indicator') as HTMLDivElement;
+const dragSummaryBtn = document.getElementById('btn-drag-summary') as HTMLButtonElement;
+const drawSummaryBtn = document.getElementById('btn-draw-summary') as HTMLButtonElement;
 const playBtn = document.getElementById('btn-play') as HTMLButtonElement;
 const stepBtn = document.getElementById('btn-step') as HTMLButtonElement;
 const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
@@ -193,6 +194,7 @@ spawnBtn.onclick = () => {
 
 resetParticlesBtn.onclick = () => {
   sim.clearParticles();
+  closeMenu('menu-reset');
 };
 
 resetWallsBtn.onclick = () => {
@@ -204,6 +206,7 @@ resetWallsBtn.onclick = () => {
   particleSinks.clear();
   selectedWallGroupId = -1;
   selectionMode = 'none';
+  closeMenu('menu-reset');
 };
 
 resetAllBtn.onclick = () => {
@@ -216,6 +219,7 @@ resetAllBtn.onclick = () => {
   particleSinks.clear();
   selectedWallGroupId = -1;
   selectionMode = 'none';
+  closeMenu('menu-reset');
 };
 
 panelToggleBtn.onclick = () => {
@@ -232,9 +236,20 @@ deviceGravityBtn.onclick = () => {
   void toggleDeviceGravity();
 };
 
-for (const button of Array.from(document.querySelectorAll('#toolbar .btn')) as HTMLButtonElement[]) {
+document.addEventListener('click', (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  for (const menu of Array.from(document.querySelectorAll('.menu-group')) as HTMLDetailsElement[]) {
+    if (!menu.open) continue;
+    if (!menu.contains(target)) menu.open = false;
+  }
+});
+
+for (const button of Array.from(document.querySelectorAll('[data-tool]')) as HTMLButtonElement[]) {
   button.onclick = () => {
     setTool((button.dataset.tool as Tool) || 'gen');
+    const menu = button.closest('details');
+    if (menu instanceof HTMLDetailsElement) menu.open = false;
   };
 }
 
@@ -262,16 +277,21 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  if (currentTool === 'hand') {
+  if (currentTool === 'drag-particle') {
     idx = pickParticle(px, py);
-    if (idx < 0) {
-      const wallIndex = pickWall(px, py);
-      if (wallIndex >= 0) {
-        wallGroupIdx = sim.getWallGroup(wallIndex);
-        selectedWallGroupId = wallGroupIdx;
-      } else {
-        selectedWallGroupId = -1;
-      }
+    wallGroupIdx = -1;
+    return;
+  }
+
+  if (currentTool === 'drag-wall') {
+    idx = -1;
+    const wallIndex = pickWall(px, py);
+    if (wallIndex >= 0) {
+      wallGroupIdx = sim.getWallGroup(wallIndex);
+      selectedWallGroupId = wallGroupIdx;
+    } else {
+      wallGroupIdx = -1;
+      selectedWallGroupId = -1;
     }
     return;
   }
@@ -309,12 +329,12 @@ canvas.addEventListener('pointermove', (e) => {
   if (currentTool === 'gen' && idx >= 0) {
     sim.vx[idx] += (px - lastx) * 5;
     sim.vy[idx] += (py - lasty) * 5;
-  } else if (currentTool === 'hand' && idx >= 0) {
+  } else if (currentTool === 'drag-particle' && idx >= 0) {
     sim.x[idx] = px;
     sim.y[idx] = py;
     sim.vx[idx] = (px - lastx) * 10;
     sim.vy[idx] = (py - lasty) * 10;
-  } else if (currentTool === 'hand' && wallGroupIdx >= 0) {
+  } else if (currentTool === 'drag-wall' && wallGroupIdx >= 0) {
     moveWallGroup(wallGroupIdx, px - lastx, py - lasty);
   } else if (currentTool === 'shovel') {
     const dpr = devicePixelRatio || 1;
@@ -363,7 +383,8 @@ addEventListener('keydown', (e) => {
 
   const toolKeyMap: Record<string, Tool> = {
     g: 'gen',
-    h: 'hand',
+    h: 'drag-particle',
+    w: 'drag-wall',
     s: 'shovel',
     l: 'pen-line',
     r: 'pen-rect',
@@ -673,24 +694,20 @@ function syncDeviceGravityUI() {
   if (!status.supported) {
     deviceGravityBtn.textContent = 'Tilt N/A';
     deviceGravityBtn.disabled = true;
-    tiltIndicator.textContent = 'Tilt Unavailable';
-    tiltIndicator.className = 'status-pill error';
+    deviceGravityBtn.className = 'btn secondary status-btn error';
     return;
   }
 
   deviceGravityBtn.disabled = false;
   if (status.active) {
-    deviceGravityBtn.textContent = 'Disable Tilt';
-    tiltIndicator.textContent = 'Tilt Active';
-    tiltIndicator.className = 'status-pill active';
+    deviceGravityBtn.textContent = 'Tilt Active';
+    deviceGravityBtn.className = 'btn secondary status-btn active';
   } else if (uiState.gravityControlMode === 'device') {
-    deviceGravityBtn.textContent = status.permission === 'denied' ? 'Retry Tilt' : 'Enable Tilt';
-    tiltIndicator.textContent = status.permission === 'denied' ? 'Tilt Blocked' : 'Tilt Waiting';
-    tiltIndicator.className = `status-pill ${status.permission === 'denied' ? 'error' : 'pending'}`;
+    deviceGravityBtn.textContent = status.permission === 'denied' ? 'Tilt Blocked' : 'Tilt Waiting';
+    deviceGravityBtn.className = `btn secondary status-btn ${status.permission === 'denied' ? 'error' : 'pending'}`;
   } else {
-    deviceGravityBtn.textContent = 'Enable Tilt';
-    tiltIndicator.textContent = 'Tilt Off';
-    tiltIndicator.className = 'status-pill';
+    deviceGravityBtn.textContent = 'Tilt Off';
+    deviceGravityBtn.className = 'btn secondary status-btn';
   }
 }
 
@@ -993,7 +1010,7 @@ function drawOverlay() {
 
   if (!pointer.active) return;
 
-  if (currentTool === 'hand') {
+  if (currentTool === 'drag-particle' || currentTool === 'drag-wall') {
     octx.save();
     octx.strokeStyle = '#ffd166';
     octx.lineWidth = Math.max(1, Math.floor(2 * dpr));
@@ -1487,9 +1504,10 @@ function syncTopControlsToggle() {
 
 function setTool(tool: Tool) {
   currentTool = tool;
-  for (const button of Array.from(document.querySelectorAll('#toolbar .btn')) as HTMLButtonElement[]) {
+  for (const button of Array.from(document.querySelectorAll('#toolbar [data-tool]')) as HTMLButtonElement[]) {
     button.classList.toggle('active', button.dataset.tool === tool);
   }
+  syncToolSummaries();
   hint.textContent = '';
 }
 
@@ -1505,7 +1523,8 @@ function longEnough(x0: number, y0: number, x1: number, y1: number) {
 function toolLabel(tool: Tool) {
   const labels: Record<Tool, string> = {
     gen: 'Generator',
-    hand: 'Hand',
+    'drag-particle': 'Drag Particle',
+    'drag-wall': 'Drag Wall',
     shovel: 'Shovel',
     'pen-line': 'Line',
     'pen-rect': 'Rectangle',
@@ -1519,7 +1538,8 @@ function toolLabel(tool: Tool) {
 function toolHint(tool: Tool) {
   const hints: Record<Tool, string> = {
     gen: 'Generator: click to add one particle, drag to throw it.',
-    hand: 'Hand: drag particles directly, or click a generated wall shape to select and move it. Selected walls can be driven from the Wall Motion GUI. Shortcut H.',
+    'drag-particle': 'Drag particle: drag particles directly. Shortcut H.',
+    'drag-wall': 'Drag wall: drag a generated wall shape directly. Shortcut W.',
     shovel: 'Shovel: sweep particles away from the cursor. Shortcut S.',
     'pen-line': 'Line tool: drag to place a wall segment. Shortcut L.',
     'pen-rect': 'Rect tool: drag to place a box. Shortcut R.',
@@ -1528,4 +1548,26 @@ function toolHint(tool: Tool) {
     'del-wall': 'Delete wall: click near a wall segment to remove it. Shortcut X.',
   };
   return `${hints[tool]} Space toggles pause, period steps one frame.`;
+}
+
+function syncToolSummaries() {
+  dragSummaryBtn.textContent = currentTool === 'drag-wall' ? 'Drag: Wall' : 'Drag: Particle';
+  dragSummaryBtn.classList.toggle('active', currentTool === 'drag-particle' || currentTool === 'drag-wall');
+
+  const drawText: Partial<Record<Tool, string>> = {
+    'pen-line': 'Draw: Line',
+    'pen-rect': 'Draw: Rect',
+    'pen-circle': 'Draw: Circle',
+    'pen-tri': 'Draw: Triangle',
+  };
+  drawSummaryBtn.textContent = drawText[currentTool] ?? 'Draw: Line';
+  drawSummaryBtn.classList.toggle(
+    'active',
+    currentTool === 'pen-line' || currentTool === 'pen-rect' || currentTool === 'pen-circle' || currentTool === 'pen-tri',
+  );
+}
+
+function closeMenu(id: string) {
+  const menu = document.getElementById(id);
+  if (menu instanceof HTMLDetailsElement) menu.open = false;
 }

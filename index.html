@@ -147,6 +147,31 @@
       background: #2b3d4a;
     }
 
+    .btn.status-btn::before {
+      content: '';
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      margin-right: 7px;
+      background: #7b8794;
+      box-shadow: 0 0 0 2px rgba(123, 135, 148, 0.18);
+    }
+
+    .btn.status-btn.pending::before {
+      background: #ffd166;
+      box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.2);
+    }
+
+    .btn.status-btn.active::before {
+      background: #7cff8b;
+      box-shadow: 0 0 0 4px rgba(124, 255, 139, 0.18);
+    }
+
+    .btn.status-btn.error::before {
+      background: #ff7a7a;
+      box-shadow: 0 0 0 2px rgba(255, 122, 122, 0.18);
+    }
+
     .btn:disabled {
       opacity: 0.45;
       cursor: not-allowed;
@@ -336,42 +361,42 @@
       text-align: center;
     }
 
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      min-height: 34px;
-      padding: 0 12px;
-      border-radius: 999px;
-      border: 1px solid rgba(55, 75, 91, 0.9);
-      background: rgba(12, 20, 27, 0.72);
-      color: #d7e6f3;
-      font-size: 12px;
-      font-weight: 700;
+    .menu-group {
+      position: relative;
     }
 
-    .status-pill::before {
-      content: '';
-      width: 10px;
-      height: 10px;
-      border-radius: 999px;
-      background: #7b8794;
-      box-shadow: 0 0 0 2px rgba(123, 135, 148, 0.18);
+    .menu-group summary {
+      list-style: none;
     }
 
-    .status-pill.pending::before {
-      background: #ffd166;
-      box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.2);
+    .menu-group summary::-webkit-details-marker {
+      display: none;
     }
 
-    .status-pill.active::before {
-      background: #7cff8b;
-      box-shadow: 0 0 0 4px rgba(124, 255, 139, 0.18);
+    .menu-group[open] > summary.btn {
+      background: #1d4460;
+      border-color: #3d6d8f;
     }
 
-    .status-pill.error::before {
-      background: #ff7a7a;
-      box-shadow: 0 0 0 2px rgba(255, 122, 122, 0.18);
+    .menu-panel {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      min-width: 150px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+      border-radius: 12px;
+      border: 1px solid rgba(55, 75, 91, 0.88);
+      background: rgba(13, 20, 27, 0.96);
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
+      z-index: 20;
+    }
+
+    .menu-panel .btn {
+      width: 100%;
+      justify-content: flex-start;
     }
 
     .ui-color input[type='color'] {
@@ -449,11 +474,6 @@
         font-size: 13px;
       }
 
-      .status-pill {
-        min-height: 40px;
-        font-size: 13px;
-      }
-
       .ui-actions {
         flex-wrap: wrap;
       }
@@ -464,26 +484,41 @@
   <div id="top-controls">
     <div id="top-controls-main">
       <div id="topbar">
-        <button class="btn secondary" id="btn-device-gravity">Enable Tilt</button>
-        <div class="status-pill" id="tilt-indicator" aria-live="polite">Tilt Off</div>
+        <button class="btn secondary status-btn" id="btn-device-gravity" aria-live="polite">Tilt Off</button>
         <button class="btn" id="btn-play">Pause</button>
         <button class="btn secondary" id="btn-step">Step</button>
         <button class="btn" id="btn-spawn">Spawn Burst</button>
-        <button class="btn secondary" id="btn-reset-particles">Reset Particles</button>
-        <button class="btn secondary" id="btn-reset-walls">Reset Walls</button>
-        <button class="btn secondary" id="btn-reset-all">Reset All</button>
+        <details class="menu-group" id="menu-reset">
+          <summary class="btn secondary">Reset</summary>
+          <div class="menu-panel">
+            <button class="btn secondary" id="btn-reset-particles">Reset Particles</button>
+            <button class="btn secondary" id="btn-reset-walls">Reset Walls</button>
+            <button class="btn secondary" id="btn-reset-all">Reset All</button>
+          </div>
+        </details>
         <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
         <span class="hint" id="hint"></span>
       </div>
 
       <div id="toolbar">
         <button class="btn" data-tool="gen">Generator</button>
-        <button class="btn" data-tool="hand">Hand</button>
+        <details class="menu-group" id="menu-drag">
+          <summary class="btn" id="btn-drag-summary">Drag: Particle</summary>
+          <div class="menu-panel">
+            <button class="btn" data-tool="drag-particle">Drag Particle</button>
+            <button class="btn" data-tool="drag-wall">Drag Wall</button>
+          </div>
+        </details>
         <button class="btn" data-tool="shovel">Shovel</button>
-        <button class="btn" data-tool="pen-line">Line</button>
-        <button class="btn" data-tool="pen-rect">Rect</button>
-        <button class="btn" data-tool="pen-circle">Circle</button>
-        <button class="btn" data-tool="pen-tri">Triangle</button>
+        <details class="menu-group" id="menu-draw">
+          <summary class="btn" id="btn-draw-summary">Draw: Line</summary>
+          <div class="menu-panel">
+            <button class="btn" data-tool="pen-line">Line</button>
+            <button class="btn" data-tool="pen-rect">Rect</button>
+            <button class="btn" data-tool="pen-circle">Circle</button>
+            <button class="btn" data-tool="pen-tri">Triangle</button>
+          </div>
+        </details>
         <button class="btn" data-tool="del-wall">Delete wall</button>
       </div>
     </div>
