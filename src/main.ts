@@ -7,7 +7,6 @@ type Tool = 'gen' | 'hand' | 'shovel' | 'pen-line' | 'pen-rect' | 'pen-circle' |
 type WallMotionMode = 'idle' | 'running' | 'paused';
 type GeometryKind = 'line' | 'polygon' | 'circle';
 type SelectionMode = 'none' | 'dynamic-wall' | 'factory' | 'sink';
-type GravityControlMode = 'manual' | 'device';
 type DeviceGravityPermission = UIDeviceGravityStatus['permission'];
 
 interface WallMotionConfig {
@@ -404,6 +403,8 @@ function applyUIToParams() {
 function handleUIChange() {
   if (uiState.gravityControlMode === 'manual') {
     deviceGravity.stop();
+  } else {
+    void ensureDeviceGravityActive();
   }
   applyUIToParams();
   syncDeviceGravityUI();
@@ -429,14 +430,24 @@ function createDeviceGravityController() {
         requestPermission?: () => Promise<'granted' | 'denied'>;
       })
     | undefined;
+  const DeviceMotionCtor = window.DeviceMotionEvent as
+    | (typeof DeviceMotionEvent & {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      })
+    | undefined;
 
   const state = {
-    supported: typeof window !== 'undefined' && typeof DeviceOrientationCtor !== 'undefined',
-    permission: (typeof window !== 'undefined' && typeof DeviceOrientationCtor !== 'undefined'
+    supported:
+      typeof window !== 'undefined' &&
+      (typeof DeviceOrientationCtor !== 'undefined' || typeof DeviceMotionCtor !== 'undefined'),
+    permission: (typeof window !== 'undefined' &&
+    (typeof DeviceOrientationCtor !== 'undefined' || typeof DeviceMotionCtor !== 'undefined')
       ? 'unknown'
       : 'unavailable') as DeviceGravityPermission,
-    listening: false,
+    listeningOrientation: false,
+    listeningMotion: false,
     receiving: false,
+    source: 'none' as 'none' | 'orientation' | 'motion',
   };
 
   const onOrientation = (event: DeviceOrientationEvent) => {
@@ -444,8 +455,27 @@ function createDeviceGravityController() {
     if (typeof event.beta !== 'number' || typeof event.gamma !== 'number') return;
 
     state.receiving = true;
+    state.source = 'orientation';
     state.permission = 'granted';
     const vector = tiltToScreenVector(event.beta, event.gamma);
+    uiState.gravityDirX = vector.x;
+    uiState.gravityDirY = vector.y;
+    applyUIToParams();
+    ui.sync();
+    syncDeviceGravityUI();
+  };
+
+  const onMotion = (event: DeviceMotionEvent) => {
+    if (uiState.gravityControlMode !== 'device') return;
+    if (state.source === 'orientation') return;
+    const ax = event.accelerationIncludingGravity?.x;
+    const ay = event.accelerationIncludingGravity?.y;
+    if (typeof ax !== 'number' || typeof ay !== 'number') return;
+
+    state.receiving = true;
+    state.source = 'motion';
+    state.permission = 'granted';
+    const vector = motionToScreenVector(ax, ay);
     uiState.gravityDirX = vector.x;
     uiState.gravityDirY = vector.y;
     applyUIToParams();
@@ -459,11 +489,20 @@ function createDeviceGravityController() {
         state.permission = 'unavailable';
         return false;
       }
+      const requests: Array<Promise<'granted' | 'denied'>> = [];
       if (typeof DeviceOrientationCtor?.requestPermission === 'function') {
+        requests.push(DeviceOrientationCtor.requestPermission());
+      }
+      if (typeof DeviceMotionCtor?.requestPermission === 'function') {
+        requests.push(DeviceMotionCtor.requestPermission());
+      }
+
+      if (requests.length > 0) {
         try {
-          const result = await DeviceOrientationCtor.requestPermission();
-          state.permission = result === 'granted' ? 'granted' : 'denied';
-          return result === 'granted';
+          const results = await Promise.all(requests);
+          const granted = results.includes('granted');
+          state.permission = granted ? 'granted' : 'denied';
+          return granted;
         } catch (error) {
           console.warn('[DeviceGravity] Permission request failed:', error);
           state.permission = 'denied';
@@ -476,18 +515,30 @@ function createDeviceGravityController() {
     },
 
     start() {
-      if (!state.supported || state.listening) return;
-      window.addEventListener('deviceorientation', onOrientation);
-      state.listening = true;
+      if (!state.supported) return;
+      if (!state.listeningOrientation && typeof DeviceOrientationCtor !== 'undefined') {
+        window.addEventListener('deviceorientation', onOrientation);
+        state.listeningOrientation = true;
+      }
+      if (!state.listeningMotion && typeof DeviceMotionCtor !== 'undefined') {
+        window.addEventListener('devicemotion', onMotion);
+        state.listeningMotion = true;
+      }
       state.receiving = false;
+      state.source = 'none';
     },
 
     stop() {
-      if (state.listening) {
+      if (state.listeningOrientation) {
         window.removeEventListener('deviceorientation', onOrientation);
       }
-      state.listening = false;
+      if (state.listeningMotion) {
+        window.removeEventListener('devicemotion', onMotion);
+      }
+      state.listeningOrientation = false;
+      state.listeningMotion = false;
       state.receiving = false;
+      state.source = 'none';
     },
 
     status(): UIDeviceGravityStatus {
@@ -518,12 +569,22 @@ function createDeviceGravityController() {
         };
       }
 
-      if (state.listening && state.receiving) {
+      if ((state.listeningOrientation || state.listeningMotion) && state.receiving) {
+        const sourceLabel = state.source === 'motion' ? 'motion sensors' : 'device orientation';
         return {
           supported: true,
           active: true,
           permission: state.permission,
-          message: 'Device tilt is driving gravity. Rotate or tilt the phone to change the gravity arrow and particle flow.',
+          message: `Device tilt is driving gravity using ${sourceLabel}. Rotate or tilt the phone to change the gravity arrow and particle flow.`,
+        };
+      }
+
+      if (state.permission === 'granted' && (state.listeningOrientation || state.listeningMotion)) {
+        return {
+          supported: true,
+          active: false,
+          permission: state.permission,
+          message: 'Tilt access is granted, but no sensor data has arrived yet. Move the phone a little, and if nothing happens tap Enable Tilt again.',
         };
       }
 
@@ -540,6 +601,17 @@ function createDeviceGravityController() {
 function tiltToScreenVector(beta: number, gamma: number) {
   const sx = clamp(gamma / 45, -1, 1);
   const sy = clamp(beta / 45, -1, 1);
+  const angle = getScreenAngle();
+
+  if (angle === 90) return { x: -sy, y: sx };
+  if (angle === 180) return { x: -sx, y: -sy };
+  if (angle === 270) return { x: sy, y: -sx };
+  return { x: sx, y: sy };
+}
+
+function motionToScreenVector(ax: number, ay: number) {
+  const sx = clamp(ax / 9.81, -1, 1);
+  const sy = clamp(-ay / 9.81, -1, 1);
   const angle = getScreenAngle();
 
   if (angle === 90) return { x: -sy, y: sx };
@@ -577,19 +649,22 @@ async function toggleDeviceGravity() {
   uiState.gravityControlMode = 'device';
   ui.sync();
   syncDeviceGravityUI();
-
-  const granted = await deviceGravity.ensurePermission();
-  if (!granted) {
-    syncDeviceGravityUI();
-    return;
-  }
-
-  deviceGravity.start();
-  syncDeviceGravityUI();
+  await ensureDeviceGravityActive();
 }
 
 function syncDeviceGravityUI() {
   ui.setDeviceGravityStatus(deviceGravity.status());
+}
+
+async function ensureDeviceGravityActive() {
+  const granted = await deviceGravity.ensurePermission();
+  if (!granted) {
+    syncDeviceGravityUI();
+    return false;
+  }
+  deviceGravity.start();
+  syncDeviceGravityUI();
+  return true;
 }
 
 function clamp(value: number, min: number, max: number) {
