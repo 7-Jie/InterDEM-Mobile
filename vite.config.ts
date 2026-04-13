@@ -1,0 +1,27 @@
+// vite.config.ts
+import { defineConfig } from 'vite'
+import { resolve } from 'node:path'
+
+export default defineConfig({
+  base: '/interDEM-mobile/',     //  required for GitHub Pages
+  server: {
+    host: true                   // optional for LAN access
+  },
+  build: {
+    target: 'es2020',            // optional; fine
+    rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        manual: resolve(__dirname, 'manual.html'),
+      },
+      output: {
+        manualChunks(id) {
+          if (id.includes('/src/sim.ts') || id.includes('/src/grid.ts')) return 'sim';
+          if (id.includes('/src/ui.ts')) return 'ui';
+          if (id.includes('/src/renderer.ts') || id.includes('/src/shaders.ts')) return 'render';
+          if (id.includes('/src/parallel-sim.ts')) return 'parallel';
+        },
+      },
+    },
+  }
+})

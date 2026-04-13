@@ -1,0 +1,52 @@
+// src/grid.ts — simple uniform grid broad phase
+export interface Grid {
+w: number; h: number; // canvas size (px)
+cell: number; // cell size (px)
+cols: number; rows: number;
+head: Int32Array; // head index per cell (linked list)
+next: Int32Array; // next index per particle
+}
+
+
+export function makeGrid(w:number, h:number, cell:number, maxN:number): Grid {
+const cols = Math.ceil(w/cell), rows = Math.ceil(h/cell);
+return { w, h, cell, cols, rows, head: new Int32Array(cols*rows).fill(-1), next: new Int32Array(maxN).fill(-1) };
+}
+
+
+export function rebuild(grid: Grid, x: Float32Array, y: Float32Array, n:number){
+grid.head.fill(-1); grid.next.fill(-1);
+const { cols, rows, cell } = grid;
+for(let i=0;i<n;i++){
+const cx = Math.max(0, Math.min(cols-1, (x[i]/cell)|0));
+const cy = Math.max(0, Math.min(rows-1, (y[i]/cell)|0));
+const h = cy*cols + cx;
+grid.next[i] = grid.head[h];
+grid.head[h] = i;
+}
+}
+
+
+export function forEachNeighborPair(grid: Grid, x:Float32Array, y:Float32Array, cb:(i:number,j:number)=>void){
+const { cols, rows, head, next } = grid;
+for(let cy=0; cy<rows; cy++){
+for(let cx=0; cx<cols; cx++){
+// iterate 3x3 neighborhood blocks
+for(let oy=-1; oy<=1; oy++){
+for(let ox=-1; ox<=1; ox++){
+const nx = cx+ox, ny = cy+oy;
+if(nx<0||ny<0||nx>=cols||ny>=rows) continue;
+let a = head[cy*cols+cx];
+while(a!==-1){
+let b = head[ny*cols+nx];
+while(b!==-1){
+if (a<b) cb(a,b);
+b = next[b];
+}
+a = next[a];
+}
+}
+}
+}
+}
+}

@@ -1,0 +1,280 @@
+import type { ParticleShape } from './sim';
+import { VS, FS } from './shaders';
+
+export class Renderer {
+  gl: WebGL2RenderingContext | null;
+  ctx2d: CanvasRenderingContext2D | null;
+  prog: WebGLProgram | null;
+  vao: WebGLVertexArrayObject | null;
+  uRes: WebGLUniformLocation | null;
+  uFill: WebGLUniformLocation | null;
+  uStroke: WebGLUniformLocation | null;
+  uScale: WebGLUniformLocation | null;
+
+  vbuf: WebGLBuffer | null;
+  ibuf: WebGLBuffer | null;
+  bPos: WebGLBuffer | null;
+  bAB: WebGLBuffer | null;
+  bRot: WebGLBuffer | null;
+
+  verts: number;
+  segs: number;
+
+  constructor(canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext('webgl2');
+    const ctx2d = gl ? null : canvas.getContext('2d');
+    if (!gl && !ctx2d) throw new Error('Rendering unavailable');
+    if (!gl && ctx2d) {
+      console.warn('[Renderer] WebGL2 unavailable, using Canvas2D fallback');
+    }
+
+    this.gl = gl;
+    this.ctx2d = ctx2d;
+    this.vao = null;
+    this.prog = null;
+    this.uRes = null;
+    this.uFill = null;
+    this.uStroke = null;
+    this.uScale = null;
+
+    this.vbuf = null;
+    this.ibuf = null;
+    this.bPos = null;
+    this.bAB = null;
+    this.bRot = null;
+    this.verts = 0;
+    this.segs = 0;
+
+    if (!gl) return;
+
+    this.prog = this.mkProg(VS, FS);
+
+    this.uRes = gl.getUniformLocation(this.prog, 'uRes');
+    this.uFill = gl.getUniformLocation(this.prog, 'uFill');
+    this.uStroke = gl.getUniformLocation(this.prog, 'uStroke');
+    this.uScale = gl.getUniformLocation(this.prog, 'uScale');
+
+    const segs = 500;
+    this.segs = segs;
+    const vs: number[] = [0, 0];
+    for (let k = 0; k <= segs; k++) {
+      const ang = (2 * Math.PI * k) / segs;
+      vs.push(Math.cos(ang), Math.sin(ang));
+    }
+
+    const idx: number[] = [];
+    for (let k = 1; k < segs; k++) idx.push(0, k, k + 1);
+    this.verts = idx.length;
+
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    this.vbuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vs), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    this.ibuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+
+    this.bPos = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    this.bAB = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bAB);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(2, 1);
+    this.bRot = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bRot);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(3, 1);
+    gl.bindVertexArray(null);
+  }
+
+  private mkProg(vsSrc: string, fsSrc: string) {
+    const gl = this.gl!;
+    const vs = gl.createShader(gl.VERTEX_SHADER)!;
+    gl.shaderSource(vs, vsSrc);
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(vs) ?? 'vs compile error');
+    }
+
+    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
+    gl.shaderSource(fs, fsSrc);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(fs) ?? 'fs compile error');
+    }
+
+    const p = gl.createProgram()!;
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fs);
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(p) ?? 'link error');
+    }
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return p;
+  }
+
+  draw(
+    w: number,
+    h: number,
+    x: Float32Array,
+    y: Float32Array,
+    a: Float32Array,
+    b: Float32Array,
+    th: Float32Array,
+    n: number,
+    style?: { filled?: boolean; fill?: string; stroke?: string; strokeW?: number; particleShape?: ParticleShape },
+  ) {
+    const dpr = window.devicePixelRatio || 1;
+    const widthPx = Math.floor(w * dpr);
+    const heightPx = Math.floor(h * dpr);
+
+    if (this.gl) {
+      this.drawWebGL(widthPx, heightPx, x, y, a, b, th, n, style);
+      return;
+    }
+
+    this.drawCanvas2D(widthPx, heightPx, x, y, a, b, th, n, style);
+  }
+
+  private drawWebGL(
+    widthPx: number,
+    heightPx: number,
+    x: Float32Array,
+    y: Float32Array,
+    a: Float32Array,
+    b: Float32Array,
+    th: Float32Array,
+    n: number,
+    style?: { filled?: boolean; fill?: string; stroke?: string; strokeW?: number; particleShape?: ParticleShape },
+  ) {
+    const gl = this.gl!;
+    if (gl.canvas.width !== widthPx || gl.canvas.height !== heightPx) {
+      gl.canvas.width = widthPx;
+      gl.canvas.height = heightPx;
+    }
+    gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+    gl.clearColor(0.05, 0.07, 0.09, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.useProgram(this.prog);
+    gl.uniform2f(this.uRes, gl.canvas.width, gl.canvas.height);
+
+    const filled = style?.filled ?? true;
+    const fillCol = hexToRGBAf(style?.fill ?? '#6aa84f');
+    const strokeCol = hexToRGBAf(style?.stroke ?? '#2e7d32');
+    const strokeW = style?.strokeW ?? 1;
+    const useSpheres = style?.particleShape === 'sphere';
+
+    gl.uniform4f(this.uFill, fillCol[0], fillCol[1], fillCol[2], fillCol[3]);
+    gl.uniform4f(this.uStroke, strokeCol[0], strokeCol[1], strokeCol[2], strokeCol[3]);
+
+    gl.bindVertexArray(this.vao);
+
+    const pos = new Float32Array(n * 2);
+    const ab = new Float32Array(n * 2);
+    const rot = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const radius = Math.sqrt(Math.max(1e-6, a[i] * b[i]));
+      pos[2 * i] = x[i];
+      pos[2 * i + 1] = y[i];
+      ab[2 * i] = useSpheres ? radius : a[i];
+      ab[2 * i + 1] = useSpheres ? radius : b[i];
+      rot[2 * i] = Math.cos(th[i]);
+      rot[2 * i + 1] = Math.sin(th[i]);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos);
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bAB);
+    gl.bufferData(gl.ARRAY_BUFFER, ab, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bRot);
+    gl.bufferData(gl.ARRAY_BUFFER, rot, gl.DYNAMIC_DRAW);
+
+    if (strokeW > 0) {
+      const abStroke = new Float32Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        abStroke[2 * i] = ab[2 * i] + strokeW;
+        abStroke[2 * i + 1] = ab[2 * i + 1] + strokeW;
+      }
+      gl.uniform4f(this.uFill, strokeCol[0], strokeCol[1], strokeCol[2], strokeCol[3]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bAB);
+      gl.bufferData(gl.ARRAY_BUFFER, abStroke, gl.DYNAMIC_DRAW);
+      gl.drawElementsInstanced(gl.TRIANGLES, this.verts, gl.UNSIGNED_SHORT, 0, n);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bAB);
+      gl.bufferData(gl.ARRAY_BUFFER, ab, gl.DYNAMIC_DRAW);
+    }
+
+    if (filled) {
+      gl.uniform4f(this.uFill, fillCol[0], fillCol[1], fillCol[2], fillCol[3]);
+      gl.drawElementsInstanced(gl.TRIANGLES, this.verts, gl.UNSIGNED_SHORT, 0, n);
+    }
+
+    gl.bindVertexArray(null);
+  }
+
+  private drawCanvas2D(
+    widthPx: number,
+    heightPx: number,
+    x: Float32Array,
+    y: Float32Array,
+    a: Float32Array,
+    b: Float32Array,
+    th: Float32Array,
+    n: number,
+    style?: { filled?: boolean; fill?: string; stroke?: string; strokeW?: number; particleShape?: ParticleShape },
+  ) {
+    const ctx = this.ctx2d!;
+    const canvas = ctx.canvas;
+    if (canvas.width !== widthPx || canvas.height !== heightPx) {
+      canvas.width = widthPx;
+      canvas.height = heightPx;
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#0d1217';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const filled = style?.filled ?? true;
+    const fill = style?.fill ?? '#6aa84f';
+    const stroke = style?.stroke ?? '#2e7d32';
+    const strokeW = style?.strokeW ?? 1;
+    const useSpheres = style?.particleShape === 'sphere';
+
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = strokeW;
+
+    for (let i = 0; i < n; i++) {
+      const radius = Math.sqrt(Math.max(1e-6, a[i] * b[i]));
+      const rx = useSpheres ? radius : a[i];
+      const ry = useSpheres ? radius : b[i];
+      ctx.save();
+      ctx.translate(x[i], y[i]);
+      ctx.rotate(th[i]);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      if (filled) ctx.fill();
+      if (strokeW > 0) ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function hexToRGBAf(hex: string, alpha = 1) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  return [r, g, b, alpha] as const;
+}

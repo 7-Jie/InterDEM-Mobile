@@ -1,0 +1,903 @@
+import type { ParticleShape } from './sim';
+
+type MotionMode = 'idle' | 'running' | 'paused';
+
+export interface UIState {
+  particleShape: ParticleShape;
+  gravityControlMode: 'manual' | 'device';
+  wallMotionSpeed: number;
+  wallMotionDirX: number;
+  wallMotionDirY: number;
+  wallRotationSpeed: number;
+  wallRotationDir: 'cw' | 'ccw';
+  factoryRate: number;
+  factorySpeed: number;
+  factoryDirX: number;
+  factoryDirY: number;
+  kn: number;
+  kt: number;
+  knw: number;
+  ktw: number;
+  mu: number;
+  muw: number;
+  e: number;
+  ew: number;
+  g: number;
+  gravityDirX: number;
+  gravityDirY: number;
+  damp: number;
+  rollingDrag: number;
+  dt: number;
+  substeps: number;
+  cell: number;
+  maxSpeed: number;
+  wallRadius: number;
+  spawnCount: number;
+  radius: number;
+  radiusJitter: number;
+  filled: boolean;
+  fill: string;
+  stroke: string;
+  strokeW: number;
+}
+
+export interface UIStats {
+  particles: number;
+  walls: number;
+  contacts: number;
+  workers: string;
+  fps: number;
+  simTime: number;
+  tool: string;
+  selectedWall: string;
+  wallMotion: string;
+}
+
+export interface UIWallMotionStatus {
+  selectedGroup: number;
+  selectionMode: 'none' | 'dynamic-wall' | 'factory' | 'sink';
+  linearMode: MotionMode;
+  rotationMode: MotionMode;
+  factoryMode: MotionMode;
+  sinkMode: MotionMode;
+  canFactory: boolean;
+  canSink: boolean;
+}
+
+export interface UIActions {
+  onWallMotionToggle(): void;
+  onWallRotationToggle(): void;
+  onFactoryToggle(): void;
+  onSinkToggle(): void;
+  onSelectDynamicWall(): void;
+  onSelectFactory(): void;
+  onSelectSink(): void;
+  onDeviceGravityToggle(): void;
+}
+
+export interface UIDeviceGravityStatus {
+  supported: boolean;
+  active: boolean;
+  permission: 'unknown' | 'granted' | 'denied' | 'unavailable';
+  message: string;
+}
+
+export interface UIBindings {
+  setStats(stats: UIStats): void;
+  setWallMotionStatus(status: UIWallMotionStatus): void;
+  setDeviceGravityStatus(status: UIDeviceGravityStatus): void;
+  sync(): void;
+}
+
+export function mountUI(root: HTMLElement, state: UIState, onChange: () => void, actions: UIActions): UIBindings {
+  root.innerHTML = '';
+
+  const syncers: Array<() => void> = [];
+  const statEls = new Map<keyof UIStats, HTMLSpanElement>();
+  let wallMotionStatus: UIWallMotionStatus = {
+    selectedGroup: -1,
+    selectionMode: 'none',
+    linearMode: 'idle',
+    rotationMode: 'idle',
+    factoryMode: 'idle',
+    sinkMode: 'idle',
+    canFactory: false,
+    canSink: false,
+  };
+  let deviceGravityStatus: UIDeviceGravityStatus = {
+    supported: false,
+    active: false,
+    permission: 'unavailable',
+    message: 'Device tilt is unavailable in this browser.',
+  };
+
+  const panel = document.createElement('div');
+  panel.className = 'ui-panel';
+  root.appendChild(panel);
+
+  const title = document.createElement('div');
+  title.className = 'ui-title';
+  title.textContent = 'DEM Controls';
+  panel.appendChild(title);
+
+  const statsSection = makeSection('Status');
+  panel.appendChild(statsSection.wrap);
+  statsSection.body.classList.add('ui-stats-grid');
+  makeStat(statsSection.body, 'Particles', 'particles');
+  makeStat(statsSection.body, 'Walls', 'walls');
+  makeStat(statsSection.body, 'Contacts', 'contacts');
+  makeStat(statsSection.body, 'Workers', 'workers');
+  makeStat(statsSection.body, 'FPS', 'fps');
+  makeStat(statsSection.body, 'Sim time', 'simTime');
+  makeStat(statsSection.body, 'Tool', 'tool');
+  makeStat(statsSection.body, 'Selected wall', 'selectedWall');
+  makeStat(statsSection.body, 'Wall motion', 'wallMotion');
+
+  const contactSection = makeSection('Contact Model');
+  panel.appendChild(contactSection.wrap);
+  mkRange(contactSection.body, 'kn', 1e4, 2e7, 1e4, 'kn', formatCompact);
+  mkRange(contactSection.body, 'kt', 1e4, 2e7, 1e4, 'kt', formatCompact);
+  mkRange(contactSection.body, 'kn wall', 1e4, 2e7, 1e4, 'knw', formatCompact);
+  mkRange(contactSection.body, 'kt wall', 1e4, 2e7, 1e4, 'ktw', formatCompact);
+  mkRange(contactSection.body, 'Restitution', 0.02, 0.95, 0.01, 'e', formatFixed2);
+  mkRange(contactSection.body, 'Restitution wall', 0.02, 0.95, 0.01, 'ew', formatFixed2);
+  mkRange(contactSection.body, 'mu', 0.0, 1.2, 0.01, 'mu', formatFixed2);
+  mkRange(contactSection.body, 'mu wall', 0.0, 1.2, 0.01, 'muw', formatFixed2);
+  mkRange(contactSection.body, 'Damping', 0.0, 4.0, 0.05, 'damp', formatFixed2);
+  mkRange(contactSection.body, 'Rolling drag', 0.0, 2.0, 0.02, 'rollingDrag', formatFixed2);
+  mkRange(contactSection.body, 'Wall radius', 0, 12, 0.5, 'wallRadius', formatFixed1);
+
+  const steppingSection = makeSection('Stepping');
+  panel.appendChild(steppingSection.wrap);
+  mkRange(steppingSection.body, 'dt', 1 / 720, 1 / 60, 1 / 720, 'dt', formatMilliseconds);
+  mkRange(steppingSection.body, 'Substeps', 1, 12, 1, 'substeps', formatInteger);
+  mkRange(steppingSection.body, 'Cell size', 16, 96, 1, 'cell', formatInteger);
+  mkRange(steppingSection.body, 'Max speed', 200, 4000, 50, 'maxSpeed', formatInteger);
+
+  const environmentSection = makeSection('Environment');
+  panel.appendChild(environmentSection.wrap);
+  mkSelect(environmentSection.body, 'Particle shape', 'particleShape', [
+    { label: 'Ellipse', value: 'ellipse' },
+    { label: 'Sphere', value: 'sphere' },
+  ]);
+  mkRangeWithNumber(environmentSection.body, 'g', 0, 2000, 10, 'g', formatInteger);
+  mkSelect(environmentSection.body, 'Gravity source', 'gravityControlMode', [
+    { label: 'Manual', value: 'manual' },
+    { label: 'Device tilt', value: 'device' },
+  ]);
+  mkVectorEditor(environmentSection.body, {
+    label: 'Gravity direction',
+    xKey: 'gravityDirX',
+    yKey: 'gravityDirY',
+    zeroText: 'Enter a non-zero vector to define gravity direction.',
+    unitPrefix: 'Gravity unit direction',
+  });
+
+  const deviceGravityRow = document.createElement('div');
+  deviceGravityRow.className = 'ui-actions';
+  environmentSection.body.appendChild(deviceGravityRow);
+
+  const deviceGravityBtn = document.createElement('button');
+  deviceGravityBtn.type = 'button';
+  deviceGravityBtn.className = 'btn secondary';
+  deviceGravityBtn.addEventListener('click', () => actions.onDeviceGravityToggle());
+  deviceGravityRow.appendChild(deviceGravityBtn);
+
+  const deviceGravityNote = document.createElement('div');
+  deviceGravityNote.className = 'ui-note';
+  environmentSection.body.appendChild(deviceGravityNote);
+
+  mkRange(environmentSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
+  mkRange(environmentSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
+  mkRange(environmentSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
+
+  const wallMotionSection = makeSection('Wall Motion');
+  panel.appendChild(wallMotionSection.wrap);
+  makeSubheading(wallMotionSection.body, 'Wall Kinematics');
+  mkRangeWithNumber(wallMotionSection.body, 'Move speed', 0, 2000, 5, 'wallMotionSpeed', formatInteger);
+  mkVectorEditor(wallMotionSection.body, {
+    label: 'Move direction',
+    xKey: 'wallMotionDirX',
+    yKey: 'wallMotionDirY',
+    zeroText: 'Enter a non-zero vector to define the wall motion direction.',
+    unitPrefix: 'Unit direction',
+  });
+  mkRangeWithNumber(wallMotionSection.body, 'Angular speed', 0, 720, 1, 'wallRotationSpeed', formatDegreesPerSecond);
+  mkSelect(wallMotionSection.body, 'Rotation dir', 'wallRotationDir', [
+    { label: 'Counterclockwise', value: 'ccw' },
+    { label: 'Clockwise', value: 'cw' },
+  ]);
+
+  const motionActionRow = document.createElement('div');
+  motionActionRow.className = 'ui-actions';
+  wallMotionSection.body.appendChild(motionActionRow);
+
+  const selectWallBtn = document.createElement('button');
+  selectWallBtn.type = 'button';
+  selectWallBtn.className = 'btn secondary';
+  selectWallBtn.addEventListener('click', () => actions.onSelectDynamicWall());
+  motionActionRow.appendChild(selectWallBtn);
+
+  const moveBtn = document.createElement('button');
+  moveBtn.type = 'button';
+  moveBtn.className = 'btn secondary';
+  moveBtn.addEventListener('click', () => actions.onWallMotionToggle());
+  motionActionRow.appendChild(moveBtn);
+
+  const rotateBtn = document.createElement('button');
+  rotateBtn.type = 'button';
+  rotateBtn.className = 'btn secondary';
+  rotateBtn.addEventListener('click', () => actions.onWallRotationToggle());
+  motionActionRow.appendChild(rotateBtn);
+
+  makeSubheading(wallMotionSection.body, 'Particle Factory');
+  mkRangeWithNumber(wallMotionSection.body, 'Factory rate', 0, 400, 1, 'factoryRate', formatRate);
+  mkRangeWithNumber(wallMotionSection.body, 'Launch speed', 0, 2000, 5, 'factorySpeed', formatInteger);
+  mkVectorEditor(wallMotionSection.body, {
+    label: 'Launch direction',
+    xKey: 'factoryDirX',
+    yKey: 'factoryDirY',
+    zeroText: 'Enter a non-zero vector to define the launch direction.',
+    unitPrefix: 'Unit direction',
+  });
+
+  const factoryActionRow = document.createElement('div');
+  factoryActionRow.className = 'ui-actions';
+  wallMotionSection.body.appendChild(factoryActionRow);
+
+  const selectFactoryBtn = document.createElement('button');
+  selectFactoryBtn.type = 'button';
+  selectFactoryBtn.className = 'btn secondary';
+  selectFactoryBtn.addEventListener('click', () => actions.onSelectFactory());
+  factoryActionRow.appendChild(selectFactoryBtn);
+
+  const factoryBtn = document.createElement('button');
+  factoryBtn.type = 'button';
+  factoryBtn.className = 'btn secondary';
+  factoryBtn.addEventListener('click', () => actions.onFactoryToggle());
+  factoryActionRow.appendChild(factoryBtn);
+
+  makeSubheading(wallMotionSection.body, 'Particle Sink');
+  const sinkActionRow = document.createElement('div');
+  sinkActionRow.className = 'ui-actions';
+  wallMotionSection.body.appendChild(sinkActionRow);
+
+  const selectSinkBtn = document.createElement('button');
+  selectSinkBtn.type = 'button';
+  selectSinkBtn.className = 'btn secondary';
+  selectSinkBtn.addEventListener('click', () => actions.onSelectSink());
+  sinkActionRow.appendChild(selectSinkBtn);
+
+  const sinkBtn = document.createElement('button');
+  sinkBtn.type = 'button';
+  sinkBtn.className = 'btn secondary';
+  sinkBtn.addEventListener('click', () => actions.onSinkToggle());
+  sinkActionRow.appendChild(sinkBtn);
+
+  const renderSection = makeSection('Rendering');
+  panel.appendChild(renderSection.wrap);
+  mkCheck(renderSection.body, 'Filled', 'filled');
+  mkColor(renderSection.body, 'Fill', 'fill');
+  mkColor(renderSection.body, 'Stroke', 'stroke');
+  mkRange(renderSection.body, 'Stroke width', 0.0, 5.0, 0.1, 'strokeW', formatFixed1);
+
+  const syncActionButtons = () => {
+    const hasSelection = wallMotionStatus.selectedGroup >= 0;
+    moveBtn.disabled = !hasSelection;
+    rotateBtn.disabled = !hasSelection;
+    factoryBtn.disabled = !hasSelection || !wallMotionStatus.canFactory;
+    sinkBtn.disabled = !hasSelection || !wallMotionStatus.canSink;
+
+    selectWallBtn.textContent =
+      wallMotionStatus.selectionMode === 'dynamic-wall' ? 'Click Wall...' : 'Select Dynamic Wall';
+    selectFactoryBtn.textContent =
+      wallMotionStatus.selectionMode === 'factory' ? 'Click Geometry...' : 'Select Factory';
+    selectSinkBtn.textContent =
+      wallMotionStatus.selectionMode === 'sink' ? 'Click Geometry...' : 'Select Sink';
+
+    moveBtn.textContent =
+      !hasSelection || wallMotionStatus.linearMode === 'idle'
+        ? 'Start Move'
+        : wallMotionStatus.linearMode === 'running'
+          ? 'Stop Move'
+          : 'Resume Move';
+
+    rotateBtn.textContent =
+      !hasSelection || wallMotionStatus.rotationMode === 'idle'
+        ? 'Start Spin'
+        : wallMotionStatus.rotationMode === 'running'
+          ? 'Stop Spin'
+          : 'Resume Spin';
+
+    factoryBtn.textContent =
+      !hasSelection || wallMotionStatus.factoryMode === 'idle'
+        ? 'Start Factory'
+        : wallMotionStatus.factoryMode === 'running'
+          ? 'Pause Factory'
+          : 'Resume Factory';
+
+    sinkBtn.textContent =
+      !hasSelection || wallMotionStatus.sinkMode === 'idle'
+        ? 'Start Sink'
+        : wallMotionStatus.sinkMode === 'running'
+          ? 'Pause Sink'
+          : 'Resume Sink';
+  };
+
+  const syncDeviceGravity = () => {
+    const usingDevice = state.gravityControlMode === 'device';
+    deviceGravityBtn.disabled = !deviceGravityStatus.supported;
+
+    if (!deviceGravityStatus.supported) {
+      deviceGravityBtn.textContent = 'Tilt Unavailable';
+    } else if (usingDevice && deviceGravityStatus.active) {
+      deviceGravityBtn.textContent = 'Disable Tilt';
+    } else if (deviceGravityStatus.permission === 'denied') {
+      deviceGravityBtn.textContent = 'Retry Tilt Access';
+    } else {
+      deviceGravityBtn.textContent = 'Enable Tilt';
+    }
+
+    deviceGravityNote.textContent = deviceGravityStatus.message;
+  };
+  syncActionButtons();
+  syncDeviceGravity();
+
+  return {
+    setStats(stats) {
+      updateStat('particles', String(stats.particles));
+      updateStat('walls', String(stats.walls));
+      updateStat('contacts', String(stats.contacts));
+      updateStat('workers', stats.workers);
+      updateStat('fps', `${stats.fps.toFixed(1)}`);
+      updateStat('simTime', `${stats.simTime.toFixed(2)} s`);
+      updateStat('tool', stats.tool);
+      updateStat('selectedWall', stats.selectedWall);
+      updateStat('wallMotion', stats.wallMotion);
+    },
+    setWallMotionStatus(status) {
+      wallMotionStatus = status;
+      syncActionButtons();
+    },
+    setDeviceGravityStatus(status) {
+      deviceGravityStatus = status;
+      syncDeviceGravity();
+    },
+    sync() {
+      syncers.forEach((sync) => sync());
+      syncActionButtons();
+      syncDeviceGravity();
+    },
+  };
+
+  function updateStat(key: keyof UIStats, text: string) {
+    statEls.get(key)!.textContent = text;
+  }
+
+  function makeStat(parent: HTMLElement, label: string, key: keyof UIStats) {
+    const row = document.createElement('div');
+    row.className = 'ui-stat';
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    row.appendChild(name);
+
+    const value = document.createElement('span');
+    value.textContent = '-';
+    row.appendChild(value);
+
+    statEls.set(key, value);
+    parent.appendChild(row);
+  }
+
+  function makeSection(titleText: string) {
+    const wrap = document.createElement('details');
+    wrap.className = 'ui-section';
+    wrap.open = true;
+
+    const summary = document.createElement('summary');
+    summary.textContent = titleText;
+    wrap.appendChild(summary);
+
+    const body = document.createElement('div');
+    body.className = 'ui-section-body';
+    wrap.appendChild(body);
+
+    return { wrap, body };
+  }
+
+  function makeSubheading(parent: HTMLElement, text: string) {
+    const heading = document.createElement('div');
+    heading.className = 'ui-subheading';
+    heading.textContent = text;
+    parent.appendChild(heading);
+  }
+
+  function mkRange(
+    parent: HTMLElement,
+    label: string,
+    min: number,
+    max: number,
+    step: number,
+    key: NumericKey,
+    formatter: (value: number) => string,
+  ) {
+    const wrap = document.createElement('label');
+    wrap.className = 'ui-field';
+
+    const header = document.createElement('div');
+    header.className = 'ui-field-head';
+    wrap.appendChild(header);
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    header.appendChild(name);
+
+    const value = document.createElement('span');
+    header.appendChild(value);
+
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    wrap.appendChild(input);
+
+    const sync = () => {
+      input.value = String(state[key]);
+      value.textContent = formatter(state[key]);
+    };
+
+    input.addEventListener('input', () => {
+      state[key] = parseFloat(input.value);
+      sync();
+      onChange();
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
+  function mkRangeWithNumber(
+    parent: HTMLElement,
+    label: string,
+    min: number,
+    max: number,
+    step: number,
+    key: NumericKey,
+    formatter: (value: number) => string,
+  ) {
+    const wrap = document.createElement('div');
+    wrap.className = 'ui-field';
+
+    const header = document.createElement('div');
+    header.className = 'ui-field-head';
+    wrap.appendChild(header);
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    header.appendChild(name);
+
+    const value = document.createElement('span');
+    header.appendChild(value);
+
+    const row = document.createElement('div');
+    row.className = 'ui-combo-row';
+    wrap.appendChild(row);
+
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    row.appendChild(input);
+
+    const numberWrap = document.createElement('label');
+    numberWrap.className = 'ui-number';
+    row.appendChild(numberWrap);
+
+    const numberLabel = document.createElement('span');
+    numberLabel.textContent = 'Value';
+    numberWrap.appendChild(numberLabel);
+
+    const numberInput = document.createElement('input');
+    numberInput.type = 'number';
+    numberInput.min = String(min);
+    numberInput.max = String(max);
+    numberInput.step = String(step);
+    numberWrap.appendChild(numberInput);
+
+    const sync = () => {
+      input.value = String(state[key]);
+      numberInput.value = String(roundToStep(state[key], step));
+      value.textContent = formatter(state[key]);
+    };
+
+    input.addEventListener('input', () => {
+      state[key] = parseFloat(input.value);
+      sync();
+      onChange();
+    });
+
+    numberInput.addEventListener('change', () => {
+      state[key] = clampNumber(parseFloat(numberInput.value), min, max, step);
+      sync();
+      onChange();
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
+  function mkVectorEditor(
+    parent: HTMLElement,
+    config: {
+      label: string;
+      xKey: VectorKey;
+      yKey: VectorKey;
+      zeroText: string;
+      unitPrefix: string;
+    },
+  ) {
+    const wrap = document.createElement('div');
+    wrap.className = 'ui-field';
+
+    const header = document.createElement('div');
+    header.className = 'ui-field-head';
+    wrap.appendChild(header);
+
+    const name = document.createElement('span');
+    name.textContent = config.label;
+    header.appendChild(name);
+
+    const value = document.createElement('span');
+    header.appendChild(value);
+
+    const grid = document.createElement('div');
+    grid.className = 'ui-vector-grid';
+    wrap.appendChild(grid);
+
+    const xWrap = document.createElement('label');
+    xWrap.className = 'ui-number';
+    grid.appendChild(xWrap);
+    const xLabel = document.createElement('span');
+    xLabel.textContent = 'X';
+    xWrap.appendChild(xLabel);
+    const xInput = document.createElement('input');
+    xInput.type = 'number';
+    xInput.step = '0.1';
+    xWrap.appendChild(xInput);
+
+    const yWrap = document.createElement('label');
+    yWrap.className = 'ui-number';
+    grid.appendChild(yWrap);
+    const yLabel = document.createElement('span');
+    yLabel.textContent = 'Y';
+    yWrap.appendChild(yLabel);
+    const yInput = document.createElement('input');
+    yInput.type = 'number';
+    yInput.step = '0.1';
+    yWrap.appendChild(yInput);
+
+    const arrowBox = document.createElement('div');
+    arrowBox.className = 'ui-arrow-box';
+    wrap.appendChild(arrowBox);
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    arrowBox.appendChild(svg);
+
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '50');
+    circle.setAttribute('cy', '50');
+    circle.setAttribute('r', '36');
+    circle.setAttribute('fill', 'none');
+    circle.setAttribute('stroke', '#38536a');
+    circle.setAttribute('stroke-width', '2');
+    svg.appendChild(circle);
+
+    const axisX = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    axisX.setAttribute('x1', '12');
+    axisX.setAttribute('y1', '50');
+    axisX.setAttribute('x2', '88');
+    axisX.setAttribute('y2', '50');
+    axisX.setAttribute('stroke', '#29404f');
+    axisX.setAttribute('stroke-width', '1.5');
+    svg.appendChild(axisX);
+
+    const axisY = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    axisY.setAttribute('x1', '50');
+    axisY.setAttribute('y1', '12');
+    axisY.setAttribute('x2', '50');
+    axisY.setAttribute('y2', '88');
+    axisY.setAttribute('stroke', '#29404f');
+    axisY.setAttribute('stroke-width', '1.5');
+    svg.appendChild(axisY);
+
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    arrow.setAttribute('x1', '50');
+    arrow.setAttribute('y1', '50');
+    arrow.setAttribute('stroke', '#7de5ff');
+    arrow.setAttribute('stroke-width', '4');
+    arrow.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(arrow);
+
+    const arrowHead = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    arrowHead.setAttribute('fill', '#7de5ff');
+    svg.appendChild(arrowHead);
+
+    const caption = document.createElement('div');
+    caption.className = 'ui-arrow-label';
+    wrap.appendChild(caption);
+
+    let draggingPointerId = -1;
+
+    const sync = () => {
+      const dx = state[config.xKey];
+      const dy = state[config.yKey];
+      const len = Math.hypot(dx, dy);
+      xInput.value = formatInputNumber(dx);
+      yInput.value = formatInputNumber(dy);
+
+      if (len <= 1e-9) {
+        value.textContent = 'Zero';
+        arrow.setAttribute('x2', '50');
+        arrow.setAttribute('y2', '50');
+        arrowHead.setAttribute('points', '50,50 50,50 50,50');
+        caption.textContent = config.zeroText;
+        return;
+      }
+
+      const nx = dx / len;
+      const ny = dy / len;
+      const tipX = 50 + nx * 28;
+      const tipY = 50 + ny * 28;
+      const baseX = 50 + nx * 18;
+      const baseY = 50 + ny * 18;
+      const sideX = -ny;
+      const sideY = nx;
+
+      arrow.setAttribute('x2', `${baseX}`);
+      arrow.setAttribute('y2', `${baseY}`);
+      arrowHead.setAttribute(
+        'points',
+        `${tipX},${tipY} ${baseX + sideX * 6},${baseY + sideY * 6} ${baseX - sideX * 6},${baseY - sideY * 6}`,
+      );
+
+      value.textContent = `${formatSigned2(dx)}, ${formatSigned2(dy)}`;
+      caption.textContent = `${config.unitPrefix} ${formatSigned2(nx)}, ${formatSigned2(ny)}`;
+    };
+
+    const onVectorChange = () => {
+      state[config.xKey] = sanitizeVectorInput(xInput.value);
+      state[config.yKey] = sanitizeVectorInput(yInput.value);
+      sync();
+      onChange();
+    };
+
+    const updateVectorFromPointer = (clientX: number, clientY: number) => {
+      const rect = svg.getBoundingClientRect();
+      const localX = clientX - (rect.left + rect.width * 0.5);
+      const localY = clientY - (rect.top + rect.height * 0.5);
+      const len = Math.hypot(localX, localY);
+      if (len <= 1e-6) return;
+
+      const magnitude = Math.max(1e-6, Math.hypot(state[config.xKey], state[config.yKey]) || 1);
+      state[config.xKey] = (localX / len) * magnitude;
+      state[config.yKey] = (localY / len) * magnitude;
+      sync();
+      onChange();
+    };
+
+    svg.addEventListener('pointerdown', (event) => {
+      draggingPointerId = event.pointerId;
+      arrowBox.classList.add('dragging');
+      svg.setPointerCapture(event.pointerId);
+      updateVectorFromPointer(event.clientX, event.clientY);
+    });
+
+    svg.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== draggingPointerId) return;
+      updateVectorFromPointer(event.clientX, event.clientY);
+    });
+
+    const stopArrowDrag = (event: PointerEvent) => {
+      if (event.pointerId !== draggingPointerId) return;
+      draggingPointerId = -1;
+      arrowBox.classList.remove('dragging');
+      if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+    };
+
+    svg.addEventListener('pointerup', stopArrowDrag);
+    svg.addEventListener('pointercancel', stopArrowDrag);
+
+    xInput.addEventListener('input', onVectorChange);
+    yInput.addEventListener('input', onVectorChange);
+    xInput.addEventListener('change', onVectorChange);
+    yInput.addEventListener('change', onVectorChange);
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
+  function mkSelect(parent: HTMLElement, label: string, key: SelectKey, options: Array<{ label: string; value: SelectValue }>) {
+    const wrap = document.createElement('label');
+    wrap.className = 'ui-field';
+
+    const header = document.createElement('div');
+    header.className = 'ui-field-head';
+    wrap.appendChild(header);
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    header.appendChild(name);
+
+    const value = document.createElement('span');
+    header.appendChild(value);
+
+    const input = document.createElement('select');
+    for (const option of options) {
+      const el = document.createElement('option');
+      el.textContent = option.label;
+      el.value = option.value;
+      input.appendChild(el);
+    }
+    wrap.appendChild(input);
+
+    const sync = () => {
+      input.value = state[key];
+      value.textContent = options.find((option) => option.value === state[key])?.label ?? String(state[key]);
+    };
+
+    input.addEventListener('input', () => {
+      (state as Record<SelectKey, SelectValue>)[key] = input.value as SelectValue;
+      sync();
+      onChange();
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
+  function mkCheck(parent: HTMLElement, label: string, key: BooleanKey) {
+    const wrap = document.createElement('label');
+    wrap.className = 'ui-inline';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    wrap.appendChild(input);
+
+    const text = document.createElement('span');
+    text.textContent = label;
+    wrap.appendChild(text);
+
+    const sync = () => {
+      input.checked = state[key];
+    };
+
+    input.addEventListener('input', () => {
+      state[key] = input.checked;
+      onChange();
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
+  function mkColor(parent: HTMLElement, label: string, key: ColorKey) {
+    const wrap = document.createElement('label');
+    wrap.className = 'ui-inline ui-color';
+
+    const text = document.createElement('span');
+    text.textContent = label;
+    wrap.appendChild(text);
+
+    const input = document.createElement('input');
+    input.type = 'color';
+    wrap.appendChild(input);
+
+    const sync = () => {
+      input.value = state[key];
+    };
+
+    input.addEventListener('input', () => {
+      state[key] = input.value;
+      onChange();
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+}
+
+type NumericKey =
+  | 'wallMotionSpeed'
+  | 'wallRotationSpeed'
+  | 'factoryRate'
+  | 'factorySpeed'
+  | 'kn'
+  | 'kt'
+  | 'knw'
+  | 'ktw'
+  | 'mu'
+  | 'muw'
+  | 'e'
+  | 'ew'
+  | 'g'
+  | 'damp'
+  | 'rollingDrag'
+  | 'dt'
+  | 'substeps'
+  | 'cell'
+  | 'maxSpeed'
+  | 'wallRadius'
+  | 'spawnCount'
+  | 'radius'
+  | 'radiusJitter'
+  | 'strokeW';
+
+type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityDirY' | 'factoryDirX' | 'factoryDirY';
+type SelectKey = 'particleShape' | 'wallRotationDir' | 'gravityControlMode';
+type SelectValue = UIState[SelectKey];
+type BooleanKey = 'filled';
+type ColorKey = 'fill' | 'stroke';
+
+function formatCompact(value: number) {
+  if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
+  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}k`;
+  return value.toFixed(0);
+}
+
+function formatFixed2(value: number) {
+  return value.toFixed(2);
+}
+
+function formatFixed1(value: number) {
+  return value.toFixed(1);
+}
+
+function formatInteger(value: number) {
+  return `${Math.round(value)}`;
+}
+
+function formatMilliseconds(value: number) {
+  return `${(value * 1000).toFixed(2)} ms`;
+}
+
+function formatDegreesPerSecond(value: number) {
+  return `${Math.round(value)} deg/s`;
+}
+
+function formatRate(value: number) {
+  return `${Math.round(value)} /s`;
+}
+
+function formatSigned2(value: number) {
+  return value >= 0 ? `+${value.toFixed(2)}` : value.toFixed(2);
+}
+
+function formatInputNumber(value: number) {
+  return Number.isFinite(value) ? `${Math.round(value * 100) / 100}` : '0';
+}
+
+function sanitizeVectorInput(raw: string) {
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function clampNumber(value: number, min: number, max: number, step: number) {
+  if (!Number.isFinite(value)) return min;
+  const clamped = Math.min(max, Math.max(min, value));
+  return roundToStep(clamped, step);
+}
+
+function roundToStep(value: number, step: number) {
+  if (step <= 0) return value;
+  return Math.round(value / step) * step;
+}
