@@ -537,14 +537,6 @@
         <button class="btn" id="btn-play">Pause</button>
         <button class="btn secondary" id="btn-step">Step</button>
         <button class="btn" id="btn-spawn">Spawn</button>
-        <details class="menu-group" id="menu-reset">
-          <summary class="btn secondary">Reset</summary>
-          <div class="menu-panel">
-            <button class="btn secondary" id="btn-reset-particles">Reset Particles</button>
-            <button class="btn secondary" id="btn-reset-walls">Reset Walls</button>
-            <button class="btn secondary" id="btn-reset-all">Reset All</button>
-          </div>
-        </details>
         <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
         <button class="btn secondary" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main">&lt;</button>
         <span class="hint" id="hint"></span>
@@ -552,13 +544,6 @@
 
       <div id="toolbar">
         <button class="btn" data-tool="gen">Gen</button>
-        <details class="menu-group" id="menu-drag">
-          <summary class="btn" id="btn-drag-summary">Drag</summary>
-          <div class="menu-panel">
-            <button class="btn" data-tool="drag-particle">Drag Particle</button>
-            <button class="btn" data-tool="drag-wall">Drag Wall</button>
-          </div>
-        </details>
         <details class="menu-group" id="menu-draw">
           <summary class="btn" id="btn-draw-summary">Draw</summary>
           <div class="menu-panel">
@@ -566,6 +551,21 @@
             <button class="btn" data-tool="pen-rect">Rect</button>
             <button class="btn" data-tool="pen-circle">Circle</button>
             <button class="btn" data-tool="pen-tri">Triangle</button>
+          </div>
+        </details>
+        <details class="menu-group" id="menu-drag">
+          <summary class="btn" id="btn-drag-summary">Drag</summary>
+          <div class="menu-panel">
+            <button class="btn" data-tool="drag-particle">Particle</button>
+            <button class="btn" data-tool="drag-wall">Wall</button>
+          </div>
+        </details>
+        <details class="menu-group" id="menu-reset">
+          <summary class="btn secondary">Reset</summary>
+          <div class="menu-panel">
+            <button class="btn secondary" id="btn-reset-particles">Particles</button>
+            <button class="btn secondary" id="btn-reset-walls">Walls</button>
+            <button class="btn secondary" id="btn-reset-all">All</button>
           </div>
         </details>
         <details class="menu-group" id="menu-del">
