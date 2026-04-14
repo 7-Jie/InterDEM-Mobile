@@ -3,7 +3,7 @@ import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { mountUI, type UIDeviceGravityStatus, type UIState } from './ui';
 
-type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'shovel' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall';
+type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall' | 'del-particle';
 type WallMotionMode = 'idle' | 'running' | 'paused';
 type GeometryKind = 'line' | 'polygon' | 'circle';
 type SelectionMode = 'none' | 'dynamic-wall' | 'factory' | 'sink';
@@ -52,6 +52,7 @@ const hint = document.getElementById('hint') as HTMLSpanElement;
 const deviceGravityBtn = document.getElementById('btn-device-gravity') as HTMLButtonElement;
 const dragSummaryBtn = document.getElementById('btn-drag-summary') as HTMLButtonElement;
 const drawSummaryBtn = document.getElementById('btn-draw-summary') as HTMLButtonElement;
+const delSummaryBtn = document.getElementById('btn-del-summary') as HTMLButtonElement;
 const playBtn = document.getElementById('btn-play') as HTMLButtonElement;
 const stepBtn = document.getElementById('btn-step') as HTMLButtonElement;
 const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
@@ -59,6 +60,7 @@ const resetParticlesBtn = document.getElementById('btn-reset-particles') as HTML
 const resetWallsBtn = document.getElementById('btn-reset-walls') as HTMLButtonElement;
 const resetAllBtn = document.getElementById('btn-reset-all') as HTMLButtonElement;
 const topToggleBtn = document.getElementById('top-toggle') as HTMLButtonElement;
+const topControls = document.getElementById('top-controls') as HTMLDivElement;
 const panelToggleBtn = document.getElementById('panel-toggle') as HTMLButtonElement;
 const uiRoot = document.getElementById('controls') as HTMLDivElement;
 const octx = overlay.getContext('2d')!;
@@ -154,7 +156,6 @@ let idx = -1;
 let wallGroupIdx = -1;
 let selectedWallGroupId = -1;
 let penStart: [number, number] | null = null;
-let shovelRadius = 48;
 let currentTool: Tool = 'gen';
 let accumulator = 0;
 let simTime = 0;
@@ -317,6 +318,13 @@ canvas.addEventListener('pointerdown', (e) => {
       }
     }
     dragging = false;
+    return;
+  }
+
+  if (currentTool === 'del-particle') {
+    const particleIndex = pickParticle(px, py);
+    if (particleIndex >= 0) sim.removeParticleAt(particleIndex);
+    dragging = false;
   }
 });
 
@@ -336,20 +344,6 @@ canvas.addEventListener('pointermove', (e) => {
     sim.vy[idx] = (py - lasty) * 10;
   } else if (currentTool === 'drag-wall' && wallGroupIdx >= 0) {
     moveWallGroup(wallGroupIdx, px - lastx, py - lasty);
-  } else if (currentTool === 'shovel') {
-    const dpr = devicePixelRatio || 1;
-    const radius = shovelRadius * dpr;
-    const kick = 130;
-    for (let i = 0; i < sim.n; i++) {
-      const dx = sim.x[i] - px;
-      const dy = sim.y[i] - py;
-      const d = Math.hypot(dx, dy);
-      if (d < radius && d > 1) {
-        const scale = 1 - d / radius;
-        sim.vx[i] += (dx / d) * kick * scale;
-        sim.vy[i] += (dy / d) * kick * scale;
-      }
-    }
   }
 
   lastx = px;
@@ -385,12 +379,12 @@ addEventListener('keydown', (e) => {
     g: 'gen',
     h: 'drag-particle',
     w: 'drag-wall',
-    s: 'shovel',
     l: 'pen-line',
     r: 'pen-rect',
     c: 'pen-circle',
     t: 'pen-tri',
     x: 'del-wall',
+    z: 'del-particle',
   };
 
   const nextTool = toolKeyMap[e.key.toLowerCase()];
@@ -709,6 +703,7 @@ function syncDeviceGravityUI() {
     deviceGravityBtn.textContent = 'Tilt Off';
     deviceGravityBtn.className = 'btn secondary status-btn';
   }
+  updateTopControlsHideOffset();
 }
 
 async function ensureDeviceGravityActive() {
@@ -919,6 +914,7 @@ function resize() {
   overlay.style.height = `${innerHeight}px`;
 
   sim.resize(canvas.width, canvas.height);
+  updateTopControlsHideOffset();
 }
 
 function particlePickRadius(i: number) {
@@ -1010,23 +1006,12 @@ function drawOverlay() {
 
   if (!pointer.active) return;
 
-  if (currentTool === 'drag-particle' || currentTool === 'drag-wall') {
+  if (currentTool === 'drag-particle' || currentTool === 'drag-wall' || currentTool === 'del-particle') {
     octx.save();
-    octx.strokeStyle = '#ffd166';
+    octx.strokeStyle = currentTool === 'del-particle' ? '#ff7a7a' : '#ffd166';
     octx.lineWidth = Math.max(1, Math.floor(2 * dpr));
     octx.beginPath();
     octx.arc(pointer.x, pointer.y, 14 * dpr, 0, Math.PI * 2);
-    octx.stroke();
-    octx.restore();
-    return;
-  }
-
-  if (currentTool === 'shovel') {
-    octx.save();
-    octx.strokeStyle = '#63b3ff';
-    octx.lineWidth = Math.max(1, Math.floor(2 * dpr));
-    octx.beginPath();
-    octx.arc(pointer.x, pointer.y, shovelRadius * dpr, 0, Math.PI * 2);
     octx.stroke();
     octx.restore();
     return;
@@ -1486,6 +1471,7 @@ function selectedWallMotionLabel() {
 function syncPlaybackButtons() {
   playBtn.textContent = paused ? 'Run' : 'Pause';
   stepBtn.disabled = !paused;
+  updateTopControlsHideOffset();
 }
 
 function syncPanelToggle() {
@@ -1496,10 +1482,19 @@ function syncPanelToggle() {
 }
 
 function syncTopControlsToggle() {
+  updateTopControlsHideOffset();
   document.body.classList.toggle('top-hidden', topControlsHidden);
   topToggleBtn.textContent = topControlsHidden ? '>' : '<';
   topToggleBtn.setAttribute('aria-expanded', topControlsHidden ? 'false' : 'true');
   topToggleBtn.title = topControlsHidden ? 'Show top controls' : 'Hide top controls';
+}
+
+function updateTopControlsHideOffset() {
+  const leftInset = window.innerWidth <= 430 ? 8 : 12;
+  const toggleWidth = topToggleBtn.offsetWidth || 24;
+  const trayWidth = topControls.offsetWidth || 0;
+  const shift = -(Math.max(0, trayWidth - toggleWidth) + leftInset);
+  topControls.style.setProperty('--top-hide-shift', `${shift}px`);
 }
 
 function setTool(tool: Tool) {
@@ -1522,15 +1517,15 @@ function longEnough(x0: number, y0: number, x1: number, y1: number) {
 
 function toolLabel(tool: Tool) {
   const labels: Record<Tool, string> = {
-    gen: 'Generator',
+    gen: 'Gen',
     'drag-particle': 'Drag Particle',
     'drag-wall': 'Drag Wall',
-    shovel: 'Shovel',
     'pen-line': 'Line',
     'pen-rect': 'Rectangle',
     'pen-circle': 'Circle',
     'pen-tri': 'Triangle',
-    'del-wall': 'Delete wall',
+    'del-wall': 'Delete Wall',
+    'del-particle': 'Delete Particle',
   };
   return labels[tool];
 }
@@ -1540,31 +1535,24 @@ function toolHint(tool: Tool) {
     gen: 'Generator: click to add one particle, drag to throw it.',
     'drag-particle': 'Drag particle: drag particles directly. Shortcut H.',
     'drag-wall': 'Drag wall: drag a generated wall shape directly. Shortcut W.',
-    shovel: 'Shovel: sweep particles away from the cursor. Shortcut S.',
     'pen-line': 'Line tool: drag to place a wall segment. Shortcut L.',
     'pen-rect': 'Rect tool: drag to place a box. Shortcut R.',
     'pen-circle': 'Circle tool: drag from the center to set radius. Shortcut C.',
     'pen-tri': 'Triangle tool: drag to size an equilateral triangle. Shortcut T.',
     'del-wall': 'Delete wall: click near a wall segment to remove it. Shortcut X.',
+    'del-particle': 'Delete particle: tap a particle to remove it. Shortcut Z.',
   };
   return `${hints[tool]} Space toggles pause, period steps one frame.`;
 }
 
 function syncToolSummaries() {
-  dragSummaryBtn.textContent = currentTool === 'drag-wall' ? 'Drag: Wall' : 'Drag: Particle';
   dragSummaryBtn.classList.toggle('active', currentTool === 'drag-particle' || currentTool === 'drag-wall');
-
-  const drawText: Partial<Record<Tool, string>> = {
-    'pen-line': 'Draw: Line',
-    'pen-rect': 'Draw: Rect',
-    'pen-circle': 'Draw: Circle',
-    'pen-tri': 'Draw: Triangle',
-  };
-  drawSummaryBtn.textContent = drawText[currentTool] ?? 'Draw: Line';
   drawSummaryBtn.classList.toggle(
     'active',
     currentTool === 'pen-line' || currentTool === 'pen-rect' || currentTool === 'pen-circle' || currentTool === 'pen-tri',
   );
+  delSummaryBtn.classList.toggle('active', currentTool === 'del-wall' || currentTool === 'del-particle');
+  updateTopControlsHideOffset();
 }
 
 function closeMenu(id: string) {

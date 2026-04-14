@@ -109,7 +109,7 @@
     }
 
     body.top-hidden #top-controls {
-      transform: translateX(calc(-100% + 26px - 12px));
+      transform: translateX(var(--top-hide-shift, -240px));
       opacity: 1;
     }
 
@@ -481,13 +481,50 @@
       }
 
       .btn {
-        min-height: 40px;
-        padding: 9px 12px;
-        font-size: 13px;
+        min-height: 34px;
+        padding: 7px 9px;
+        font-size: 12px;
       }
 
       .ui-actions {
         flex-wrap: wrap;
+      }
+    }
+
+    @media (max-width: 430px) {
+      #top-controls,
+      #controls {
+        left: 8px;
+      }
+
+      #top-controls {
+        max-width: calc(100vw - 8px);
+      }
+
+      .btn {
+        min-height: 30px;
+        padding: 5px 7px;
+        font-size: 11px;
+        border-radius: 9px;
+      }
+
+      .btn.status-btn::before {
+        width: 8px;
+        height: 8px;
+        margin-right: 5px;
+      }
+
+      #top-toggle {
+        width: 24px;
+        min-width: 24px;
+        min-height: 30px;
+        padding: 4px 2px;
+      }
+
+      .menu-panel {
+        min-width: 124px;
+        gap: 4px;
+        padding: 6px;
       }
     }
   </style>
@@ -499,7 +536,7 @@
         <button class="btn secondary status-btn" id="btn-device-gravity" aria-live="polite">Tilt Off</button>
         <button class="btn" id="btn-play">Pause</button>
         <button class="btn secondary" id="btn-step">Step</button>
-        <button class="btn" id="btn-spawn">Spawn Burst</button>
+        <button class="btn" id="btn-spawn">Spawn</button>
         <details class="menu-group" id="menu-reset">
           <summary class="btn secondary">Reset</summary>
           <div class="menu-panel">
@@ -514,17 +551,16 @@
       </div>
 
       <div id="toolbar">
-        <button class="btn" data-tool="gen">Generator</button>
+        <button class="btn" data-tool="gen">Gen</button>
         <details class="menu-group" id="menu-drag">
-          <summary class="btn" id="btn-drag-summary">Drag: Particle</summary>
+          <summary class="btn" id="btn-drag-summary">Drag</summary>
           <div class="menu-panel">
             <button class="btn" data-tool="drag-particle">Drag Particle</button>
             <button class="btn" data-tool="drag-wall">Drag Wall</button>
           </div>
         </details>
-        <button class="btn" data-tool="shovel">Shovel</button>
         <details class="menu-group" id="menu-draw">
-          <summary class="btn" id="btn-draw-summary">Draw: Line</summary>
+          <summary class="btn" id="btn-draw-summary">Draw</summary>
           <div class="menu-panel">
             <button class="btn" data-tool="pen-line">Line</button>
             <button class="btn" data-tool="pen-rect">Rect</button>
@@ -532,7 +568,13 @@
             <button class="btn" data-tool="pen-tri">Triangle</button>
           </div>
         </details>
-        <button class="btn" data-tool="del-wall">Delete wall</button>
+        <details class="menu-group" id="menu-del">
+          <summary class="btn" id="btn-del-summary">Del</summary>
+          <div class="menu-panel">
+            <button class="btn" data-tool="del-wall">Wall</button>
+            <button class="btn" data-tool="del-particle">Particle</button>
+          </div>
+        </details>
       </div>
     </div>
   </div>
