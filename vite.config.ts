@@ -3,7 +3,7 @@ import { defineConfig } from 'vite'
 import { resolve } from 'node:path'
 
 export default defineConfig({
-  base: '/interDEM-mobile/',     //  required for GitHub Pages
+  base: '/InterDEM-Mobile/',     //  required for GitHub Pages
   server: {
     host: true                   // optional for LAN access
   },

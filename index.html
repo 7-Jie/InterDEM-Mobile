@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
   <link rel="manifest" href="/manifest.json" />
-  <title>DEM Ellipses Lab</title>
+  <title>InterDEM Mobile</title>
   <style>
     html, body {
       margin: 0;
@@ -23,7 +23,6 @@
     #controls {
       position: fixed;
       left: 12px;
-      z-index: 10;
     }
 
     #top-controls {
@@ -32,6 +31,7 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
+      z-index: 14;
       transition: transform 180ms ease, opacity 180ms ease;
       transform-origin: top left;
     }
@@ -52,8 +52,16 @@
       justify-content: flex-start;
     }
 
+    #topbar > .btn,
+    #topbar > .menu-group,
+    #toolbar > .btn,
+    #toolbar > .menu-group {
+      align-self: stretch;
+    }
+
     #controls {
       top: 114px;
+      z-index: 10;
       max-height: calc(100vh - 90px);
       overflow: auto;
       width: min(340px, calc(100vw - 24px));
@@ -76,11 +84,14 @@
     }
 
     #top-toggle {
-      align-self: flex-start;
-      width: 30px;
-      min-height: 26px;
-      padding: 2px 4px;
-      border-radius: 0 0 10px 10px;
+      position: absolute;
+      top: 10px;
+      right: -24px;
+      z-index: 15;
+      width: 24px;
+      min-height: 54px;
+      padding: 6px 3px;
+      border-radius: 0 12px 12px 0;
       font-size: 14px;
       line-height: 1;
     }
@@ -96,13 +107,8 @@
     }
 
     body.top-hidden #top-controls {
-      transform: translateY(calc(-100% + 26px));
+      transform: translateX(calc(-100% + 36px));
       opacity: 0.94;
-    }
-
-    body.top-hidden #controls,
-    body.top-hidden #panel-toggle {
-      top: 54px;
     }
 
     .btn {
@@ -110,6 +116,7 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      box-sizing: border-box;
       border: 1px solid #24465f;
       background: #173247;
       color: #f3f8fb;
@@ -117,6 +124,7 @@
       padding: 7px 10px;
       border-radius: 10px;
       font-size: 12px;
+      line-height: 1.15;
       font-weight: 700;
       cursor: pointer;
       text-decoration: none;
@@ -363,10 +371,17 @@
 
     .menu-group {
       position: relative;
+      display: inline-flex;
     }
 
     .menu-group summary {
       list-style: none;
+      margin: 0;
+    }
+
+    .menu-group > summary.btn {
+      min-height: 34px;
+      height: 100%;
     }
 
     .menu-group summary::-webkit-details-marker {
@@ -391,7 +406,7 @@
       border: 1px solid rgba(55, 75, 91, 0.88);
       background: rgba(13, 20, 27, 0.96);
       box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
-      z-index: 20;
+      z-index: 40;
     }
 
     .menu-panel .btn {
@@ -457,11 +472,6 @@
       #controls,
       #panel-toggle {
         top: 148px;
-      }
-
-      body.top-hidden #controls,
-      body.top-hidden #panel-toggle {
-        top: 54px;
       }
 
       .hint {

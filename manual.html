@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>InterDEM Manual</title>
+  <title>InterDEM Mobile Manual</title>
   <style>
     :root {
       color-scheme: dark;
@@ -284,16 +284,16 @@
 <body>
   <main class="page">
     <section class="hero">
-      <span class="eyebrow">InterDEM Manual</span>
-      <h1>InterDEM</h1>
+      <span class="eyebrow">InterDEM Mobile Manual</span>
+      <h1>InterDEM Mobile</h1>
       <p>
-        InterDEM is an interactive 2D discrete element sandbox for ellipses and spheres. You can spawn particles,
-        draw walls, build geometric domains, drive moving boundaries, experiment with particle factories and
-        sinks, and on mobile devices you can tilt the phone to steer gravity directly.
+        InterDEM Mobile is the touch-first version of InterDEM for phones and tablets. It keeps the DEM sandbox,
+        geometric walls, moving boundaries, factories, and sinks, but organizes the controls for mobile use and
+        lets you steer gravity by tilting the device.
       </p>
       <div class="hero-actions">
-        <a class="btn" href="./index.html">Open InterDEM</a>
-        <a class="btn secondary" href="https://github.com/7-Jie/interDEM-mobile" target="_blank" rel="noopener noreferrer">Project Repo</a>
+        <a class="btn" href="./index.html">Open InterDEM Mobile</a>
+        <a class="btn secondary" href="https://github.com/7-Jie/InterDEM-Mobile" target="_blank" rel="noopener noreferrer">Project Repo</a>
       </div>
     </section>
 
@@ -338,37 +338,41 @@
 
     <section class="section">
       <div class="section-header">
-        <h2>Top Bar</h2>
-        <span class="section-note">Main simulation controls</span>
+        <h2>Mobile Top Bar</h2>
+        <span class="section-note">Grouped controls for phone-sized screens</span>
       </div>
       <div class="grid">
+        <article class="card">
+          <h3>Tilt Button</h3>
+          <p>The top-left tilt button both shows tilt state and switches device tilt on or off. It can display states such as <code>Tilt Off</code>, <code>Tilt Waiting</code>, <code>Tilt Active</code>, or <code>Tilt Blocked</code>.</p>
+        </article>
         <article class="card">
           <h3>Run Controls</h3>
           <p><code>Pause</code> toggles time integration. <code>Step</code> advances the simulation by one frame while paused.</p>
         </article>
         <article class="card">
-          <h3>Particle Reset</h3>
-          <p><code>Spawn Burst</code> creates a batch using the current spawn settings. <code>Reset Particles</code> clears only particles.</p>
+          <h3>Spawn Burst</h3>
+          <p><code>Spawn Burst</code> creates a batch using the current particle settings and current default shape.</p>
         </article>
         <article class="card">
-          <h3>Wall Reset</h3>
-          <p><code>Reset Walls</code> clears created walls and assigned wall systems while leaving particles in place.</p>
-        </article>
-        <article class="card">
-          <h3>Full Reset</h3>
-          <p><code>Reset All</code> clears the whole scene and resets simulation time to zero.</p>
+          <h3>Reset Menu</h3>
+          <p>The single <code>Reset</code> menu groups <code>Reset Particles</code>, <code>Reset Walls</code>, and <code>Reset All</code> so the top bar stays compact.</p>
         </article>
         <article class="card">
           <h3>Help</h3>
           <p><code>Help</code> opens this manual in a separate tab so you can keep the simulation open while reading.</p>
+        </article>
+        <article class="card">
+          <h3>Hide Buttons</h3>
+          <p>The top controls can be hidden to the left edge with the small side arrow, just like the main control panel.</p>
         </article>
       </div>
     </section>
 
     <section class="section">
       <div class="section-header">
-        <h2>Canvas Tools</h2>
-        <span class="section-note">The second row of buttons above the canvas</span>
+        <h2>Toolbar Tools</h2>
+        <span class="section-note">Grouped touch controls above the canvas</span>
       </div>
       <div class="grid">
         <article class="card">
@@ -376,16 +380,16 @@
           <p>Click to create a particle. Drag while clicking to give the new particle an initial throw velocity.</p>
         </article>
         <article class="card">
-          <h3>Hand</h3>
-          <p>Drag particles directly. You can also click a generated geometry to select it for wall motion, factory, or sink setup.</p>
+          <h3>Drag Menu</h3>
+          <p><code>Drag</code> now opens a small menu with <code>Drag Particle</code> and <code>Drag Wall</code>, so particle dragging and wall dragging are chosen explicitly.</p>
         </article>
         <article class="card">
           <h3>Shovel</h3>
           <p>Sweep nearby particles away from the cursor. Useful for clearing jams or redirecting flow.</p>
         </article>
         <article class="card">
-          <h3>Line / Rect / Circle / Triangle</h3>
-          <p>Drag to create geometric walls. These grouped geometries can later become dynamic walls, factories, or sinks.</p>
+          <h3>Draw Menu</h3>
+          <p><code>Draw</code> groups <code>Line</code>, <code>Rect</code>, <code>Circle</code>, and <code>Triangle</code> into one touch-friendly menu.</p>
         </article>
         <article class="card">
           <h3>Delete wall</h3>
@@ -393,7 +397,7 @@
         </article>
       </div>
       <div class="tip-box">
-        <strong>Shortcuts:</strong> the app also supports quick tool switching such as <span class="kbd">H</span> for hand, <span class="kbd">S</span> for shovel, and <span class="kbd">X</span> for wall deletion.
+        <strong>Tip:</strong> on mobile, the grouped menus are the fastest way to switch tools without overcrowding the screen.
       </div>
     </section>
 
@@ -450,7 +454,7 @@
         <li>You can create many geometries in one scene and assign different roles to different groups. Selection is always driven by the mouse click on the canvas.</li>
       </ul>
       <div class="tip-box">
-        <strong>Tip:</strong> use the <code>Hand</code> tool when you want to inspect or select an existing geometry without drawing a new one.
+        <strong>Tip:</strong> use <code>Drag Wall</code> when you want to inspect or reposition an existing geometry without drawing a new one.
       </div>
     </section>
 
@@ -461,7 +465,7 @@
       </div>
       <ul class="list">
         <li>In <code>Environment</code>, change <code>Gravity source</code> to <code>Device tilt</code>.</li>
-        <li>Tap <code>Enable Tilt</code> to start the sensor. On iPhone, Safari will ask for permission the first time.</li>
+        <li>Tap the top-left tilt button to start the sensor. On iPhone, Safari will ask for permission the first time.</li>
         <li>Once enabled, tilting the phone updates the gravity arrow and the particles respond in real time.</li>
         <li>If you want to go back to a fixed gravity direction, switch <code>Gravity source</code> back to <code>Manual</code>.</li>
       </ul>
@@ -514,7 +518,7 @@
       </ul>
     </section>
 
-    <p class="footer">InterDEM manual page for the GitHub Pages build of Interactive-DEM.</p>
+    <p class="footer">InterDEM Mobile manual page for the GitHub Pages build of InterDEM-Mobile.</p>
   </main>
 </body>
 </html>
