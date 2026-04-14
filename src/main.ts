@@ -1497,7 +1497,7 @@ function syncPanelToggle() {
 
 function syncTopControlsToggle() {
   document.body.classList.toggle('top-hidden', topControlsHidden);
-  topToggleBtn.textContent = topControlsHidden ? 'v' : '^';
+  topToggleBtn.textContent = topControlsHidden ? '>' : '<';
   topToggleBtn.setAttribute('aria-expanded', topControlsHidden ? 'false' : 'true');
   topToggleBtn.title = topControlsHidden ? 'Show top controls' : 'Hide top controls';
 }

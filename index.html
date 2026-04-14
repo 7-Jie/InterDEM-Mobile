@@ -27,8 +27,9 @@
 
     #top-controls {
       top: 10px;
-      width: min(720px, calc(100vw - 24px));
-      display: flex;
+      width: fit-content;
+      max-width: calc(100vw - 12px);
+      display: inline-flex;
       flex-direction: column;
       gap: 4px;
       z-index: 14;
@@ -37,19 +38,20 @@
     }
 
     #top-controls-main {
-      display: flex;
+      display: inline-flex;
       flex-direction: column;
       gap: 4px;
     }
 
     #topbar,
     #toolbar {
-      display: flex;
-      flex-wrap: wrap;
+      display: inline-flex;
+      flex-wrap: nowrap;
       gap: 4px;
-      align-items: center;
-      width: 100%;
+      align-items: stretch;
       justify-content: flex-start;
+      width: fit-content;
+      max-width: 100%;
     }
 
     #topbar > .btn,
@@ -84,12 +86,12 @@
     }
 
     #top-toggle {
-      position: absolute;
-      top: 10px;
-      right: -24px;
+      flex: 0 0 auto;
+      align-self: stretch;
       z-index: 15;
-      width: 24px;
-      min-height: 54px;
+      width: 26px;
+      min-width: 26px;
+      min-height: 34px;
       padding: 6px 3px;
       border-radius: 0 12px 12px 0;
       font-size: 14px;
@@ -107,8 +109,8 @@
     }
 
     body.top-hidden #top-controls {
-      transform: translateX(calc(-100% + 36px));
-      opacity: 0.94;
+      transform: translateX(calc(-100% + 26px - 12px));
+      opacity: 1;
     }
 
     .btn {
@@ -406,7 +408,7 @@
       border: 1px solid rgba(55, 75, 91, 0.88);
       background: rgba(13, 20, 27, 0.96);
       box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
-      z-index: 40;
+      z-index: 60;
     }
 
     .menu-panel .btn {
@@ -462,7 +464,7 @@
 
     @media (max-width: 720px) {
       #top-controls {
-        width: calc(100vw - 24px);
+        max-width: calc(100vw - 12px);
       }
 
       #controls {
@@ -507,6 +509,7 @@
           </div>
         </details>
         <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
+        <button class="btn secondary" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main">&lt;</button>
         <span class="hint" id="hint"></span>
       </div>
 
@@ -532,8 +535,6 @@
         <button class="btn" data-tool="del-wall">Delete wall</button>
       </div>
     </div>
-
-    <button class="btn secondary" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main">&lt;</button>
   </div>
 
   <button class="btn secondary" id="panel-toggle" aria-expanded="true" aria-controls="controls">Hide</button>
