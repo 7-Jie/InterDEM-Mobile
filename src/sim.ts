@@ -42,11 +42,17 @@ const ENDPOINT_SHARED_START = 1;
 const ENDPOINT_SHARED_END = 2;
 const WALL_CONNECTION_EPS = 1e-3;
 const OPEN_WALL_END_FADE_PX = 3;
+const MAX_WALL_OVERLAP_FRACTION = 0.35;
+const OPEN_ENDPOINT_RADIUS_SCALE = 0.35;
 
-export type ParticleShape = 'ellipse' | 'sphere';
+export type ParticleShape = 'ellipse' | 'sphere' | 'superellipse';
+export const PARTICLE_SHAPE_SPHERE = 0;
+export const PARTICLE_SHAPE_ELLIPSE = 1;
+export const PARTICLE_SHAPE_SUPERELLIPSE = 2;
 
 export interface Params {
   particleShape: ParticleShape;
+  superellipsePower: number;
   kn: number;
   kt: number;
   e: number;
@@ -87,6 +93,8 @@ export class DEMSim {
   ay: Float32Array;
   a: Float32Array;
   b: Float32Array;
+  shape: Uint8Array;
+  superellipsePower: Float32Array;
   th: Float32Array;
   w: Float32Array;
   I: Float32Array;
@@ -124,6 +132,8 @@ export class DEMSim {
     this.ay = mk(maxN);
     this.a = mk(maxN);
     this.b = mk(maxN);
+    this.shape = new Uint8Array(maxN);
+    this.superellipsePower = mk(maxN);
     this.th = mk(maxN);
     this.w = mk(maxN);
     this.I = mk(maxN);
@@ -158,7 +168,7 @@ export class DEMSim {
     this.grid = makeGrid(this.width, this.height, nextCell, this.maxN);
   }
 
-  add(px: number, py: number, aa: number, bb: number) {
+  add(px: number, py: number, aa: number, bb: number, shape = this.p.particleShape, superellipsePower = this.p.superellipsePower) {
     if (this.n >= this.maxN) return;
     const i = this.n++;
     this.x[i] = px;
@@ -169,6 +179,8 @@ export class DEMSim {
     this.ay[i] = 0;
     this.a[i] = aa;
     this.b[i] = bb;
+    this.shape[i] = particleShapeCode(shape);
+    this.superellipsePower[i] = clampSuperellipsePower(superellipsePower);
     this.th[i] = Math.random() * Math.PI * 2;
     this.w[i] = 0;
 
@@ -200,6 +212,8 @@ export class DEMSim {
       this.ay[idx] = this.ay[last];
       this.a[idx] = this.a[last];
       this.b[idx] = this.b[last];
+      this.shape[idx] = this.shape[last];
+      this.superellipsePower[idx] = this.superellipsePower[last];
       this.th[idx] = this.th[last];
       this.w[idx] = this.w[last];
       this.I[idx] = this.I[last];
@@ -453,10 +467,10 @@ export class DEMSim {
           const vn = vcx * contact.nx + vcy * contact.ny;
           const vt = vcx * contact.tx + vcy * contact.ty;
 
-          const endpointScale = this.p.particleShape === 'ellipse' ? 0.18 : 0.55;
-          const endpointKtScale = this.p.particleShape === 'ellipse' ? 0.04 : 0.18;
-          const endpointMuScale = this.p.particleShape === 'ellipse' ? 0.02 : 0.12;
-          const endpointCtScale = this.p.particleShape === 'ellipse' ? 0.2 : 0.4;
+          const endpointScale = this.isSphere(i) ? 0.35 : 0.12;
+          const endpointKtScale = this.isSphere(i) ? 0.08 : 0.015;
+          const endpointMuScale = this.isSphere(i) ? 0.04 : 0.008;
+          const endpointCtScale = this.isSphere(i) ? 0.25 : 0.1;
           const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
           const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
           const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
@@ -583,12 +597,57 @@ export class DEMSim {
         w[i] = (w[i] + alph * stepDt) * wDamp;
         th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
       }
+      this.enforceWallConstraints(n);
     }
 
     this.pairContacts = pairContacts;
     this.wallContacts = wallContacts;
     this.boundaryContacts = boundaryContacts;
     this.contactCount = totalContacts;
+  }
+
+  enforceWallConstraints(count = this.n) {
+    const boundarySegments: Array<[number, number, number, number]> = [
+      [0, 0, this.width, 0],
+      [this.width, 0, this.width, this.height],
+      [this.width, this.height, 0, this.height],
+      [0, this.height, 0, 0],
+    ];
+    const boundaryNormals: Array<[number, number]> = [
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+      [1, 0],
+    ];
+
+    for (let iter = 0; iter < 2; iter++) {
+      for (let i = 0; i < count; i++) {
+        for (let widx = 0; widx < this.nWalls; widx++) {
+          if (this.wallGhost[widx] !== 0) continue;
+          const contact = this.solveWallContact(i, widx);
+          if (contact) this.projectOutOfWall(i, contact);
+        }
+        for (let bidx = 0; bidx < boundarySegments.length; bidx++) {
+          const segment = boundarySegments[bidx];
+          const normal = boundaryNormals[bidx];
+          const contact = this.solveBoundaryContact(i, segment[0], segment[1], segment[2], segment[3], normal[0], normal[1]);
+          if (contact) this.projectOutOfWall(i, contact);
+        }
+      }
+    }
+  }
+
+  private projectOutOfWall(i: number, contact: WallContact) {
+    const scale = contact.feature === 0 ? 1 : 0;
+    const overlap = Math.max(0, contact.overlap) * scale;
+    if (overlap <= 0) return;
+    this.x[i] += contact.nx * (overlap + 1e-4);
+    this.y[i] += contact.ny * (overlap + 1e-4);
+    const vn = this.vx[i] * contact.nx + this.vy[i] * contact.ny;
+    if (vn < 0) {
+      this.vx[i] -= vn * contact.nx;
+      this.vy[i] -= vn * contact.ny;
+    }
   }
 
   private ensureWallCapacity() {
@@ -679,12 +738,23 @@ export class DEMSim {
     return { x: ax + t * abx, y: ay + t * aby, t };
   }
 
+  private centerSegmentDistance(i: number, ax: number, ay: number, bx: number, by: number) {
+    const c = this.closestPointOnSegment(this.x[i], this.y[i], ax, ay, bx, by);
+    return Math.hypot(this.x[i] - c.x, this.y[i] - c.y);
+  }
+
   private particleRadius(i: number) {
     return Math.sqrt(Math.max(1e-6, this.a[i] * this.b[i]));
   }
 
+  private clampWallOverlap(overlap: number, i: number) {
+    if (!Number.isFinite(overlap)) return 0;
+    const limit = Math.max(1, Math.max(this.a[i], this.b[i]) * MAX_WALL_OVERLAP_FRACTION);
+    return Math.min(overlap, limit);
+  }
+
   private solvePairContact(i: number, j: number): PairContact | null {
-    if (this.p.particleShape === 'sphere') {
+    if (this.isSphere(i) && this.isSphere(j)) {
       return this.solvePairContactSphere(i, j);
     }
     return this.solvePairContactEllipse(i, j);
@@ -789,7 +859,7 @@ export class DEMSim {
     nx: number,
     ny: number,
   ): WallContact | null {
-    if (this.p.particleShape === 'sphere') {
+    if (this.isSphere(i)) {
       return this.solveBoundaryContactSphere(i, ax, ay, nx, ny);
     }
     return this.solveBoundaryContactEllipse(i, ax, ay, bx, by, nx, ny);
@@ -824,7 +894,7 @@ export class DEMSim {
   ): WallContact | null {
     const p = this.supportPointWorld(i, -nx, -ny);
     const signedDistance = (p.x - ax) * nx + (p.y - ay) * ny;
-    const overlap = -signedDistance;
+    const overlap = this.clampWallOverlap(-signedDistance, i);
     if (overlap <= 0) return null;
 
     return {
@@ -840,7 +910,7 @@ export class DEMSim {
   }
 
   private solveSegmentContact(i: number, widx: number, ax: number, ay: number, bx: number, by: number): WallContact | null {
-    if (this.p.particleShape === 'sphere') {
+    if (this.isSphere(i)) {
       return this.solveSegmentContactSphere(i, widx, ax, ay, bx, by);
     }
     return this.solveSegmentContactEllipse(i, widx, ax, ay, bx, by);
@@ -853,12 +923,11 @@ export class DEMSim {
     const wallRadius = Math.max(0, this.p.wallRadius);
     const startShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_START) !== 0;
     const endShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
-    const startRadius = startShared ? this.effectiveWallRadius(widx, 1, 0, segl) : 0;
-    const endRadius = endShared ? this.effectiveWallRadius(widx, 2, 1, segl) : 0;
+    const startRadius = startShared ? 0 : this.effectiveWallRadius(widx, 1, 0, segl) * OPEN_ENDPOINT_RADIUS_SCALE;
+    const endRadius = endShared ? 0 : this.effectiveWallRadius(widx, 2, 1, segl) * OPEN_ENDPOINT_RADIUS_SCALE;
     let best: WallContact | null = null;
     best = this.pickBetterWallContact(best, this.solvePointContactSphere(i, ax, ay, startRadius, 1));
     best = this.pickBetterWallContact(best, this.solvePointContactSphere(i, bx, by, endRadius, 2));
-
     if (segl <= 1e-12) return best;
 
     const trimStart = this.wallEndpointTrim(startRadius, segl, startShared);
@@ -880,14 +949,20 @@ export class DEMSim {
     const segy = by - ay;
     const segl = Math.hypot(segx, segy);
     const wallRadius = Math.max(0, this.p.wallRadius);
+    if (
+      segl > 1e-12 &&
+      this.centerSegmentDistance(i, ax, ay, bx, by) >
+        Math.max(this.a[i], this.b[i]) + wallRadius + OPEN_WALL_END_FADE_PX
+    ) {
+      return null;
+    }
     const startShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_START) !== 0;
     const endShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
-    const startRadius = startShared ? this.effectiveWallRadius(widx, 1, 0, segl) : 0;
-    const endRadius = endShared ? this.effectiveWallRadius(widx, 2, 1, segl) : 0;
+    const startRadius = startShared ? 0 : this.effectiveWallRadius(widx, 1, 0, segl) * OPEN_ENDPOINT_RADIUS_SCALE;
+    const endRadius = endShared ? 0 : this.effectiveWallRadius(widx, 2, 1, segl) * OPEN_ENDPOINT_RADIUS_SCALE;
     let best: WallContact | null = null;
     best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, ax, ay, startRadius, 1));
     best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, bx, by, endRadius, 2));
-
     if (segl <= 1e-12) return best;
 
     const trimStart = this.wallEndpointTrim(startRadius, segl, startShared);
@@ -939,6 +1014,7 @@ export class DEMSim {
     const overlap = radius + wallRadius - nl;
     if (overlap <= 0) return null;
 
+    const feature = c.t <= 1e-6 ? 1 : c.t >= 1 - 1e-6 ? 2 : 0;
     return {
       nx,
       ny,
@@ -947,7 +1023,7 @@ export class DEMSim {
       overlap,
       px: this.x[i] - nx * radius,
       py: this.y[i] - ny * radius,
-      feature: 0,
+      feature,
     };
   }
 
@@ -982,7 +1058,8 @@ export class DEMSim {
     }
 
     let p: SupportPoint | null = null;
-    for (let iter = 0; iter < 4; iter++) {
+    const refinementIters = this.shapePower(i) === 2 ? 4 : 2;
+    for (let iter = 0; iter < refinementIters; iter++) {
       p = this.supportPointWorld(i, -nx, -ny);
       c = this.closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
       const gx = p.x - c.x;
@@ -997,8 +1074,9 @@ export class DEMSim {
     p = this.supportPointWorld(i, -nx, -ny);
     c = this.closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
     const gap = (p.x - c.x) * nx + (p.y - c.y) * ny;
-    const overlap = wallRadius - gap;
+    const overlap = this.clampWallOverlap(wallRadius - gap, i);
     if (overlap <= 0) return null;
+    const feature = c.t <= 1e-6 ? 1 : c.t >= 1 - 1e-6 ? 2 : 0;
 
     return {
       nx,
@@ -1008,7 +1086,7 @@ export class DEMSim {
       overlap,
       px: p.x,
       py: p.y,
-      feature: 0,
+      feature,
     };
   }
 
@@ -1067,7 +1145,8 @@ export class DEMSim {
     ny /= nl;
 
     let p: SupportPoint | null = null;
-    for (let iter = 0; iter < 4; iter++) {
+    const refinementIters = this.shapePower(i) === 2 ? 4 : 2;
+    for (let iter = 0; iter < refinementIters; iter++) {
       p = this.supportPointWorld(i, -nx, -ny);
       const gx = p.x - cx;
       const gy = p.y - cy;
@@ -1080,7 +1159,7 @@ export class DEMSim {
 
     p = this.supportPointWorld(i, -nx, -ny);
     const gap = Math.hypot(p.x - cx, p.y - cy);
-    const overlap = wallRadius - gap;
+    const overlap = this.clampWallOverlap(wallRadius - gap, i);
     if (overlap <= 0) return null;
 
     return {
@@ -1142,7 +1221,7 @@ export class DEMSim {
       overlap: overlap / sumW,
       px: px / sumW,
       py: py / sumW,
-      feature: 0,
+      feature: best.feature,
     };
   }
 
@@ -1216,6 +1295,15 @@ export class DEMSim {
     return 0.08 * Math.sqrt(Math.max(0, 0.5 * (1 - dot)));
   }
 
+  private isSphere(i: number) {
+    return this.shape[i] === PARTICLE_SHAPE_SPHERE;
+  }
+
+  private shapePower(i: number) {
+    if (this.shape[i] !== PARTICLE_SHAPE_SUPERELLIPSE) return 2;
+    return clampSuperellipsePower(this.superellipsePower[i]);
+  }
+
   private supportPointWorld(i: number, dirx: number, diry: number): SupportPoint {
     const theta = this.th[i];
     const c = Math.cos(theta);
@@ -1223,12 +1311,21 @@ export class DEMSim {
 
     const dlx = c * dirx + s * diry;
     const dly = -s * dirx + c * diry;
-    const denom = Math.sqrt(
-      Math.max(1e-12, (this.a[i] * dlx) * (this.a[i] * dlx) + (this.b[i] * dly) * (this.b[i] * dly)),
-    );
-
-    const lx = (this.a[i] * this.a[i] * dlx) / denom;
-    const ly = (this.b[i] * this.b[i] * dly) / denom;
+    const p = this.shapePower(i);
+    const ux = this.a[i] * dlx;
+    const uy = this.b[i] * dly;
+    const q = p / (p - 1);
+    const l = Math.pow(Math.pow(Math.abs(ux), q) + Math.pow(Math.abs(uy), q), 1 / q);
+    let lx = this.a[i];
+    let ly = 0;
+    if (Number.isFinite(l) && l > 1e-12) {
+      lx = this.a[i] * Math.sign(ux) * Math.pow(Math.abs(ux) / l, 1 / (p - 1));
+      ly = this.b[i] * Math.sign(uy) * Math.pow(Math.abs(uy) / l, 1 / (p - 1));
+    }
+    if (!Number.isFinite(lx) || !Number.isFinite(ly)) {
+      lx = this.a[i];
+      ly = 0;
+    }
 
     return {
       x: this.x[i] + c * lx - s * ly,
@@ -1242,8 +1339,11 @@ export class DEMSim {
     const theta = this.th[i];
     const c = Math.cos(theta);
     const s = Math.sin(theta);
-    const nlx = lx / Math.max(1e-12, this.a[i] * this.a[i]);
-    const nly = ly / Math.max(1e-12, this.b[i] * this.b[i]);
+    const p = this.shapePower(i);
+    const sx = lx / Math.max(1e-12, this.a[i]);
+    const sy = ly / Math.max(1e-12, this.b[i]);
+    const nlx = (Math.sign(sx) * Math.pow(Math.abs(sx), p - 1)) / Math.max(1e-12, this.a[i]);
+    const nly = (Math.sign(sy) * Math.pow(Math.abs(sy), p - 1)) / Math.max(1e-12, this.b[i]);
     const nx = c * nlx - s * nly;
     const ny = s * nlx + c * nly;
     const nl = Math.hypot(nx, ny);
@@ -1284,4 +1384,14 @@ export class DEMSim {
       state: { tx: tx * tangentialDisp, ty: ty * tangentialDisp, feature },
     };
   }
+}
+
+export function particleShapeCode(shape: ParticleShape) {
+  if (shape === 'sphere') return PARTICLE_SHAPE_SPHERE;
+  if (shape === 'superellipse') return PARTICLE_SHAPE_SUPERELLIPSE;
+  return PARTICLE_SHAPE_ELLIPSE;
+}
+
+export function clampSuperellipsePower(value: number) {
+  return Math.min(8, Math.max(1.1, Number.isFinite(value) ? value : 4));
 }

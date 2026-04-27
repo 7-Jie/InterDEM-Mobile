@@ -1,5 +1,5 @@
 import { makeGrid, rebuild, forEachNeighborPair } from './grid';
-import type { Params } from './sim';
+import { PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, type Params } from './sim';
 
 interface ContactState {
   tx: number;
@@ -56,6 +56,8 @@ interface StepPayload {
   vy: Float32Array;
   a: Float32Array;
   b: Float32Array;
+  shape: Uint8Array;
+  superellipsePower: Float32Array;
   th: Float32Array;
   w: Float32Array;
   m: Float32Array;
@@ -83,6 +85,8 @@ const WALL_KEY_STRIDE = 1 << 20;
 const ENDPOINT_SHARED_START = 1;
 const ENDPOINT_SHARED_END = 2;
 const OPEN_WALL_END_FADE_PX = 3;
+const MAX_WALL_OVERLAP_FRACTION = 0.35;
+const OPEN_ENDPOINT_RADIUS_SCALE = 0.35;
 
 let pairContacts = new Map<number, ContactState>();
 let wallContacts = new Map<number, ContactState>();
@@ -126,6 +130,8 @@ function computeChunk(payload: StepPayload): StepResult {
     vy,
     a,
     b,
+    shape,
+    superellipsePower,
     th,
     w,
     m,
@@ -169,7 +175,7 @@ function computeChunk(payload: StepPayload): StepResult {
 
   forEachNeighborPair(grid, x, y, (i, j) => {
     if (i < start || i >= end) return;
-    const contact = solvePairContact(i, j, x, y, a, b, th, params.particleShape);
+    const contact = solvePairContact(i, j, x, y, a, b, shape, superellipsePower, th);
     if (!contact) return;
 
     contactCount++;
@@ -235,12 +241,13 @@ function computeChunk(payload: StepPayload): StepResult {
         y,
         a,
         b,
+        shape,
+        superellipsePower,
         th,
         wallEndpointMask,
         wallEndpointScaleStart,
         wallEndpointScaleEnd,
         params.wallRadius,
-        params.particleShape,
       );
       if (!contact) continue;
 
@@ -269,10 +276,10 @@ function computeChunk(payload: StepPayload): StepResult {
       const vn = vcx * contact.nx + vcy * contact.ny;
       const vt = vcx * contact.tx + vcy * contact.ty;
 
-      const endpointScale = params.particleShape === 'ellipse' ? 0.18 : 0.55;
-      const endpointKtScale = params.particleShape === 'ellipse' ? 0.04 : 0.18;
-      const endpointMuScale = params.particleShape === 'ellipse' ? 0.02 : 0.12;
-      const endpointCtScale = params.particleShape === 'ellipse' ? 0.2 : 0.4;
+      const endpointScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.35 : 0.12;
+      const endpointKtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.08 : 0.015;
+      const endpointMuScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.04 : 0.008;
+      const endpointCtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.25 : 0.1;
       const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
       const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
       const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
@@ -331,8 +338,9 @@ function computeChunk(payload: StepPayload): StepResult {
         y,
         a,
         b,
+        shape,
+        superellipsePower,
         th,
-        params.particleShape,
       );
       if (!contact) continue;
 
@@ -419,13 +427,14 @@ function solvePairContact(
   y: Float32Array,
   a: Float32Array,
   b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
   th: Float32Array,
-  particleShape: Params['particleShape'],
 ): PairContact | null {
-  if (particleShape === 'sphere') {
+  if (shape[i] === PARTICLE_SHAPE_SPHERE && shape[j] === PARTICLE_SHAPE_SPHERE) {
     return solvePairContactSphere(i, j, x, y, a, b);
   }
-  return solvePairContactEllipse(i, j, x, y, a, b, th);
+  return solvePairContactEllipse(i, j, x, y, a, b, shape, superellipsePower, th);
 }
 
 function solvePairContactSphere(
@@ -473,6 +482,8 @@ function solvePairContactEllipse(
   y: Float32Array,
   a: Float32Array,
   b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
   th: Float32Array,
 ): PairContact | null {
   let nx = x[j] - x[i];
@@ -485,10 +496,10 @@ function solvePairContactEllipse(
   let pi: SupportPoint | null = null;
   let pj: SupportPoint | null = null;
   for (let iter = 0; iter < 5; iter++) {
-    pi = supportPointWorld(i, nx, ny, x, y, a, b, th);
-    pj = supportPointWorld(j, -nx, -ny, x, y, a, b, th);
-    const ni = surfaceNormalWorld(i, pi.lx, pi.ly, a, b, th);
-    const nj = surfaceNormalWorld(j, pj.lx, pj.ly, a, b, th);
+    pi = supportPointWorld(i, nx, ny, x, y, a, b, shape, superellipsePower, th);
+    pj = supportPointWorld(j, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
+    const ni = surfaceNormalWorld(i, pi.lx, pi.ly, a, b, shape, superellipsePower, th);
+    const nj = surfaceNormalWorld(j, pj.lx, pj.ly, a, b, shape, superellipsePower, th);
     const avgx = ni.x - nj.x;
     const avgy = ni.y - nj.y;
     const al = Math.hypot(avgx, avgy);
@@ -506,8 +517,8 @@ function solvePairContactEllipse(
     }
   }
 
-  pi = supportPointWorld(i, nx, ny, x, y, a, b, th);
-  pj = supportPointWorld(j, -nx, -ny, x, y, a, b, th);
+  pi = supportPointWorld(i, nx, ny, x, y, a, b, shape, superellipsePower, th);
+  pj = supportPointWorld(j, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
   const gap = (pj.x - pi.x) * nx + (pj.y - pi.y) * ny;
   const overlap = -gap;
   if (overlap <= 0) return null;
@@ -527,10 +538,11 @@ function solveBoundaryContact(
   y: Float32Array,
   a: Float32Array,
   b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
   th: Float32Array,
-  particleShape: Params['particleShape'],
 ): WallContact | null {
-  if (particleShape === 'sphere') {
+  if (shape[i] === PARTICLE_SHAPE_SPHERE) {
     const radius = particleRadius(i, a, b);
     const signedDistance = (x[i] - ax) * nx + (y[i] - ay) * ny;
     const overlap = radius - signedDistance;
@@ -538,9 +550,9 @@ function solveBoundaryContact(
     return { nx, ny, tx: -ny, ty: nx, overlap, px: x[i] - nx * radius, py: y[i] - ny * radius, feature: 0 };
   }
 
-  const p = supportPointWorld(i, -nx, -ny, x, y, a, b, th);
+  const p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
   const signedDistance = (p.x - ax) * nx + (p.y - ay) * ny;
-  const overlap = -signedDistance;
+  const overlap = clampWallOverlap(-signedDistance, i, a, b);
   if (overlap <= 0) return null;
   return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature: 0 };
 }
@@ -556,17 +568,18 @@ function solveSegmentContact(
   y: Float32Array,
   a: Float32Array,
   b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
   th: Float32Array,
   wallEndpointMask: Uint8Array,
   wallEndpointScaleStart: Float32Array,
   wallEndpointScaleEnd: Float32Array,
   wallRadius: number,
-  particleShape: Params['particleShape'],
 ): WallContact | null {
-  if (particleShape === 'sphere') {
+  if (shape[i] === PARTICLE_SHAPE_SPHERE) {
     return solveSegmentContactSphere(i, widx, ax, ay, bx, by, x, y, a, b, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, wallRadius);
   }
-  return solveSegmentContactEllipse(i, widx, ax, ay, bx, by, x, y, a, b, th, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, wallRadius);
+  return solveSegmentContactEllipse(i, widx, ax, ay, bx, by, x, y, a, b, shape, superellipsePower, th, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, wallRadius);
 }
 
 function solveSegmentContactSphere(
@@ -592,11 +605,11 @@ function solveSegmentContactSphere(
   const startShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_START) !== 0;
   const endShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
   const startRadius = startShared
-    ? effectiveWallRadius(widx, 1, 0, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    ? 0
+    : effectiveWallRadius(widx, 1, 0, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius) * OPEN_ENDPOINT_RADIUS_SCALE;
   const endRadius = endShared
-    ? effectiveWallRadius(widx, 2, 1, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    ? 0
+    : effectiveWallRadius(widx, 2, 1, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius) * OPEN_ENDPOINT_RADIUS_SCALE;
   let best: WallContact | null = null;
   best = pickBetterWallContact(
     best,
@@ -637,6 +650,8 @@ function solveSegmentContactEllipse(
   y: Float32Array,
   a: Float32Array,
   b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
   th: Float32Array,
   wallEndpointMask: Uint8Array,
   wallEndpointScaleStart: Float32Array,
@@ -647,22 +662,28 @@ function solveSegmentContactEllipse(
   const segy = by - ay;
   const segl = Math.hypot(segx, segy);
   const radius = Math.max(0, wallRadius);
+  if (
+    segl > 1e-12 &&
+    centerSegmentDistance(i, ax, ay, bx, by, x, y) > Math.max(a[i], b[i]) + radius + OPEN_WALL_END_FADE_PX
+  ) {
+    return null;
+  }
   const startShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_START) !== 0;
   const endShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
   const startRadius = startShared
-    ? effectiveWallRadius(widx, 1, 0, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    ? 0
+    : effectiveWallRadius(widx, 1, 0, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius) * OPEN_ENDPOINT_RADIUS_SCALE;
   const endRadius = endShared
-    ? effectiveWallRadius(widx, 2, 1, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    ? 0
+    : effectiveWallRadius(widx, 2, 1, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius) * OPEN_ENDPOINT_RADIUS_SCALE;
   let best: WallContact | null = null;
   best = pickBetterWallContact(
     best,
-    solvePointContactEllipse(i, ax, ay, startRadius, 1, x, y, a, b, th),
+    solvePointContactEllipse(i, ax, ay, startRadius, 1, x, y, a, b, shape, superellipsePower, th),
   );
   best = pickBetterWallContact(
     best,
-    solvePointContactEllipse(i, bx, by, endRadius, 2, x, y, a, b, th),
+    solvePointContactEllipse(i, bx, by, endRadius, 2, x, y, a, b, shape, superellipsePower, th),
   );
 
   if (segl <= 1e-12) return best;
@@ -679,7 +700,7 @@ function solveSegmentContactEllipse(
   const cby = by - diry * trimEnd;
   best = pickBetterWallContact(
     best,
-    solveCoreSegmentContactEllipse(i, cax, cay, cbx, cby, radius, x, y, a, b, th),
+    solveCoreSegmentContactEllipse(i, cax, cay, cbx, cby, radius, x, y, a, b, shape, superellipsePower, th),
   );
   return best;
 }
@@ -717,7 +738,8 @@ function solveCoreSegmentContactSphere(
   const radius = particleRadius(i, a, b);
   const overlap = radius + wallRadius - nl;
   if (overlap <= 0) return null;
-  return { nx, ny, tx: -ny, ty: nx, overlap, px: x[i] - nx * radius, py: y[i] - ny * radius, feature: 0 };
+  const feature = c.t <= 1e-6 ? 1 : c.t >= 1 - 1e-6 ? 2 : 0;
+  return { nx, ny, tx: -ny, ty: nx, overlap, px: x[i] - nx * radius, py: y[i] - ny * radius, feature };
 }
 
 function solveCoreSegmentContactEllipse(
@@ -731,6 +753,8 @@ function solveCoreSegmentContactEllipse(
   y: Float32Array,
   a: Float32Array,
   b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
   th: Float32Array,
 ): WallContact | null {
   const segx = bx - ax;
@@ -751,8 +775,10 @@ function solveCoreSegmentContactEllipse(
   }
 
   let p: SupportPoint | null = null;
-  for (let iter = 0; iter < 4; iter++) {
-    p = supportPointWorld(i, -nx, -ny, x, y, a, b, th);
+  const power = shapePower(i, shape, superellipsePower);
+  const refinementIters = power === 2 ? 4 : 2;
+  for (let iter = 0; iter < refinementIters; iter++) {
+    p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
     c = closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
     const gx = p.x - c.x;
     const gy = p.y - c.y;
@@ -763,12 +789,13 @@ function solveCoreSegmentContactEllipse(
     }
   }
 
-  p = supportPointWorld(i, -nx, -ny, x, y, a, b, th);
+  p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
   c = closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
   const gap = (p.x - c.x) * nx + (p.y - c.y) * ny;
-  const overlap = wallRadius - gap;
+  const overlap = clampWallOverlap(wallRadius - gap, i, a, b);
   if (overlap <= 0) return null;
-  return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature: 0 };
+  const feature = c.t <= 1e-6 ? 1 : c.t >= 1 - 1e-6 ? 2 : 0;
+  return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature };
 }
 
 function solvePointContactSphere(
@@ -811,6 +838,8 @@ function solvePointContactEllipse(
   y: Float32Array,
   a: Float32Array,
   b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
   th: Float32Array,
 ): WallContact | null {
   if (wallRadius <= 0) return null;
@@ -827,8 +856,10 @@ function solvePointContactEllipse(
   ny /= nl;
 
   let p: SupportPoint | null = null;
-  for (let iter = 0; iter < 4; iter++) {
-    p = supportPointWorld(i, -nx, -ny, x, y, a, b, th);
+  const power = shapePower(i, shape, superellipsePower);
+  const refinementIters = power === 2 ? 4 : 2;
+  for (let iter = 0; iter < refinementIters; iter++) {
+    p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
     const gx = p.x - cx;
     const gy = p.y - cy;
     const gl = Math.hypot(gx, gy);
@@ -838,9 +869,9 @@ function solvePointContactEllipse(
     }
   }
 
-  p = supportPointWorld(i, -nx, -ny, x, y, a, b, th);
+  p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
   const gap = Math.hypot(p.x - cx, p.y - cy);
-  const overlap = wallRadius - gap;
+  const overlap = clampWallOverlap(wallRadius - gap, i, a, b);
   if (overlap <= 0) return null;
   return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature };
 }
@@ -892,7 +923,7 @@ function mergeWallContacts(contacts: WallContact[]) {
     overlap: overlap / sumW,
     px: px / sumW,
     py: py / sumW,
-    feature: 0,
+    feature: best.feature,
   };
 }
 
@@ -906,6 +937,17 @@ function closestPointOnSegment(px: number, py: number, ax: number, ay: number, b
     t = Math.min(1, Math.max(0, t));
   }
   return { x: ax + t * abx, y: ay + t * aby, t };
+}
+
+function centerSegmentDistance(i: number, ax: number, ay: number, bx: number, by: number, x: Float32Array, y: Float32Array) {
+  const c = closestPointOnSegment(x[i], y[i], ax, ay, bx, by);
+  return Math.hypot(x[i] - c.x, y[i] - c.y);
+}
+
+function clampWallOverlap(overlap: number, i: number, a: Float32Array, b: Float32Array) {
+  if (!Number.isFinite(overlap)) return 0;
+  const limit = Math.max(1, Math.max(a[i], b[i]) * MAX_WALL_OVERLAP_FRACTION);
+  return Math.min(overlap, limit);
 }
 
 function effectiveWallRadius(
@@ -942,24 +984,65 @@ function wallFeaturePriority(feature: number) {
   return feature === 0 ? 1 : 0;
 }
 
-function supportPointWorld(i: number, dirx: number, diry: number, x: Float32Array, y: Float32Array, a: Float32Array, b: Float32Array, th: Float32Array): SupportPoint {
+function shapePower(i: number, shape: Uint8Array, superellipsePower: Float32Array) {
+  if (shape[i] !== PARTICLE_SHAPE_SUPERELLIPSE) return 2;
+  const value = superellipsePower[i];
+  return Math.min(8, Math.max(1.1, Number.isFinite(value) ? value : 4));
+}
+
+function supportPointWorld(
+  i: number,
+  dirx: number,
+  diry: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+): SupportPoint {
   const theta = th[i];
   const c = Math.cos(theta);
   const s = Math.sin(theta);
   const dlx = c * dirx + s * diry;
   const dly = -s * dirx + c * diry;
-  const denom = Math.sqrt(Math.max(1e-12, (a[i] * dlx) * (a[i] * dlx) + (b[i] * dly) * (b[i] * dly)));
-  const lx = (a[i] * a[i] * dlx) / denom;
-  const ly = (b[i] * b[i] * dly) / denom;
+  const p = shapePower(i, shape, superellipsePower);
+  const ux = a[i] * dlx;
+  const uy = b[i] * dly;
+  const q = p / (p - 1);
+  const l = Math.pow(Math.pow(Math.abs(ux), q) + Math.pow(Math.abs(uy), q), 1 / q);
+  let lx = a[i];
+  let ly = 0;
+  if (Number.isFinite(l) && l > 1e-12) {
+    lx = a[i] * Math.sign(ux) * Math.pow(Math.abs(ux) / l, 1 / (p - 1));
+    ly = b[i] * Math.sign(uy) * Math.pow(Math.abs(uy) / l, 1 / (p - 1));
+  }
+  if (!Number.isFinite(lx) || !Number.isFinite(ly)) {
+    lx = a[i];
+    ly = 0;
+  }
   return { x: x[i] + c * lx - s * ly, y: y[i] + s * lx + c * ly, lx, ly };
 }
 
-function surfaceNormalWorld(i: number, lx: number, ly: number, a: Float32Array, b: Float32Array, th: Float32Array) {
+function surfaceNormalWorld(
+  i: number,
+  lx: number,
+  ly: number,
+  a: Float32Array,
+  b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+) {
   const theta = th[i];
   const c = Math.cos(theta);
   const s = Math.sin(theta);
-  const nlx = lx / Math.max(1e-12, a[i] * a[i]);
-  const nly = ly / Math.max(1e-12, b[i] * b[i]);
+  const p = shapePower(i, shape, superellipsePower);
+  const sx = lx / Math.max(1e-12, a[i]);
+  const sy = ly / Math.max(1e-12, b[i]);
+  const nlx = (Math.sign(sx) * Math.pow(Math.abs(sx), p - 1)) / Math.max(1e-12, a[i]);
+  const nly = (Math.sign(sy) * Math.pow(Math.abs(sy), p - 1)) / Math.max(1e-12, b[i]);
   const nx = c * nlx - s * nly;
   const ny = s * nlx + c * nly;
   const nl = Math.hypot(nx, ny);

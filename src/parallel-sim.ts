@@ -132,6 +132,8 @@ export class ParallelSimController {
       vy: this.sim.vy.slice(0, n),
       a: this.sim.a.slice(0, n),
       b: this.sim.b.slice(0, n),
+      shape: this.sim.shape.slice(0, n),
+      superellipsePower: this.sim.superellipsePower.slice(0, n),
       th: this.sim.th.slice(0, n),
       w: this.sim.w.slice(0, n),
       m: this.sim.m.slice(0, n),
@@ -231,5 +233,6 @@ export class ParallelSimController {
         w[i] = 0;
       }
     }
+    this.sim.enforceWallConstraints(stepParticleCount);
   }
 }

@@ -4,6 +4,7 @@ type MotionMode = 'idle' | 'running' | 'paused';
 
 export interface UIState {
   particleShape: ParticleShape;
+  superellipsePower: number;
   gravityControlMode: 'manual' | 'device';
   wallMotionSpeed: number;
   wallMotionDirX: number;
@@ -122,16 +123,29 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   const statsSection = makeSection('Status');
   panel.appendChild(statsSection.wrap);
-  statsSection.body.classList.add('ui-stats-grid');
-  makeStat(statsSection.body, 'Particles', 'particles');
-  makeStat(statsSection.body, 'Walls', 'walls');
-  makeStat(statsSection.body, 'Contacts', 'contacts');
-  makeStat(statsSection.body, 'Workers', 'workers');
-  makeStat(statsSection.body, 'FPS', 'fps');
-  makeStat(statsSection.body, 'Sim time', 'simTime');
-  makeStat(statsSection.body, 'Tool', 'tool');
-  makeStat(statsSection.body, 'Selected wall', 'selectedWall');
-  makeStat(statsSection.body, 'Wall motion', 'wallMotion');
+  const statsGrid = document.createElement('div');
+  statsGrid.className = 'ui-stats-grid';
+  statsSection.body.appendChild(statsGrid);
+  makeStat(statsGrid, 'Particles', 'particles');
+  makeStat(statsGrid, 'Walls', 'walls');
+  makeStat(statsGrid, 'Contacts', 'contacts');
+  makeStat(statsGrid, 'Workers', 'workers');
+  makeStat(statsGrid, 'FPS', 'fps');
+  makeStat(statsGrid, 'Sim time', 'simTime');
+  makeStat(statsGrid, 'Tool', 'tool');
+  makeStat(statsGrid, 'Selected wall', 'selectedWall');
+  makeStat(statsGrid, 'Wall motion', 'wallMotion');
+
+  makeSubheading(statsSection.body, 'Particles');
+  mkSelect(statsSection.body, 'Particle shape', 'particleShape', [
+    { label: 'Sphere', value: 'sphere' },
+    { label: 'Ellipse', value: 'ellipse' },
+    { label: 'Superellipse', value: 'superellipse' },
+  ]);
+  mkRange(statsSection.body, 'Superellipse power', 1.1, 8, 0.1, 'superellipsePower', formatFixed1, false);
+  mkRange(statsSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
+  mkRange(statsSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
+  mkRange(statsSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
 
   const contactSection = makeSection('Contact Model');
   panel.appendChild(contactSection.wrap);
@@ -156,10 +170,6 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   const environmentSection = makeSection('Environment');
   panel.appendChild(environmentSection.wrap);
-  mkSelect(environmentSection.body, 'Particle shape', 'particleShape', [
-    { label: 'Ellipse', value: 'ellipse' },
-    { label: 'Sphere', value: 'sphere' },
-  ]);
   mkRangeWithNumber(environmentSection.body, 'g', 0, 2000, 10, 'g', formatInteger);
   mkSelect(environmentSection.body, 'Gravity source', 'gravityControlMode', [
     { label: 'Manual', value: 'manual' },
@@ -186,10 +196,6 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   const deviceGravityNote = document.createElement('div');
   deviceGravityNote.className = 'ui-note';
   environmentSection.body.appendChild(deviceGravityNote);
-
-  mkRange(environmentSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
-  mkRange(environmentSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
-  mkRange(environmentSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
 
   const wallMotionSection = makeSection('Wall Motion');
   panel.appendChild(wallMotionSection.wrap);
@@ -421,6 +427,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     step: number,
     key: NumericKey,
     formatter: (value: number) => string,
+    showValue = true,
   ) {
     const wrap = document.createElement('label');
     wrap.className = 'ui-field';
@@ -434,7 +441,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     header.appendChild(name);
 
     const value = document.createElement('span');
-    header.appendChild(value);
+    if (showValue) header.appendChild(value);
 
     const input = document.createElement('input');
     input.type = 'range';
@@ -445,7 +452,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
     const sync = () => {
       input.value = String(state[key]);
-      value.textContent = formatter(state[key]);
+      if (showValue) value.textContent = formatter(state[key]);
     };
 
     input.addEventListener('input', () => {

@@ -67,6 +67,7 @@ const octx = overlay.getContext('2d')!;
 
 const params: Params = {
   particleShape: 'sphere',
+  superellipsePower: 4.0,
   kn: 5e6,
   kt: 5e6,
   e: 0.35,
@@ -96,6 +97,7 @@ const sim = new DEMSim(
 
 const uiState: UIState = {
   particleShape: params.particleShape,
+  superellipsePower: params.superellipsePower,
   gravityControlMode: 'manual',
   wallMotionSpeed: 40,
   wallMotionDirX: 1,
@@ -400,7 +402,11 @@ requestAnimationFrame((now) => {
 function applyUIToParams() {
   if (params.particleShape !== uiState.particleShape) {
     params.particleShape = uiState.particleShape;
-    sim.invalidateContactHistory();
+  }
+  const nextSuperellipsePower = clamp(uiState.superellipsePower, 1.1, 8);
+  if (Math.abs(params.superellipsePower - nextSuperellipsePower) > 1e-9) {
+    params.superellipsePower = nextSuperellipsePower;
+    uiState.superellipsePower = nextSuperellipsePower;
   }
   params.kn = uiState.kn;
   params.kt = uiState.kt;
@@ -737,10 +743,10 @@ function addParticle(px: number, py: number) {
   const before = sim.n;
   const base = uiState.radius;
   const jitter = uiState.radiusJitter;
-  if (params.particleShape === 'sphere') {
+  if (uiState.particleShape === 'sphere') {
     const scale = 1 + (Math.random() * 2 - 1) * jitter;
     const radius = Math.max(3, base * scale);
-    sim.add(px, py, radius, radius);
+    sim.add(px, py, radius, radius, uiState.particleShape, uiState.superellipsePower);
     return sim.n > before ? sim.n - 1 : -1;
   }
 
@@ -748,7 +754,7 @@ function addParticle(px: number, py: number) {
   const scaleB = 1 + (Math.random() * 2 - 1) * jitter;
   const aa = Math.max(3, base * scaleA);
   const bb = Math.max(3, base * 0.75 * scaleB);
-  sim.add(px, py, aa, bb);
+  sim.add(px, py, aa, bb, uiState.particleShape, uiState.superellipsePower);
   return sim.n > before ? sim.n - 1 : -1;
 }
 
@@ -918,7 +924,7 @@ function resize() {
 }
 
 function particlePickRadius(i: number) {
-  if (params.particleShape === 'sphere') return Math.sqrt(Math.max(1e-6, sim.a[i] * sim.b[i]));
+  if (sim.shape[i] === 0) return Math.sqrt(Math.max(1e-6, sim.a[i] * sim.b[i]));
   return Math.max(sim.a[i], sim.b[i]);
 }
 
@@ -1070,7 +1076,7 @@ async function draw(now: number) {
   lastFrameTime = now;
   fps = fps * 0.9 + (1 / rawFrameDt) * 0.1;
 
-  renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.n, uiState);
+  renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.shape, sim.superellipsePower, sim.n, uiState);
   drawOverlay();
   ui.setStats({
     particles: sim.n,

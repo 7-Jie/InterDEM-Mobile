@@ -494,12 +494,13 @@
 
     <section class="section">
       <div class="section-header">
-        <h2>Ellipse and Sphere Modes</h2>
+        <h2>Particle Shape Modes</h2>
         <span class="section-note">Choose the right shape model for the task</span>
       </div>
       <ul class="list">
         <li><code>Sphere</code> mode is faster and is helpful when you want simpler contacts or larger particle counts.</li>
         <li><code>Ellipse</code> mode captures orientation and rotation effects more clearly, which is useful for anisotropic packing and flow.</li>
+        <li><code>Superellipse</code> mode uses the same oriented-particle controls with a power <code>p</code>: <code>p = 2</code> matches an ellipse, <code>p &gt; 2</code> becomes boxier, and <code>1 &lt; p &lt; 2</code> becomes more diamond-like.</li>
         <li>If a configuration becomes numerically harsh, try reducing stiffness, lowering time step, or increasing substeps.</li>
       </ul>
     </section>
