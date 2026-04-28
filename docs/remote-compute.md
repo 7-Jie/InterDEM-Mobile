@@ -6,78 +6,91 @@ The browser cannot directly consume an arbitrary HPC allocation or desktop CPU b
 
 ## Browser Setup
 
-1. Open the app.
+1. Open the app from the remote compute server, or from the normal dev server.
 2. Open `Status`.
-3. Enter a WebSocket endpoint such as `ws://192.168.1.50:8787`.
+3. Leave the remote address blank when the app was opened from the compute server, or enter a WebSocket endpoint such as `ws://192.168.1.50:8787/compute`.
 4. Click `Connect Remote`.
 
 If the endpoint is unavailable, closes, times out, or sends invalid data, the browser automatically falls back to the local solver.
 
 For HTTPS deployments, use `wss://` because browsers usually block plain `ws://` from secure pages.
 
-## Local Connection Test
+## Same-Port Remote Server
 
-This repository includes a small dependency-free test server. It is meant to verify the WebSocket path only; it does not implement the full DEM contact model.
+This repository includes a dependency-free remote server that serves both:
 
-Start the test server on the laptop or workstation:
+- the InterDEM web app over HTTP
+- the real DEM compute WebSocket at `/compute`
+
+This is the easiest mode for home Wi-Fi because the phone only needs to reach one laptop port.
+
+Start the server on the laptop or workstation:
 
 ```bash
-npm run remote:test-server
+npm run remote:server
 ```
 
 In another terminal, verify the protocol response:
 
 ```bash
-npm run remote:test-client -- ws://127.0.0.1:8787
+npm run remote:test-client -- ws://127.0.0.1:8787/compute
 ```
 
-Then open the app and enter:
+Then open the app:
 
 ```text
-ws://127.0.0.1:8787
+http://127.0.0.1:8787/InterDEM-Mobile/
 ```
 
-For an iPhone or another device on the same network, replace `127.0.0.1` with the laptop IP address, for example:
+In `Status > Remote Compute`, leave the address blank and click `Connect Remote`. The browser will automatically connect to:
 
 ```text
-ws://192.168.1.50:8787
+ws://127.0.0.1:8787/compute
 ```
 
-The test server advances particles with gravity only. A production remote solver should replace it with the real DEM step implementation.
+For an iPhone or another device on the same network, replace `127.0.0.1` with the laptop IP address in the app URL, for example:
+
+```text
+http://192.168.1.50:8787/InterDEM-Mobile/
+```
+
+The remote address can still be left blank because the app and compute endpoint are on the same laptop server.
 
 ## iPhone and Laptop Setup
 
 The easiest same-network setup is:
 
-1. On the laptop, run the InterDEM web app over HTTP:
+1. On the laptop, run the combined app and compute server:
 
    ```bash
-   npm run dev -- --host 0.0.0.0
+   npm run remote:server
    ```
 
-2. On the laptop, run the remote compute service:
-
-   ```bash
-   npm run remote:test-server
-   ```
-
-3. Find the laptop IP address:
+2. Find the laptop IP address:
 
    ```bash
    hostname -I
    ```
 
-4. On the iPhone, open the app from the laptop, for example:
+   On Windows PowerShell, use:
 
-   ```text
-   http://192.168.1.50:5173/InterDEM-Mobile/
+   ```powershell
+   ipconfig
    ```
 
-5. In `Status > Remote Compute`, enter:
+3. On the iPhone, open the app from the laptop, for example:
 
    ```text
-   ws://192.168.1.50:8787
+   http://192.168.1.50:8787/InterDEM-Mobile/
    ```
+
+4. In `Status > Remote Compute`, leave the address blank and click `Connect Remote`.
+
+If that fails, enter the explicit endpoint:
+
+```text
+ws://192.168.1.50:8787/compute
+```
 
 If you open the hosted GitHub Pages app on the iPhone, the page is served over HTTPS. In that case, iOS Safari normally requires the compute endpoint to be `wss://...`, not `ws://...`. For GitHub Pages plus laptop compute, expose the laptop compute service through a TLS reverse proxy or tunnel that provides a valid `wss://` address.
 

@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
 
-const endpoint = new URL(process.argv[2] || 'ws://127.0.0.1:8787');
+const endpoint = new URL(process.argv[2] || 'ws://127.0.0.1:8787/compute');
 if (endpoint.protocol !== 'ws:') {
   console.error('This dependency-free test client supports ws:// endpoints only.');
   process.exit(1);

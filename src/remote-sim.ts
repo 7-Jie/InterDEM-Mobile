@@ -62,7 +62,7 @@ export class RemoteSimController {
     const endpoint = normalizeEndpoint(rawEndpoint);
     if (!endpoint) {
       this.enabled = false;
-      this.disconnect('Enter a WebSocket endpoint such as ws://10.0.0.12:8787.');
+      this.disconnect('Enter a WebSocket endpoint, or leave it blank to use this app server.');
       return;
     }
 
@@ -273,10 +273,23 @@ export class RemoteSimController {
 
 function normalizeEndpoint(raw: string) {
   const trimmed = raw.trim();
+  if (!trimmed && typeof window !== 'undefined') {
+    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    return `${scheme}://${window.location.host}/compute`;
+  }
   if (!trimmed) return '';
-  if (/^wss?:\/\//i.test(trimmed)) return trimmed;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed.replace(/^http/i, 'ws');
-  return `ws://${trimmed}`;
+  const endpoint = /^wss?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^https?:\/\//i.test(trimmed)
+      ? trimmed.replace(/^http/i, 'ws')
+      : `ws://${trimmed}`;
+  try {
+    const url = new URL(endpoint);
+    if (url.pathname === '/' || url.pathname === '') url.pathname = '/compute';
+    return url.toString();
+  } catch {
+    return endpoint;
+  }
 }
 
 function toArray(source: ArrayLike<number>, length: number) {

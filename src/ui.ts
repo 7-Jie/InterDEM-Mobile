@@ -170,7 +170,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(statsSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
 
   makeSubheading(statsSection.body, 'Remote Compute');
-  mkText(statsSection.body, 'Remote address', 'remoteComputeUrl', 'ws://host:8787');
+  mkText(statsSection.body, 'Remote address', 'remoteComputeUrl', 'blank = this app server');
   const remoteActionRow = document.createElement('div');
   remoteActionRow.className = 'ui-actions';
   statsSection.body.appendChild(remoteActionRow);
@@ -388,7 +388,8 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     const endpoint = remoteComputeStatus.endpoint ? ` Endpoint: ${remoteComputeStatus.endpoint}.` : '';
     const latency =
       remoteComputeStatus.roundTripMs === null ? '' : ` Round trip: ${remoteComputeStatus.roundTripMs.toFixed(0)} ms.`;
-    remoteNote.textContent = `${remoteComputeStatus.message}${endpoint}${latency}`;
+    const shortcut = remoteComputeStatus.enabled ? '' : ' Leave the address blank when the app was opened from the compute laptop server.';
+    remoteNote.textContent = `${remoteComputeStatus.message}${shortcut}${endpoint}${latency}`;
   };
   syncActionButtons();
   syncDeviceGravity();
