@@ -409,7 +409,7 @@
       <div class="grid">
         <article class="card">
           <h3>Status</h3>
-          <p>Shows particle count, wall count, contacts, worker count, FPS, current tool, selected wall, and wall-motion status.</p>
+          <p>Shows particle count, wall count, contacts, worker count, compute mode, FPS, current tool, selected wall, and wall-motion status. The same section also contains particle shape, spawn, size, and remote-compute controls.</p>
         </article>
         <article class="card">
           <h3>Contact Model</h3>
@@ -502,6 +502,20 @@
         <li><code>Ellipse</code> mode captures orientation and rotation effects more clearly, which is useful for anisotropic packing and flow.</li>
         <li><code>Superellipse</code> mode uses the same oriented-particle controls with a power <code>p</code>: <code>p = 2</code> matches an ellipse, <code>p &gt; 2</code> becomes boxier, and <code>1 &lt; p &lt; 2</code> becomes more diamond-like.</li>
         <li>If a configuration becomes numerically harsh, try reducing stiffness, lowering time step, or increasing substeps.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Remote Compute</h2>
+        <span class="section-note">Run physics on another machine and visualize locally</span>
+      </div>
+      <ul class="list">
+        <li>Open <code>Status</code>, enter a WebSocket endpoint such as <code>ws://192.168.1.50:8787</code>, then click <code>Connect Remote</code>.</li>
+        <li>The browser sends one <code>interdem-remote-v1</code> step request per simulation step. The request includes particles, shapes, walls, contact parameters, gravity, and time-step settings.</li>
+        <li>The remote service should reply with updated arrays for <code>x</code>, <code>y</code>, <code>vx</code>, <code>vy</code>, <code>th</code>, and <code>w</code>, plus an optional contact count.</li>
+        <li>If the endpoint disconnects, times out, or returns invalid data, InterDEM automatically keeps stepping with the local browser solver.</li>
+        <li>On HTTPS deployments, browsers usually require a secure <code>wss://</code> endpoint instead of plain <code>ws://</code>.</li>
       </ul>
     </section>
 

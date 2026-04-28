@@ -1,6 +1,7 @@
 import { Renderer } from './renderer';
 import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
+import { RemoteSimController } from './remote-sim';
 import { mountUI, type UIDeviceGravityStatus, type UIState } from './ui';
 
 type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall' | 'del-particle';
@@ -98,6 +99,7 @@ const sim = new DEMSim(
 const uiState: UIState = {
   particleShape: params.particleShape,
   superellipsePower: params.superellipsePower,
+  remoteComputeUrl: '',
   gravityControlMode: 'manual',
   wallMotionSpeed: 40,
   wallMotionDirX: 1,
@@ -146,9 +148,13 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
   onDeviceGravityToggle: () => {
     void toggleDeviceGravity();
   },
+  onRemoteComputeToggle: () => {
+    void toggleRemoteCompute();
+  },
 });
 const renderer = new Renderer(canvas);
-const simRunner: SimRunner = createSimRunner();
+const localSimRunner: SimRunner = createSimRunner();
+const remoteSimRunner = new RemoteSimController(sim);
 
 const pointer = { active: false, x: 0, y: 0 };
 let dragging = false;
@@ -728,7 +734,11 @@ function clamp(value: number, min: number, max: number) {
 }
 
 function workerCountLabel() {
-  return simRunner.activeWorkerCount > 0 ? String(simRunner.activeWorkerCount) : 'Single';
+  return localSimRunner.activeWorkerCount > 0 ? String(localSimRunner.activeWorkerCount) : 'Single';
+}
+
+function computeLabel() {
+  return remoteSimRunner.status.label;
 }
 
 function seedParticles(count: number) {
@@ -1083,6 +1093,7 @@ async function draw(now: number) {
     walls: sim.nWalls,
     contacts: sim.contactCount,
     workers: workerCountLabel(),
+    compute: computeLabel(),
     fps,
     simTime,
     tool: toolLabel(currentTool),
@@ -1099,6 +1110,7 @@ async function draw(now: number) {
     canFactory: selectedWallCanFactory(),
     canSink: selectedWallCanSink(),
   });
+  ui.setRemoteComputeStatus(remoteSimRunner.status);
 
   if (!paused) {
     accumulator = Math.min(accumulator + frameDt, params.dt * 12);
@@ -1118,10 +1130,20 @@ async function draw(now: number) {
 async function stepSimulation(resetAccumulator = true) {
   advanceWallMotions();
   advanceFactories();
-  await simRunner.step();
+  await remoteSimRunner.step(localSimRunner);
   applyParticleSinks();
   simTime += params.dt;
   if (resetAccumulator) accumulator = 0;
+}
+
+async function toggleRemoteCompute() {
+  if (remoteSimRunner.status.enabled) {
+    remoteSimRunner.disconnect();
+  } else {
+    await remoteSimRunner.connect(uiState.remoteComputeUrl);
+  }
+  ui.setRemoteComputeStatus(remoteSimRunner.status);
+  updateTopControlsHideOffset();
 }
 
 function toggleSelectedWallMotion() {

@@ -5,6 +5,7 @@ type MotionMode = 'idle' | 'running' | 'paused';
 export interface UIState {
   particleShape: ParticleShape;
   superellipsePower: number;
+  remoteComputeUrl: string;
   gravityControlMode: 'manual' | 'device';
   wallMotionSpeed: number;
   wallMotionDirX: number;
@@ -47,6 +48,7 @@ export interface UIStats {
   walls: number;
   contacts: number;
   workers: string;
+  compute: string;
   fps: number;
   simTime: number;
   tool: string;
@@ -74,6 +76,7 @@ export interface UIActions {
   onSelectFactory(): void;
   onSelectSink(): void;
   onDeviceGravityToggle(): void;
+  onRemoteComputeToggle(): void;
 }
 
 export interface UIDeviceGravityStatus {
@@ -83,10 +86,20 @@ export interface UIDeviceGravityStatus {
   message: string;
 }
 
+export interface UIRemoteComputeStatus {
+  enabled: boolean;
+  connected: boolean;
+  label: string;
+  message: string;
+  endpoint: string;
+  roundTripMs: number | null;
+}
+
 export interface UIBindings {
   setStats(stats: UIStats): void;
   setWallMotionStatus(status: UIWallMotionStatus): void;
   setDeviceGravityStatus(status: UIDeviceGravityStatus): void;
+  setRemoteComputeStatus(status: UIRemoteComputeStatus): void;
   sync(): void;
 }
 
@@ -111,6 +124,14 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     permission: 'unavailable',
     message: 'Device tilt is unavailable in this browser.',
   };
+  let remoteComputeStatus: UIRemoteComputeStatus = {
+    enabled: false,
+    connected: false,
+    label: 'Local',
+    message: 'Remote compute is off. Local browser physics is active.',
+    endpoint: '',
+    roundTripMs: null,
+  };
 
   const panel = document.createElement('div');
   panel.className = 'ui-panel';
@@ -130,6 +151,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeStat(statsGrid, 'Walls', 'walls');
   makeStat(statsGrid, 'Contacts', 'contacts');
   makeStat(statsGrid, 'Workers', 'workers');
+  makeStat(statsGrid, 'Compute', 'compute');
   makeStat(statsGrid, 'FPS', 'fps');
   makeStat(statsGrid, 'Sim time', 'simTime');
   makeStat(statsGrid, 'Tool', 'tool');
@@ -146,6 +168,20 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(statsSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
   mkRange(statsSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
   mkRange(statsSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
+
+  makeSubheading(statsSection.body, 'Remote Compute');
+  mkText(statsSection.body, 'Remote address', 'remoteComputeUrl', 'ws://host:8787');
+  const remoteActionRow = document.createElement('div');
+  remoteActionRow.className = 'ui-actions';
+  statsSection.body.appendChild(remoteActionRow);
+  const remoteBtn = document.createElement('button');
+  remoteBtn.type = 'button';
+  remoteBtn.className = 'btn secondary';
+  remoteBtn.addEventListener('click', () => actions.onRemoteComputeToggle());
+  remoteActionRow.appendChild(remoteBtn);
+  const remoteNote = document.createElement('div');
+  remoteNote.className = 'ui-note';
+  statsSection.body.appendChild(remoteNote);
 
   const contactSection = makeSection('Contact Model');
   panel.appendChild(contactSection.wrap);
@@ -346,8 +382,17 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
     deviceGravityNote.textContent = deviceGravityStatus.message;
   };
+  const syncRemoteCompute = () => {
+    remoteBtn.textContent = remoteComputeStatus.enabled ? 'Disconnect Remote' : 'Connect Remote';
+    remoteBtn.className = `btn secondary ${remoteComputeStatus.connected ? 'active' : remoteComputeStatus.enabled ? 'pending' : ''}`;
+    const endpoint = remoteComputeStatus.endpoint ? ` Endpoint: ${remoteComputeStatus.endpoint}.` : '';
+    const latency =
+      remoteComputeStatus.roundTripMs === null ? '' : ` Round trip: ${remoteComputeStatus.roundTripMs.toFixed(0)} ms.`;
+    remoteNote.textContent = `${remoteComputeStatus.message}${endpoint}${latency}`;
+  };
   syncActionButtons();
   syncDeviceGravity();
+  syncRemoteCompute();
 
   return {
     setStats(stats) {
@@ -355,6 +400,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       updateStat('walls', String(stats.walls));
       updateStat('contacts', String(stats.contacts));
       updateStat('workers', stats.workers);
+      updateStat('compute', stats.compute);
       updateStat('fps', `${stats.fps.toFixed(1)}`);
       updateStat('simTime', `${stats.simTime.toFixed(2)} s`);
       updateStat('tool', stats.tool);
@@ -369,10 +415,15 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       deviceGravityStatus = status;
       syncDeviceGravity();
     },
+    setRemoteComputeStatus(status) {
+      remoteComputeStatus = status;
+      syncRemoteCompute();
+    },
     sync() {
       syncers.forEach((sync) => sync());
       syncActionButtons();
       syncDeviceGravity();
+      syncRemoteCompute();
     },
   };
 
@@ -770,6 +821,43 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     parent.appendChild(wrap);
   }
 
+  function mkText(parent: HTMLElement, label: string, key: TextKey, placeholder: string) {
+    const wrap = document.createElement('label');
+    wrap.className = 'ui-field';
+
+    const header = document.createElement('div');
+    header.className = 'ui-field-head';
+    wrap.appendChild(header);
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    header.appendChild(name);
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = placeholder;
+    input.autocapitalize = 'off';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    wrap.appendChild(input);
+
+    const sync = () => {
+      input.value = state[key];
+    };
+
+    input.addEventListener('change', () => {
+      state[key] = input.value;
+      onChange();
+    });
+    input.addEventListener('input', () => {
+      state[key] = input.value;
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
   function mkCheck(parent: HTMLElement, label: string, key: BooleanKey) {
     const wrap = document.createElement('label');
     wrap.className = 'ui-inline';
@@ -854,6 +942,7 @@ type SelectKey = 'particleShape' | 'wallRotationDir' | 'gravityControlMode';
 type SelectValue = UIState[SelectKey];
 type BooleanKey = 'filled';
 type ColorKey = 'fill' | 'stroke';
+type TextKey = 'remoteComputeUrl';
 
 function formatCompact(value: number) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
