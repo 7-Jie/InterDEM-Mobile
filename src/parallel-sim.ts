@@ -233,6 +233,5 @@ export class ParallelSimController {
         w[i] = 0;
       }
     }
-    this.sim.enforceWallConstraints(stepParticleCount);
   }
 }
