@@ -64,7 +64,7 @@ export class Renderer {
     }
 
     const idx: number[] = [];
-    for (let k = 1; k < segs; k++) idx.push(0, k, k + 1);
+    for (let k = 1; k <= segs; k++) idx.push(0, k, k + 1);
     this.verts = idx.length;
 
     this.vao = gl.createVertexArray();
