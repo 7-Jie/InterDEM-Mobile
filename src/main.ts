@@ -1,4 +1,5 @@
 import { Renderer } from './renderer';
+import { CFDVOFSim } from './cfd';
 import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { RemoteSimController } from './remote-sim';
@@ -102,6 +103,15 @@ const uiState: UIState = {
   contactModel: params.contactModel,
   superellipsePower: params.superellipsePower,
   remoteComputeUrl: '',
+  cfdEnabled: false,
+  cfdView: 'vof',
+  cfdOpacity: 0.55,
+  cfdGridSize: 28,
+  cfdDensity: 1.0,
+  cfdViscosity: 12,
+  cfdDrag: 0.55,
+  cfdWaterLevel: 0.45,
+  cfdInletSpeed: 0,
   gravityControlMode: 'manual',
   wallMotionSpeed: 40,
   wallMotionDirX: 1,
@@ -155,6 +165,7 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
   },
 });
 const renderer = new Renderer(canvas);
+const cfd = new CFDVOFSim();
 const localSimRunner: SimRunner = createSimRunner();
 const remoteSimRunner = new RemoteSimController(sim);
 
@@ -1004,6 +1015,7 @@ function pickWall(px: number, py: number) {
 function drawOverlay() {
   const dpr = devicePixelRatio || 1;
   octx.clearRect(0, 0, overlay.width, overlay.height);
+  cfd.draw(octx, cfdSettings());
 
   for (let i = 0; i < sim.nWalls; i++) {
     const group = sim.wallGroup[i];
@@ -1094,12 +1106,14 @@ async function draw(now: number) {
 
   renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.shape, sim.superellipsePower, sim.n, uiState);
   drawOverlay();
+  const fluidStats = cfd.stats();
   ui.setStats({
     particles: sim.n,
     walls: sim.nWalls,
     contacts: sim.contactCount,
     workers: workerCountLabel(),
     compute: computeLabel(),
+    fluid: uiState.cfdEnabled ? `${Math.round(fluidStats.liquidFraction * 100)}% | ${fluidStats.meanSpeed.toFixed(0)}` : 'Off',
     fps,
     simTime,
     tool: toolLabel(currentTool),
@@ -1136,10 +1150,26 @@ async function draw(now: number) {
 async function stepSimulation(resetAccumulator = true) {
   advanceWallMotions();
   advanceFactories();
+  cfd.step(sim, cfdSettings(), params.dt);
   await remoteSimRunner.step(localSimRunner);
+  cfd.step(sim, cfdSettings(), params.dt);
   applyParticleSinks();
   simTime += params.dt;
   if (resetAccumulator) accumulator = 0;
+}
+
+function cfdSettings() {
+  return {
+    enabled: uiState.cfdEnabled,
+    view: uiState.cfdView,
+    opacity: uiState.cfdOpacity,
+    gridSize: uiState.cfdGridSize,
+    density: uiState.cfdDensity,
+    viscosity: uiState.cfdViscosity,
+    drag: uiState.cfdDrag,
+    waterLevel: uiState.cfdWaterLevel,
+    inletSpeed: uiState.cfdInletSpeed,
+  };
 }
 
 async function toggleRemoteCompute() {

@@ -1,3 +1,4 @@
+import type { CFDView } from './cfd';
 import type { ContactModel, ParticleShape } from './sim';
 
 type MotionMode = 'idle' | 'running' | 'paused';
@@ -7,6 +8,15 @@ export interface UIState {
   contactModel: ContactModel;
   superellipsePower: number;
   remoteComputeUrl: string;
+  cfdEnabled: boolean;
+  cfdView: CFDView;
+  cfdOpacity: number;
+  cfdGridSize: number;
+  cfdDensity: number;
+  cfdViscosity: number;
+  cfdDrag: number;
+  cfdWaterLevel: number;
+  cfdInletSpeed: number;
   gravityControlMode: 'manual' | 'device';
   wallMotionSpeed: number;
   wallMotionDirX: number;
@@ -50,6 +60,7 @@ export interface UIStats {
   contacts: number;
   workers: string;
   compute: string;
+  fluid: string;
   fps: number;
   simTime: number;
   tool: string;
@@ -153,6 +164,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeStat(statsGrid, 'Contacts', 'contacts');
   makeStat(statsGrid, 'Workers', 'workers');
   makeStat(statsGrid, 'Compute', 'compute');
+  makeStat(statsGrid, 'Fluid', 'fluid');
   makeStat(statsGrid, 'FPS', 'fps');
   makeStat(statsGrid, 'Sim time', 'simTime');
   makeStat(statsGrid, 'Tool', 'tool');
@@ -201,6 +213,25 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(contactSection.body, 'Damping', 0.0, 4.0, 0.05, 'damp', formatFixed2);
   mkRange(contactSection.body, 'Rolling drag', 0.0, 2.0, 0.02, 'rollingDrag', formatFixed2);
   mkRange(contactSection.body, 'Wall radius', 0, 12, 0.5, 'wallRadius', formatFixed1);
+
+  const cfdSection = makeSection('CFD-DEM / VOF');
+  panel.appendChild(cfdSection.wrap);
+  mkCheck(cfdSection.body, 'Enable unresolved CFD-DEM', 'cfdEnabled');
+  mkSelect(cfdSection.body, 'Fluid view', 'cfdView', [
+    { label: 'None', value: 'none' },
+    { label: 'VOF liquid fraction', value: 'vof' },
+    { label: 'Fluid speed', value: 'speed' },
+    { label: 'Pressure', value: 'pressure' },
+    { label: 'Solid fraction', value: 'solid' },
+    { label: 'Velocity vectors', value: 'vectors' },
+  ]);
+  mkRange(cfdSection.body, 'Overlay opacity', 0, 1, 0.01, 'cfdOpacity', formatFixed2);
+  mkRange(cfdSection.body, 'Grid size', 10, 80, 1, 'cfdGridSize', formatInteger);
+  mkRange(cfdSection.body, 'Fluid density', 0.1, 5, 0.1, 'cfdDensity', formatFixed1);
+  mkRange(cfdSection.body, 'Viscosity', 0, 60, 1, 'cfdViscosity', formatInteger);
+  mkRange(cfdSection.body, 'Particle drag', 0, 4, 0.02, 'cfdDrag', formatFixed2);
+  mkRange(cfdSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
+  mkRange(cfdSection.body, 'Inlet speed', -600, 600, 10, 'cfdInletSpeed', formatInteger);
 
   const steppingSection = makeSection('Stepping');
   panel.appendChild(steppingSection.wrap);
@@ -407,6 +438,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       updateStat('contacts', String(stats.contacts));
       updateStat('workers', stats.workers);
       updateStat('compute', stats.compute);
+      updateStat('fluid', stats.fluid);
       updateStat('fps', `${stats.fps.toFixed(1)}`);
       updateStat('simTime', `${stats.simTime.toFixed(2)} s`);
       updateStat('tool', stats.tool);
@@ -938,15 +970,22 @@ type NumericKey =
   | 'cell'
   | 'maxSpeed'
   | 'wallRadius'
+  | 'cfdOpacity'
+  | 'cfdGridSize'
+  | 'cfdDensity'
+  | 'cfdViscosity'
+  | 'cfdDrag'
+  | 'cfdWaterLevel'
+  | 'cfdInletSpeed'
   | 'spawnCount'
   | 'radius'
   | 'radiusJitter'
   | 'strokeW';
 
 type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityDirY' | 'factoryDirX' | 'factoryDirY';
-type SelectKey = 'particleShape' | 'contactModel' | 'wallRotationDir' | 'gravityControlMode';
+type SelectKey = 'particleShape' | 'contactModel' | 'cfdView' | 'wallRotationDir' | 'gravityControlMode';
 type SelectValue = UIState[SelectKey];
-type BooleanKey = 'filled';
+type BooleanKey = 'filled' | 'cfdEnabled';
 type ColorKey = 'fill' | 'stroke';
 type TextKey = 'remoteComputeUrl';
 

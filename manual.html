@@ -416,6 +416,10 @@
           <p>Choose <code>Linear spring</code> or <code>Hertz-Mindlin</code>, then use <code>kn</code>, <code>kt</code>, <code>kn wall</code>, <code>kt wall</code>, restitution, friction, damping, rolling drag, and wall radius to tune response.</p>
         </article>
         <article class="card">
+          <h3>CFD-DEM / VOF</h3>
+          <p>Enable unresolved fluid-particle coupling, choose a fluid contour view, and tune grid size, density, viscosity, particle drag, liquid level, and inlet speed.</p>
+        </article>
+        <article class="card">
           <h3>Stepping</h3>
           <p>Adjust <code>dt</code>, substeps, cell size, and max speed. Higher stiffness often benefits from smaller steps or more substeps.</p>
         </article>
@@ -515,6 +519,20 @@
         <li><code>Hertz-Mindlin</code> uses a nonlinear normal response proportional to overlap to the <code>3/2</code> power and a Mindlin-style tangential stiffness scaled by contact radius and overlap.</li>
         <li>The same model selection is used for particle-particle contacts, geometric walls, boundary walls, worker physics, and remote compute.</li>
         <li>Hertz-Mindlin contacts can become stiff at larger overlaps, so reduce <code>dt</code> or increase <code>Substeps</code> if particles jitter or gain energy.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>CFD-DEM and VOF</h2>
+        <span class="section-note">Unresolved fluid-particle coupling with a free-surface field</span>
+      </div>
+      <ul class="list">
+        <li>The current CFD-DEM module is an unresolved grid model: particles exchange drag with fluid cells, and the DEM particles remain explicitly resolved as moving bodies.</li>
+        <li>The VOF field stores liquid fraction, where low values indicate air and high values indicate liquid. The initial liquid level defines the starting fluid-air interface.</li>
+        <li>Visualization modes include <code>VOF liquid fraction</code>, <code>Fluid speed</code>, <code>Pressure</code>, <code>Solid fraction</code>, and <code>Velocity vectors</code>.</li>
+        <li><code>Grid size</code> controls the CFD resolution. Smaller cells reveal more detail but cost more CPU time.</li>
+        <li>This is intentionally prepared as an unresolved first stage. A fully resolved CFD-DEM path can be added later behind the same panel without replacing the DEM workflow.</li>
       </ul>
     </section>
 
