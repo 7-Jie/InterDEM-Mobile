@@ -512,9 +512,15 @@
       </div>
       <ul class="list">
         <li>Open <code>Status</code>, enter a WebSocket endpoint such as <code>ws://192.168.1.50:8787</code>, then click <code>Connect Remote</code>.</li>
+        <li>On Linux, HPC login nodes, or WSL, run <code>hostname -I</code> on the remote device and use the first reachable address, usually in the <code>192.168.x.x</code>, <code>10.x.x.x</code>, or <code>172.x.x.x</code> range. If needed, run <code>ip addr</code> for more detail.</li>
+        <li>On macOS, run <code>ipconfig getifaddr en0</code> for Wi-Fi. For Ethernet, try <code>ipconfig getifaddr en1</code>.</li>
+        <li>On Windows, run <code>ipconfig</code> in PowerShell or Command Prompt and look for the <code>IPv4 Address</code>.</li>
+        <li>The address entered in InterDEM should include the WebSocket scheme and server port, for example <code>ws://192.168.1.50:8787</code>.</li>
         <li>The browser sends one <code>interdem-remote-v1</code> step request per simulation step. The request includes particles, shapes, walls, contact parameters, gravity, and time-step settings.</li>
         <li>The remote service should reply with updated arrays for <code>x</code>, <code>y</code>, <code>vx</code>, <code>vy</code>, <code>th</code>, and <code>w</code>, plus an optional contact count.</li>
         <li>If the endpoint disconnects, times out, or returns invalid data, InterDEM automatically keeps stepping with the local browser solver.</li>
+        <li>Your browser device and remote computer usually need to be on the same network, and the remote firewall must allow the chosen port.</li>
+        <li>For HPC systems, a login-node address may not be enough. You may need SSH port forwarding from the compute node or a cluster-approved web service endpoint.</li>
         <li>On HTTPS deployments, browsers usually require a secure <code>wss://</code> endpoint instead of plain <code>ws://</code>.</li>
       </ul>
     </section>
