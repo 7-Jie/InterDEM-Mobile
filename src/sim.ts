@@ -640,13 +640,39 @@ export class DEMSim {
   private projectOutOfWall(i: number, contact: WallContact) {
     const scale = contact.feature === 0 ? 1 : 0;
     const overlap = Math.max(0, contact.overlap) * scale;
-    if (overlap <= 0) return;
-    this.x[i] += contact.nx * (overlap + 1e-4);
-    this.y[i] += contact.ny * (overlap + 1e-4);
-    const vn = this.vx[i] * contact.nx + this.vy[i] * contact.ny;
+    if (overlap > 0) {
+      this.x[i] += contact.nx * (overlap + 1e-4);
+      this.y[i] += contact.ny * (overlap + 1e-4);
+    }
+
+    const rx = contact.px - this.x[i];
+    const ry = contact.py - this.y[i];
+    const vcx = this.vx[i] - this.w[i] * ry;
+    const vcy = this.vy[i] + this.w[i] * rx;
+    const vn = vcx * contact.nx + vcy * contact.ny;
     if (vn < 0) {
-      this.vx[i] -= vn * contact.nx;
-      this.vy[i] -= vn * contact.ny;
+      const rn = this.cross2(rx, ry, contact.nx, contact.ny);
+      const invMass = 1 / Math.max(1e-6, this.m[i]);
+      const invInertia = 1 / Math.max(1e-6, this.I[i]);
+      const impulse = -vn / Math.max(1e-9, invMass + rn * rn * invInertia);
+      this.vx[i] += impulse * contact.nx * invMass;
+      this.vy[i] += impulse * contact.ny * invMass;
+      this.w[i] += impulse * rn * invInertia;
+    }
+
+    if (contact.feature === 0) {
+      const tx = -contact.ny;
+      const ty = contact.nx;
+      const vcx2 = this.vx[i] - this.w[i] * ry;
+      const vcy2 = this.vy[i] + this.w[i] * rx;
+      const vt = vcx2 * tx + vcy2 * ty;
+      const rt = this.cross2(rx, ry, tx, ty);
+      const invMass = 1 / Math.max(1e-6, this.m[i]);
+      const invInertia = 1 / Math.max(1e-6, this.I[i]);
+      const impulse = (-0.35 * vt) / Math.max(1e-9, invMass + rt * rt * invInertia);
+      this.vx[i] += impulse * tx * invMass;
+      this.vy[i] += impulse * ty * invMass;
+      this.w[i] += impulse * rt * invInertia;
     }
   }
 
