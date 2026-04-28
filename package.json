@@ -6,7 +6,9 @@
 "scripts": {
 "dev": "vite",
 "build": "vite build",
-"preview": "vite preview"
+"preview": "vite preview",
+"remote:test-server": "node tools/remote-compute-test-server.mjs",
+"remote:test-client": "node tools/test-remote-compute-client.mjs"
 },
 "devDependencies": {
 "typescript": "^5.6.3",

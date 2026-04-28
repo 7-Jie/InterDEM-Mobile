@@ -520,8 +520,10 @@
         <li>The remote service should reply with updated arrays for <code>x</code>, <code>y</code>, <code>vx</code>, <code>vy</code>, <code>th</code>, and <code>w</code>, plus an optional contact count.</li>
         <li>If the endpoint disconnects, times out, or returns invalid data, InterDEM automatically keeps stepping with the local browser solver.</li>
         <li>Your browser device and remote computer usually need to be on the same network, and the remote firewall must allow the chosen port.</li>
+        <li>For a local connection test, run <code>npm run remote:test-server</code> on the laptop, then run <code>npm run remote:test-client -- ws://127.0.0.1:8787</code> in another terminal. The included test server verifies the WebSocket path only; it does not implement the full DEM contact model.</li>
+        <li>For iPhone plus laptop compute, the simplest setup is to run the app on the laptop with <code>npm run dev -- --host 0.0.0.0</code>, open <code>http://LAPTOP_IP:5173/InterDEM-Mobile/</code> on the iPhone, and enter <code>ws://LAPTOP_IP:8787</code> in <code>Status &gt; Remote Compute</code>.</li>
         <li>For HPC systems, a login-node address may not be enough. You may need SSH port forwarding from the compute node or a cluster-approved web service endpoint.</li>
-        <li>On HTTPS deployments, browsers usually require a secure <code>wss://</code> endpoint instead of plain <code>ws://</code>.</li>
+        <li>On HTTPS deployments such as GitHub Pages, browsers usually require a secure <code>wss://</code> endpoint instead of plain <code>ws://</code>. To use GitHub Pages directly on iPhone with laptop computation, expose the laptop compute service through a TLS reverse proxy or tunnel that gives you a valid <code>wss://</code> address.</li>
       </ul>
     </section>
 
