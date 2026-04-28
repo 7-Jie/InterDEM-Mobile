@@ -72,8 +72,9 @@ function makeStepRequest() {
       height: 800,
       nWalls: 0,
       params: {
-        particleShape: 'sphere',
-        superellipsePower: 4,
+          particleShape: 'sphere',
+          contactModel: 'hertz-mindlin',
+          superellipsePower: 4,
         gx: 0,
         gy: 1500,
         dt: 1 / 240,

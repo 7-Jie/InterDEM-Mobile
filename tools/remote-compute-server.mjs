@@ -221,6 +221,7 @@ function localAddresses() {
 function defaultParams() {
   return {
     particleShape: 'sphere',
+    contactModel: 'linear',
     superellipsePower: 4,
     kn: 5e6,
     kt: 5e6,

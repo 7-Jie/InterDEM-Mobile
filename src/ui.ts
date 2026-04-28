@@ -1,9 +1,10 @@
-import type { ParticleShape } from './sim';
+import type { ContactModel, ParticleShape } from './sim';
 
 type MotionMode = 'idle' | 'running' | 'paused';
 
 export interface UIState {
   particleShape: ParticleShape;
+  contactModel: ContactModel;
   superellipsePower: number;
   remoteComputeUrl: string;
   gravityControlMode: 'manual' | 'device';
@@ -185,6 +186,10 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   const contactSection = makeSection('Contact Model');
   panel.appendChild(contactSection.wrap);
+  mkSelect(contactSection.body, 'Model', 'contactModel', [
+    { label: 'Linear spring', value: 'linear' },
+    { label: 'Hertz-Mindlin', value: 'hertz-mindlin' },
+  ]);
   mkRange(contactSection.body, 'kn', 1e4, 2e7, 1e4, 'kn', formatCompact);
   mkRange(contactSection.body, 'kt', 1e4, 2e7, 1e4, 'kt', formatCompact);
   mkRange(contactSection.body, 'kn wall', 1e4, 2e7, 1e4, 'knw', formatCompact);
@@ -939,7 +944,7 @@ type NumericKey =
   | 'strokeW';
 
 type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityDirY' | 'factoryDirX' | 'factoryDirY';
-type SelectKey = 'particleShape' | 'wallRotationDir' | 'gravityControlMode';
+type SelectKey = 'particleShape' | 'contactModel' | 'wallRotationDir' | 'gravityControlMode';
 type SelectValue = UIState[SelectKey];
 type BooleanKey = 'filled';
 type ColorKey = 'fill' | 'stroke';

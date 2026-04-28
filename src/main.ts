@@ -68,6 +68,7 @@ const octx = overlay.getContext('2d')!;
 
 const params: Params = {
   particleShape: 'sphere',
+  contactModel: 'linear',
   superellipsePower: 4.0,
   kn: 5e6,
   kt: 5e6,
@@ -98,6 +99,7 @@ const sim = new DEMSim(
 
 const uiState: UIState = {
   particleShape: params.particleShape,
+  contactModel: params.contactModel,
   superellipsePower: params.superellipsePower,
   remoteComputeUrl: '',
   gravityControlMode: 'manual',
@@ -408,6 +410,10 @@ requestAnimationFrame((now) => {
 function applyUIToParams() {
   if (params.particleShape !== uiState.particleShape) {
     params.particleShape = uiState.particleShape;
+  }
+  if (params.contactModel !== uiState.contactModel) {
+    params.contactModel = uiState.contactModel;
+    sim.invalidateContactHistory();
   }
   const nextSuperellipsePower = clamp(uiState.superellipsePower, 1.1, 8);
   if (Math.abs(params.superellipsePower - nextSuperellipsePower) > 1e-9) {

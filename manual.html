@@ -413,7 +413,7 @@
         </article>
         <article class="card">
           <h3>Contact Model</h3>
-          <p>Use <code>kn</code>, <code>kt</code>, <code>kn wall</code>, <code>kt wall</code>, restitution, friction, damping, rolling drag, and wall radius to tune response.</p>
+          <p>Choose <code>Linear spring</code> or <code>Hertz-Mindlin</code>, then use <code>kn</code>, <code>kt</code>, <code>kn wall</code>, <code>kt wall</code>, restitution, friction, damping, rolling drag, and wall radius to tune response.</p>
         </article>
         <article class="card">
           <h3>Stepping</h3>
@@ -502,6 +502,19 @@
         <li><code>Ellipse</code> mode captures orientation and rotation effects more clearly, which is useful for anisotropic packing and flow.</li>
         <li><code>Superellipse</code> mode uses the same oriented-particle controls with a power <code>p</code>: <code>p = 2</code> matches an ellipse, <code>p &gt; 2</code> becomes boxier, and <code>1 &lt; p &lt; 2</code> becomes more diamond-like.</li>
         <li>If a configuration becomes numerically harsh, try reducing stiffness, lowering time step, or increasing substeps.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Contact Models</h2>
+        <span class="section-note">Linear and nonlinear DEM contact laws</span>
+      </div>
+      <ul class="list">
+        <li><code>Linear spring</code> keeps the original force law with normal force proportional to overlap and constant tangential stiffness.</li>
+        <li><code>Hertz-Mindlin</code> uses a nonlinear normal response proportional to overlap to the <code>3/2</code> power and a Mindlin-style tangential stiffness scaled by contact radius and overlap.</li>
+        <li>The same model selection is used for particle-particle contacts, geometric walls, boundary walls, worker physics, and remote compute.</li>
+        <li>Hertz-Mindlin contacts can become stiff at larger overlaps, so reduce <code>dt</code> or increase <code>Substeps</code> if particles jitter or gain energy.</li>
       </ul>
     </section>
 

@@ -44,12 +44,14 @@ const WALL_CONNECTION_EPS = 1e-3;
 const OPEN_WALL_END_FADE_PX = 3;
 
 export type ParticleShape = 'ellipse' | 'sphere' | 'superellipse';
+export type ContactModel = 'linear' | 'hertz-mindlin';
 export const PARTICLE_SHAPE_SPHERE = 0;
 export const PARTICLE_SHAPE_ELLIPSE = 1;
 export const PARTICLE_SHAPE_SUPERELLIPSE = 2;
 
 export interface Params {
   particleShape: ParticleShape;
+  contactModel: ContactModel;
   superellipsePower: number;
   kn: number;
   kt: number;
@@ -404,8 +406,9 @@ export class DEMSim {
         const vt = dvx * contact.tx + dvy * contact.ty;
 
         const meff = (m[i] * m[j]) / Math.max(1e-6, m[i] + m[j]);
-        const fnElastic = kn * contact.overlap;
-        const fnDamp = vn < 0 ? -this.dampingC(meff, kn) * vn : 0;
+        const contactStiffness = this.contactStiffness(kn, kt, contact.overlap, this.particleRadius(i), this.particleRadius(j));
+        const fnElastic = contactStiffness.fnElastic;
+        const fnDamp = vn < 0 ? -this.dampingC(meff, contactStiffness.kn, this.p.e) * vn : 0;
         const Fn = Math.max(0, fnElastic + fnDamp);
 
         const tangential = this.resolveTangentialContact(
@@ -415,8 +418,8 @@ export class DEMSim {
           contact.ty,
           vt,
           stepDt,
-          kt,
-          this.tangentialDamping(meff, kt),
+          contactStiffness.kt,
+          this.tangentialDamping(meff, contactStiffness.kt, this.p.e),
           mu * Fn,
         );
 
@@ -472,10 +475,14 @@ export class DEMSim {
           const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
           const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
           const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
-          const wallCt = contact.feature === 0 ? this.tangentialDamping(m[i], wallKt, this.p.ew) : this.tangentialDamping(m[i], wallKt, this.p.ew) * 0.4;
+          const contactStiffness = this.contactStiffness(wallKn, wallKt, contact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
+          const wallCt =
+            contact.feature === 0
+              ? this.tangentialDamping(m[i], contactStiffness.kt, this.p.ew)
+              : this.tangentialDamping(m[i], contactStiffness.kt, this.p.ew) * 0.4;
           const contactCt = contact.feature === 0 ? wallCt : wallCt * endpointCtScale / 0.4;
-          const fnElastic = wallKn * contact.overlap;
-          const fnDamp = vn < 0 ? -this.dampingC(m[i], wallKn, this.p.ew) * vn : 0;
+          const fnElastic = contactStiffness.fnElastic;
+          const fnDamp = vn < 0 ? -this.dampingC(m[i], contactStiffness.kn, this.p.ew) * vn : 0;
           const Fn = Math.max(0, fnElastic + fnDamp);
 
           const tangential = this.resolveTangentialContact(
@@ -485,7 +492,7 @@ export class DEMSim {
             contact.ty,
             vt,
             stepDt,
-            wallKt,
+            contactStiffness.kt,
             contactCt,
             wallMu * Fn,
           );
@@ -540,8 +547,9 @@ export class DEMSim {
           const vn = vcx * contact.nx + vcy * contact.ny;
           const vt = vcx * contact.tx + vcy * contact.ty;
 
-          const fnElastic = knw * contact.overlap;
-          const fnDamp = vn < 0 ? -this.dampingC(m[i], knw, this.p.ew) * vn : 0;
+          const contactStiffness = this.contactStiffness(knw, ktw, contact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
+          const fnElastic = contactStiffness.fnElastic;
+          const fnDamp = vn < 0 ? -this.dampingC(m[i], contactStiffness.kn, this.p.ew) * vn : 0;
           const Fn = Math.max(0, fnElastic + fnDamp);
 
           const tangential = this.resolveTangentialContact(
@@ -551,8 +559,8 @@ export class DEMSim {
             contact.ty,
             vt,
             stepDt,
-            ktw,
-            this.tangentialDamping(m[i], ktw, this.p.ew),
+            contactStiffness.kt,
+            this.tangentialDamping(m[i], contactStiffness.kt, this.p.ew),
             muw * Fn,
           );
 
@@ -677,6 +685,29 @@ export class DEMSim {
 
   private tangentialDamping(mEff: number, K: number, restitution = this.p.e) {
     return 0.5 * this.dampingC(mEff, K, restitution);
+  }
+
+  private contactStiffness(kn: number, kt: number, overlap: number, radiusA: number, radiusB: number) {
+    if (this.p.contactModel !== 'hertz-mindlin') {
+      return { fnElastic: kn * overlap, kn, kt };
+    }
+    const delta = Math.max(1e-9, overlap);
+    const reff = this.effectiveRadius(radiusA, radiusB);
+    const root = Math.sqrt(Math.max(1e-9, reff * delta));
+    const normalK = Math.max(1, 1.5 * kn * root);
+    const tangentialK = Math.max(1, kt * root);
+    return {
+      fnElastic: kn * Math.sqrt(Math.max(1e-9, reff)) * delta * Math.sqrt(delta),
+      kn: normalK,
+      kt: tangentialK,
+    };
+  }
+
+  private effectiveRadius(radiusA: number, radiusB: number) {
+    const ra = Math.max(1e-6, radiusA);
+    if (!Number.isFinite(radiusB)) return ra;
+    const rb = Math.max(1e-6, radiusB);
+    return (ra * rb) / Math.max(1e-6, ra + rb);
   }
 
   private closestPointOnSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {

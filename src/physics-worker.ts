@@ -197,8 +197,16 @@ function computeChunk(payload: StepPayload): StepResult {
     const vt = dvx * contact.tx + dvy * contact.ty;
 
     const meff = (m[i] * m[j]) / Math.max(1e-6, m[i] + m[j]);
-    const fnElastic = kn * contact.overlap;
-    const fnDamp = vn < 0 ? -dampingC(meff, kn, params.e) * vn : 0;
+    const contactStiffness = contactStiffnessFor(
+      params,
+      kn,
+      kt,
+      contact.overlap,
+      particleRadius(i, a, b),
+      particleRadius(j, a, b),
+    );
+    const fnElastic = contactStiffness.fnElastic;
+    const fnDamp = vn < 0 ? -dampingC(meff, contactStiffness.kn, params.e) * vn : 0;
     const fn = Math.max(0, fnElastic + fnDamp);
 
     const tangential = resolveTangentialContact(
@@ -208,8 +216,8 @@ function computeChunk(payload: StepPayload): StepResult {
       contact.ty,
       vt,
       stepDt,
-      kt,
-      tangentialDamping(meff, kt, params.e),
+      contactStiffness.kt,
+      tangentialDamping(meff, contactStiffness.kt, params.e),
       mu * fn,
     );
     nextPairContacts.set(key, tangential.state);
@@ -281,9 +289,20 @@ function computeChunk(payload: StepPayload): StepResult {
       const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
       const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
       const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
-      const wallCt = contact.feature === 0 ? tangentialDamping(m[i], wallKt, params.ew) : tangentialDamping(m[i], wallKt, params.ew) * endpointCtScale;
-      const fnElastic = wallKn * contact.overlap;
-      const fnDamp = vn < 0 ? -dampingC(m[i], wallKn, params.ew) * vn : 0;
+      const contactStiffness = contactStiffnessFor(
+        params,
+        wallKn,
+        wallKt,
+        contact.overlap,
+        particleRadius(i, a, b),
+        Number.POSITIVE_INFINITY,
+      );
+      const wallCt =
+        contact.feature === 0
+          ? tangentialDamping(m[i], contactStiffness.kt, params.ew)
+          : tangentialDamping(m[i], contactStiffness.kt, params.ew) * endpointCtScale;
+      const fnElastic = contactStiffness.fnElastic;
+      const fnDamp = vn < 0 ? -dampingC(m[i], contactStiffness.kn, params.ew) * vn : 0;
       const fn = Math.max(0, fnElastic + fnDamp);
 
       const tangential = resolveTangentialContact(
@@ -293,7 +312,7 @@ function computeChunk(payload: StepPayload): StepResult {
         contact.ty,
         vt,
         stepDt,
-        wallKt,
+        contactStiffness.kt,
         wallCt,
         wallMu * fn,
       );
@@ -354,8 +373,16 @@ function computeChunk(payload: StepPayload): StepResult {
       const vn = vcx * contact.nx + vcy * contact.ny;
       const vt = vcx * contact.tx + vcy * contact.ty;
 
-      const fnElastic = knw * contact.overlap;
-      const fnDamp = vn < 0 ? -dampingC(m[i], knw, params.ew) * vn : 0;
+      const contactStiffness = contactStiffnessFor(
+        params,
+        knw,
+        ktw,
+        contact.overlap,
+        particleRadius(i, a, b),
+        Number.POSITIVE_INFINITY,
+      );
+      const fnElastic = contactStiffness.fnElastic;
+      const fnDamp = vn < 0 ? -dampingC(m[i], contactStiffness.kn, params.ew) * vn : 0;
       const fn = Math.max(0, fnElastic + fnDamp);
 
       const tangential = resolveTangentialContact(
@@ -365,8 +392,8 @@ function computeChunk(payload: StepPayload): StepResult {
         contact.ty,
         vt,
         stepDt,
-        ktw,
-        tangentialDamping(m[i], ktw, params.ew),
+        contactStiffness.kt,
+        tangentialDamping(m[i], contactStiffness.kt, params.ew),
         muw * fn,
       );
       nextBoundaryContacts.set(key, tangential.state);
@@ -412,6 +439,27 @@ function dampingC(mEff: number, k: number, restitution: number) {
 
 function tangentialDamping(mEff: number, k: number, restitution: number) {
   return 0.5 * dampingC(mEff, k, restitution);
+}
+
+function contactStiffnessFor(params: Params, kn: number, kt: number, overlap: number, radiusA: number, radiusB: number) {
+  if (params.contactModel !== 'hertz-mindlin') {
+    return { fnElastic: kn * overlap, kn, kt };
+  }
+  const delta = Math.max(1e-9, overlap);
+  const reff = effectiveRadius(radiusA, radiusB);
+  const root = Math.sqrt(Math.max(1e-9, reff * delta));
+  return {
+    fnElastic: kn * Math.sqrt(Math.max(1e-9, reff)) * delta * Math.sqrt(delta),
+    kn: Math.max(1, 1.5 * kn * root),
+    kt: Math.max(1, kt * root),
+  };
+}
+
+function effectiveRadius(radiusA: number, radiusB: number) {
+  const ra = Math.max(1e-6, radiusA);
+  if (!Number.isFinite(radiusB)) return ra;
+  const rb = Math.max(1e-6, radiusB);
+  return (ra * rb) / Math.max(1e-6, ra + rb);
 }
 
 function particleRadius(i: number, a: Float32Array, b: Float32Array) {

@@ -132,6 +132,15 @@ The browser sends JSON:
 
 The real request includes the full current particle arrays, wall arrays, wall endpoint metadata, contact parameters, gravity, time step, and canvas size.
 
+`params.contactModel` can be:
+
+```text
+linear
+hertz-mindlin
+```
+
+The remote server included in this repository uses the same contact model selection as the browser app.
+
 Particle shape codes are:
 
 ```text
