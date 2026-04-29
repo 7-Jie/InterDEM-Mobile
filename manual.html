@@ -355,6 +355,10 @@
           <p><code>Spawn Burst</code> creates a batch using the current particle settings and current default shape.</p>
         </article>
         <article class="card">
+          <h3>Fullscreen</h3>
+          <p><code>Full</code> expands the app to the browser fullscreen view. Use <code>Exit Full</code> or the browser escape gesture to return.</p>
+        </article>
+        <article class="card">
           <h3>Reset Menu</h3>
           <p>The single <code>Reset</code> menu groups <code>Reset Particles</code>, <code>Reset Walls</code>, and <code>Reset All</code> so the top bar stays compact.</p>
         </article>
@@ -533,6 +537,7 @@
         <li>Gravity is applied to the liquid phase using the same gravity vector as DEM. Particles also receive buoyancy from displaced liquid when <code>Buoyancy</code> is enabled.</li>
         <li>Set <code>Particle density</code> in <code>Status</code>. Changing it updates existing particles and new particles, so density controls whether particles sink, suspend, or float relative to fluid density.</li>
         <li>The left boundary is a fixed velocity inlet and the right boundary is a fixed velocity outlet. Set both speeds in the <code>CFD-DEM / VOF</code> panel.</li>
+        <li>The top and bottom fluid boundaries are impermeable walls: normal velocity is zero and the VOF liquid fraction uses a zero-gradient boundary so liquid is not injected or drained there.</li>
         <li>The VOF field stores liquid fraction, where low values indicate air and high values indicate liquid. The initial liquid level defines the starting fluid-air interface, and the inlet supplies liquid below that level.</li>
         <li>Visualization modes include <code>VOF liquid fraction</code>, <code>Fluid speed</code>, <code>Pressure</code>, <code>Solid fraction</code>, and <code>Velocity vectors</code>.</li>
         <li><code>Grid size</code> controls the CFD resolution. Smaller cells reveal more detail but cost more CPU time.</li>

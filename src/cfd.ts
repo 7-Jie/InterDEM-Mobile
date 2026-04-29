@@ -258,8 +258,8 @@ export class CFDVOFSim {
       this.alpha[this.idx(this.cols - 1, j)] = this.alpha[this.idx(this.cols - 2, j)];
     }
     for (let i = 0; i < this.cols; i++) {
-      this.alpha[this.idx(i, 0)] = Math.min(this.alpha[this.idx(i, 0)], this.alpha[this.idx(i, 1)]);
-      this.alpha[this.idx(i, this.rows - 1)] = Math.max(this.alpha[this.idx(i, this.rows - 1)], 0.98);
+      this.alpha[this.idx(i, 0)] = this.alpha[this.idx(i, 1)];
+      this.alpha[this.idx(i, this.rows - 1)] = this.alpha[this.idx(i, this.rows - 2)];
     }
   }
 

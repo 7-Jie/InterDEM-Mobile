@@ -58,6 +58,7 @@ const delSummaryBtn = document.getElementById('btn-del-summary') as HTMLButtonEl
 const playBtn = document.getElementById('btn-play') as HTMLButtonElement;
 const stepBtn = document.getElementById('btn-step') as HTMLButtonElement;
 const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
+const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement;
 const resetParticlesBtn = document.getElementById('btn-reset-particles') as HTMLButtonElement;
 const resetWallsBtn = document.getElementById('btn-reset-walls') as HTMLButtonElement;
 const resetAllBtn = document.getElementById('btn-reset-all') as HTMLButtonElement;
@@ -219,6 +220,10 @@ spawnBtn.onclick = () => {
   seedParticles(uiState.spawnCount);
 };
 
+fullscreenBtn.onclick = () => {
+  void toggleFullscreen();
+};
+
 resetParticlesBtn.onclick = () => {
   sim.clearParticles();
   closeMenu('menu-reset');
@@ -258,6 +263,8 @@ topToggleBtn.onclick = () => {
   topControlsHidden = !topControlsHidden;
   syncTopControlsToggle();
 };
+
+document.addEventListener('fullscreenchange', syncFullscreenButton);
 
 deviceGravityBtn.onclick = () => {
   void toggleDeviceGravity();
@@ -1566,6 +1573,28 @@ function syncTopControlsToggle() {
   topToggleBtn.textContent = topControlsHidden ? '>' : '<';
   topToggleBtn.setAttribute('aria-expanded', topControlsHidden ? 'false' : 'true');
   topToggleBtn.title = topControlsHidden ? 'Show top controls' : 'Hide top controls';
+}
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch (error) {
+    console.warn('[Fullscreen] Toggle failed:', error);
+  }
+  syncFullscreenButton();
+  resize();
+}
+
+function syncFullscreenButton() {
+  const active = !!document.fullscreenElement;
+  fullscreenBtn.textContent = active ? 'Exit Full' : 'Full';
+  fullscreenBtn.classList.toggle('active', active);
+  fullscreenBtn.title = active ? 'Exit fullscreen' : 'Enter fullscreen';
+  updateTopControlsHideOffset();
 }
 
 function updateTopControlsHideOffset() {
