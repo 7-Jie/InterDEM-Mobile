@@ -10,10 +10,13 @@ export interface CFDSettings {
   density: number;
   viscosity: number;
   drag: number;
+  buoyancy: boolean;
   waterLevel: number;
   inletSpeed: number;
   outletSpeed: number;
   surfaceTension: number;
+  gravityX: number;
+  gravityY: number;
 }
 
 interface Sample {
@@ -141,18 +144,30 @@ export class CFDVOFSim {
     this.impulseU.fill(0);
     this.impulseV.fill(0);
     const drag = Math.max(0, settings.drag);
-    if (drag <= 0) return;
 
     for (let p = 0; p < sim.n; p++) {
       const sample = this.sample(sim.x[p], sim.y[p]);
       const liquid = sample.alpha;
       if (liquid <= 1e-4) continue;
-      const relU = sample.u - sim.vx[p];
-      const relV = sample.v - sim.vy[p];
       const area = Math.PI * sim.a[p] * sim.b[p];
-      const coeff = Math.min(0.45, (drag * liquid * area * dt) / Math.max(1e-6, sim.m[p]));
-      const dvx = relU * coeff;
-      const dvy = relV * coeff;
+      let dvx = 0;
+      let dvy = 0;
+
+      if (drag > 0) {
+        const relU = sample.u - sim.vx[p];
+        const relV = sample.v - sim.vy[p];
+        const coeff = Math.min(0.45, (drag * liquid * area * dt) / Math.max(1e-6, sim.m[p]));
+        dvx += relU * coeff;
+        dvy += relV * coeff;
+      }
+
+      if (settings.buoyancy) {
+        const displacedMass = settings.density * area * liquid;
+        dvx += (-displacedMass * settings.gravityX * dt) / Math.max(1e-6, sim.m[p]);
+        dvy += (-displacedMass * settings.gravityY * dt) / Math.max(1e-6, sim.m[p]);
+      }
+
+      if (Math.abs(dvx) + Math.abs(dvy) <= 1e-12) continue;
       sim.vx[p] += dvx;
       sim.vy[p] += dvy;
 
@@ -185,8 +200,8 @@ export class CFDVOFSim {
         const lapU = this.laplacian(this.u, i, j);
         const lapV = this.laplacian(this.v, i, j);
         const tension = this.surfaceTensionForce(i, j);
-        u += (visc * lapU + this.impulseU[k] + sigma * tension.x / Math.max(0.1, settings.density)) * dt;
-        v += (visc * lapV + this.impulseV[k] + sigma * tension.y / Math.max(0.1, settings.density) + 0.12 * settings.density * liquid) * dt;
+        u += (visc * lapU + this.impulseU[k] + sigma * tension.x / Math.max(0.1, settings.density) + settings.gravityX * liquid) * dt;
+        v += (visc * lapV + this.impulseV[k] + sigma * tension.y / Math.max(0.1, settings.density) + settings.gravityY * liquid) * dt;
         u *= 1 / (1 + (0.25 + solid * 8) * dt);
         v *= 1 / (1 + (0.25 + solid * 8) * dt);
         this.nextU[k] = u * fluid;

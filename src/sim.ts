@@ -52,6 +52,7 @@ export const PARTICLE_SHAPE_SUPERELLIPSE = 2;
 export interface Params {
   particleShape: ParticleShape;
   contactModel: ContactModel;
+  particleDensity: number;
   superellipsePower: number;
   kn: number;
   kt: number;
@@ -168,6 +169,12 @@ export class DEMSim {
     this.grid = makeGrid(this.width, this.height, nextCell, this.maxN);
   }
 
+  setParticleDensity(density: number) {
+    this.p.particleDensity = Math.max(0.01, density);
+    for (let i = 0; i < this.n; i++) this.updateMassProperties(i);
+    this.invalidateContactHistory();
+  }
+
   add(px: number, py: number, aa: number, bb: number, shape = this.p.particleShape, superellipsePower = this.p.superellipsePower) {
     if (this.n >= this.maxN) return;
     const i = this.n++;
@@ -184,11 +191,15 @@ export class DEMSim {
     this.th[i] = Math.random() * Math.PI * 2;
     this.w[i] = 0;
 
-    const dens = 1;
-    const area = Math.PI * aa * bb;
-    this.m[i] = dens * area;
-    this.I[i] = 0.25 * area * (aa * aa + bb * bb);
+    this.updateMassProperties(i);
     this.stateRevision++;
+  }
+
+  private updateMassProperties(i: number) {
+    const density = Math.max(0.01, this.p.particleDensity);
+    const area = Math.PI * this.a[i] * this.b[i];
+    this.m[i] = density * area;
+    this.I[i] = 0.25 * this.m[i] * (this.a[i] * this.a[i] + this.b[i] * this.b[i]);
   }
 
   clearParticles() {

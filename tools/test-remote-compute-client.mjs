@@ -74,6 +74,7 @@ function makeStepRequest() {
       params: {
           particleShape: 'sphere',
           contactModel: 'hertz-mindlin',
+          particleDensity: 2.5,
           superellipsePower: 4,
         gx: 0,
         gy: 1500,

@@ -6,6 +6,7 @@ type MotionMode = 'idle' | 'running' | 'paused';
 export interface UIState {
   particleShape: ParticleShape;
   contactModel: ContactModel;
+  particleDensity: number;
   superellipsePower: number;
   remoteComputeUrl: string;
   cfdEnabled: boolean;
@@ -13,6 +14,7 @@ export interface UIState {
   cfdOpacity: number;
   cfdGridSize: number;
   cfdDensity: number;
+  cfdBuoyancy: boolean;
   cfdViscosity: number;
   cfdDrag: number;
   cfdWaterLevel: number;
@@ -180,6 +182,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Superellipse', value: 'superellipse' },
   ]);
   mkRange(statsSection.body, 'Superellipse power', 1.1, 8, 0.1, 'superellipsePower', formatFixed1, false);
+  mkRange(statsSection.body, 'Particle density', 0.1, 12, 0.1, 'particleDensity', formatFixed1);
   mkRange(statsSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
   mkRange(statsSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
   mkRange(statsSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
@@ -230,6 +233,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(cfdSection.body, 'Overlay opacity', 0, 1, 0.01, 'cfdOpacity', formatFixed2);
   mkRange(cfdSection.body, 'Grid size', 10, 80, 1, 'cfdGridSize', formatInteger);
   mkRange(cfdSection.body, 'Fluid density', 0.1, 5, 0.1, 'cfdDensity', formatFixed1);
+  mkCheck(cfdSection.body, 'Buoyancy', 'cfdBuoyancy');
   mkRange(cfdSection.body, 'Viscosity', 0, 60, 1, 'cfdViscosity', formatInteger);
   mkRange(cfdSection.body, 'Particle drag', 0, 4, 0.02, 'cfdDrag', formatFixed2);
   mkRange(cfdSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
@@ -974,6 +978,7 @@ type NumericKey =
   | 'cell'
   | 'maxSpeed'
   | 'wallRadius'
+  | 'particleDensity'
   | 'cfdOpacity'
   | 'cfdGridSize'
   | 'cfdDensity'
@@ -991,7 +996,7 @@ type NumericKey =
 type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityDirY' | 'factoryDirX' | 'factoryDirY';
 type SelectKey = 'particleShape' | 'contactModel' | 'cfdView' | 'wallRotationDir' | 'gravityControlMode';
 type SelectValue = UIState[SelectKey];
-type BooleanKey = 'filled' | 'cfdEnabled';
+type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdBuoyancy';
 type ColorKey = 'fill' | 'stroke';
 type TextKey = 'remoteComputeUrl';
 

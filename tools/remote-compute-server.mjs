@@ -222,6 +222,7 @@ function defaultParams() {
   return {
     particleShape: 'sphere',
     contactModel: 'linear',
+    particleDensity: 2.5,
     superellipsePower: 4,
     kn: 5e6,
     kt: 5e6,

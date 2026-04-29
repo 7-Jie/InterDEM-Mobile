@@ -70,6 +70,7 @@ const octx = overlay.getContext('2d')!;
 const params: Params = {
   particleShape: 'sphere',
   contactModel: 'linear',
+  particleDensity: 2.5,
   superellipsePower: 4.0,
   kn: 5e6,
   kt: 5e6,
@@ -101,6 +102,7 @@ const sim = new DEMSim(
 const uiState: UIState = {
   particleShape: params.particleShape,
   contactModel: params.contactModel,
+  particleDensity: params.particleDensity,
   superellipsePower: params.superellipsePower,
   remoteComputeUrl: '',
   cfdEnabled: false,
@@ -108,6 +110,7 @@ const uiState: UIState = {
   cfdOpacity: 0.55,
   cfdGridSize: 28,
   cfdDensity: 1.0,
+  cfdBuoyancy: true,
   cfdViscosity: 12,
   cfdDrag: 0.55,
   cfdWaterLevel: 0.45,
@@ -432,6 +435,11 @@ function applyUIToParams() {
   if (Math.abs(params.superellipsePower - nextSuperellipsePower) > 1e-9) {
     params.superellipsePower = nextSuperellipsePower;
     uiState.superellipsePower = nextSuperellipsePower;
+  }
+  const nextParticleDensity = Math.max(0.01, uiState.particleDensity);
+  if (Math.abs(params.particleDensity - nextParticleDensity) > 1e-9) {
+    sim.setParticleDensity(nextParticleDensity);
+    uiState.particleDensity = nextParticleDensity;
   }
   params.kn = uiState.kn;
   params.kt = uiState.kt;
@@ -1167,12 +1175,15 @@ function cfdSettings() {
     opacity: uiState.cfdOpacity,
     gridSize: uiState.cfdGridSize,
     density: uiState.cfdDensity,
+    buoyancy: uiState.cfdBuoyancy,
     viscosity: uiState.cfdViscosity,
     drag: uiState.cfdDrag,
     waterLevel: uiState.cfdWaterLevel,
     inletSpeed: uiState.cfdInletSpeed,
     outletSpeed: uiState.cfdOutletSpeed,
     surfaceTension: uiState.cfdSurfaceTension,
+    gravityX: params.gx,
+    gravityY: params.gy,
   };
 }
 

@@ -417,7 +417,7 @@
         </article>
         <article class="card">
           <h3>CFD-DEM / VOF</h3>
-          <p>Enable unresolved fluid-particle coupling, choose a fluid contour view, and tune grid size, density, viscosity, surface tension, particle drag, liquid level, left inlet speed, and right outlet speed.</p>
+          <p>Enable unresolved fluid-particle coupling, choose a fluid contour view, and tune grid size, fluid density, buoyancy, viscosity, surface tension, particle drag, liquid level, left inlet speed, and right outlet speed.</p>
         </article>
         <article class="card">
           <h3>Stepping</h3>
@@ -530,6 +530,8 @@
       <ul class="list">
         <li>The current CFD-DEM module is an unresolved grid model: particles exchange drag with fluid cells, and the DEM particles remain explicitly resolved as moving bodies.</li>
         <li>The fluid update uses a browser-grid Navier-Stokes style step: velocity advection, viscosity, pressure projection, VOF advection, and a surface-tension-like interface force.</li>
+        <li>Gravity is applied to the liquid phase using the same gravity vector as DEM. Particles also receive buoyancy from displaced liquid when <code>Buoyancy</code> is enabled.</li>
+        <li>Set <code>Particle density</code> in <code>Status</code>. Changing it updates existing particles and new particles, so density controls whether particles sink, suspend, or float relative to fluid density.</li>
         <li>The left boundary is a fixed velocity inlet and the right boundary is a fixed velocity outlet. Set both speeds in the <code>CFD-DEM / VOF</code> panel.</li>
         <li>The VOF field stores liquid fraction, where low values indicate air and high values indicate liquid. The initial liquid level defines the starting fluid-air interface, and the inlet supplies liquid below that level.</li>
         <li>Visualization modes include <code>VOF liquid fraction</code>, <code>Fluid speed</code>, <code>Pressure</code>, <code>Solid fraction</code>, and <code>Velocity vectors</code>.</li>
