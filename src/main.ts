@@ -111,7 +111,9 @@ const uiState: UIState = {
   cfdViscosity: 12,
   cfdDrag: 0.55,
   cfdWaterLevel: 0.45,
-  cfdInletSpeed: 0,
+  cfdInletSpeed: 120,
+  cfdOutletSpeed: 120,
+  cfdSurfaceTension: 25,
   gravityControlMode: 'manual',
   wallMotionSpeed: 40,
   wallMotionDirX: 1,
@@ -1169,6 +1171,8 @@ function cfdSettings() {
     drag: uiState.cfdDrag,
     waterLevel: uiState.cfdWaterLevel,
     inletSpeed: uiState.cfdInletSpeed,
+    outletSpeed: uiState.cfdOutletSpeed,
+    surfaceTension: uiState.cfdSurfaceTension,
   };
 }
 

@@ -12,6 +12,8 @@ export interface CFDSettings {
   drag: number;
   waterLevel: number;
   inletSpeed: number;
+  outletSpeed: number;
+  surfaceTension: number;
 }
 
 interface Sample {
@@ -36,6 +38,7 @@ export class CFDVOFSim {
   private nextAlpha = new Float32Array(0);
   private impulseU = new Float32Array(0);
   private impulseV = new Float32Array(0);
+  private divergence = new Float32Array(0);
   private waterLevel = -1;
 
   resize(width: number, height: number, gridSize: number, waterLevel: number) {
@@ -63,6 +66,7 @@ export class CFDVOFSim {
     this.nextAlpha = new Float32Array(count);
     this.impulseU = new Float32Array(count);
     this.impulseV = new Float32Array(count);
+    this.divergence = new Float32Array(count);
     this.resetVOF(waterLevel);
   }
 
@@ -163,45 +167,145 @@ export class CFDVOFSim {
   private advanceFluid(settings: CFDSettings, dt: number) {
     const visc = Math.max(0, settings.viscosity);
     const inlet = settings.inletSpeed;
+    const outlet = settings.outletSpeed;
+    const sigma = Math.max(0, settings.surfaceTension);
+
     for (let j = 0; j < this.rows; j++) {
       for (let i = 0; i < this.cols; i++) {
         const k = this.idx(i, j);
         const solid = clamp01(this.solid[k]);
         const fluid = 1 - solid;
+        const x = (i + 0.5) * this.cell;
+        const y = (j + 0.5) * this.cell;
+        const backX = x - this.u[k] * dt;
+        const backY = y - this.v[k] * dt;
+        let u = this.sampleScalar(this.u, backX, backY);
+        let v = this.sampleScalar(this.v, backX, backY);
         const liquid = this.alpha[k];
         const lapU = this.laplacian(this.u, i, j);
         const lapV = this.laplacian(this.v, i, j);
-        let u = this.u[k] + (visc * lapU + this.impulseU[k]) * dt;
-        let v = this.v[k] + (visc * lapV + this.impulseV[k] + 0.12 * settings.density * liquid) * dt;
+        const tension = this.surfaceTensionForce(i, j);
+        u += (visc * lapU + this.impulseU[k] + sigma * tension.x / Math.max(0.1, settings.density)) * dt;
+        v += (visc * lapV + this.impulseV[k] + sigma * tension.y / Math.max(0.1, settings.density) + 0.12 * settings.density * liquid) * dt;
         u *= 1 / (1 + (0.25 + solid * 8) * dt);
         v *= 1 / (1 + (0.25 + solid * 8) * dt);
-        if (i === 0 && inlet !== 0) u = inlet * liquid;
         this.nextU[k] = u * fluid;
         this.nextV[k] = v * fluid;
-        this.pressure[k] = 0.5 * settings.density * (u * u + v * v) * liquid;
-      }
-    }
-
-    for (let j = 0; j < this.rows; j++) {
-      for (let i = 0; i < this.cols; i++) {
-        const k = this.idx(i, j);
-        const backX = (i + 0.5) * this.cell - this.nextU[k] * dt;
-        const backY = (j + 0.5) * this.cell - this.nextV[k] * dt;
-        const advected = this.sampleScalar(this.alpha, backX, backY);
-        this.nextAlpha[k] = clamp01(advected);
       }
     }
 
     this.u.set(this.nextU);
     this.v.set(this.nextV);
+    this.applyVelocityBoundaries(inlet, outlet);
+    this.project(settings, dt);
+    this.applyVelocityBoundaries(inlet, outlet);
+
+    for (let j = 0; j < this.rows; j++) {
+      for (let i = 0; i < this.cols; i++) {
+        const k = this.idx(i, j);
+        const x = (i + 0.5) * this.cell;
+        const y = (j + 0.5) * this.cell;
+        const backX = x - this.u[k] * dt;
+        const backY = y - this.v[k] * dt;
+        const advected = this.sampleScalar(this.alpha, backX, backY);
+        const gx = this.gradX(this.alpha, i, j);
+        const gy = this.gradY(this.alpha, i, j);
+        const compression = 0.08 * advected * (1 - advected) * Math.hypot(gx, gy) * dt;
+        this.nextAlpha[k] = clamp01(advected + compression);
+      }
+    }
+
     this.alpha.set(this.nextAlpha);
-    this.enforceVOFBounds();
+    this.applyVOFBoundaries(settings);
   }
 
-  private enforceVOFBounds() {
+  private applyVelocityBoundaries(inletSpeed: number, outletSpeed: number) {
+    for (let j = 0; j < this.rows; j++) {
+      this.u[this.idx(0, j)] = inletSpeed;
+      this.v[this.idx(0, j)] = 0;
+      this.u[this.idx(this.cols - 1, j)] = outletSpeed;
+      this.v[this.idx(this.cols - 1, j)] = 0;
+    }
     for (let i = 0; i < this.cols; i++) {
+      this.u[this.idx(i, 0)] = this.u[this.idx(i, 1)];
+      this.v[this.idx(i, 0)] = 0;
+      this.u[this.idx(i, this.rows - 1)] = this.u[this.idx(i, this.rows - 2)];
+      this.v[this.idx(i, this.rows - 1)] = 0;
+    }
+  }
+
+  private applyVOFBoundaries(settings: CFDSettings) {
+    const interfaceY = this.height * (1 - clamp01(settings.waterLevel));
+    for (let j = 0; j < this.rows; j++) {
+      const y = (j + 0.5) * this.cell;
+      const inletAlpha = y >= interfaceY ? 1 : 0;
+      this.alpha[this.idx(0, j)] = inletAlpha;
+      this.alpha[this.idx(this.cols - 1, j)] = this.alpha[this.idx(this.cols - 2, j)];
+    }
+    for (let i = 0; i < this.cols; i++) {
+      this.alpha[this.idx(i, 0)] = Math.min(this.alpha[this.idx(i, 0)], this.alpha[this.idx(i, 1)]);
       this.alpha[this.idx(i, this.rows - 1)] = Math.max(this.alpha[this.idx(i, this.rows - 1)], 0.98);
     }
+  }
+
+  private project(settings: CFDSettings, dt: number) {
+    this.pressure.fill(0);
+    const h = this.cell;
+    for (let j = 1; j < this.rows - 1; j++) {
+      for (let i = 1; i < this.cols - 1; i++) {
+        const k = this.idx(i, j);
+        if (this.solid[k] > 0.9) {
+          this.divergence[k] = 0;
+          continue;
+        }
+        this.divergence[k] =
+          (this.u[this.idx(i + 1, j)] - this.u[this.idx(i - 1, j)] + this.v[this.idx(i, j + 1)] - this.v[this.idx(i, j - 1)]) /
+          (2 * h);
+      }
+    }
+
+    const rho = Math.max(0.1, settings.density);
+    const scale = (rho * h * h) / Math.max(1e-6, dt);
+    for (let iter = 0; iter < 32; iter++) {
+      for (let j = 1; j < this.rows - 1; j++) {
+        for (let i = 1; i < this.cols - 1; i++) {
+          const k = this.idx(i, j);
+          if (this.solid[k] > 0.9) continue;
+          this.pressure[k] =
+            (this.pressure[this.idx(i - 1, j)] +
+              this.pressure[this.idx(i + 1, j)] +
+              this.pressure[this.idx(i, j - 1)] +
+              this.pressure[this.idx(i, j + 1)] -
+              scale * this.divergence[k]) *
+            0.25;
+        }
+      }
+      for (let j = 0; j < this.rows; j++) {
+        this.pressure[this.idx(0, j)] = this.pressure[this.idx(1, j)];
+        this.pressure[this.idx(this.cols - 1, j)] = 0;
+      }
+    }
+
+    const invRho = 1 / rho;
+    for (let j = 1; j < this.rows - 1; j++) {
+      for (let i = 1; i < this.cols - 1; i++) {
+        const k = this.idx(i, j);
+        if (this.solid[k] > 0.9) continue;
+        this.u[k] -= ((this.pressure[this.idx(i + 1, j)] - this.pressure[this.idx(i - 1, j)]) * 0.5 * invRho * dt) / h;
+        this.v[k] -= ((this.pressure[this.idx(i, j + 1)] - this.pressure[this.idx(i, j - 1)]) * 0.5 * invRho * dt) / h;
+      }
+    }
+  }
+
+  private surfaceTensionForce(i: number, j: number) {
+    const gx = this.gradX(this.alpha, i, j);
+    const gy = this.gradY(this.alpha, i, j);
+    const gl = Math.hypot(gx, gy);
+    if (gl < 1e-6) return { x: 0, y: 0 };
+    const nx = gx / gl;
+    const ny = gy / gl;
+    const curvature = this.laplacian(this.alpha, i, j) / Math.max(1, this.cell);
+    return { x: -curvature * nx * gl, y: -curvature * ny * gl };
   }
 
   private drawCells(ctx: CanvasRenderingContext2D, view: Exclude<CFDView, 'none' | 'vectors'>) {
@@ -284,6 +388,18 @@ export class CFDVOFSim {
       field[this.idx(i, Math.min(this.rows - 1, j + 1))] -
       4 * c
     );
+  }
+
+  private gradX(field: Float32Array, i: number, j: number) {
+    const left = field[this.idx(Math.max(0, i - 1), j)];
+    const right = field[this.idx(Math.min(this.cols - 1, i + 1), j)];
+    return (right - left) / Math.max(1, 2 * this.cell);
+  }
+
+  private gradY(field: Float32Array, i: number, j: number) {
+    const top = field[this.idx(i, Math.max(0, j - 1))];
+    const bottom = field[this.idx(i, Math.min(this.rows - 1, j + 1))];
+    return (bottom - top) / Math.max(1, 2 * this.cell);
   }
 
   private idx(i: number, j: number) {

@@ -17,6 +17,8 @@ export interface UIState {
   cfdDrag: number;
   cfdWaterLevel: number;
   cfdInletSpeed: number;
+  cfdOutletSpeed: number;
+  cfdSurfaceTension: number;
   gravityControlMode: 'manual' | 'device';
   wallMotionSpeed: number;
   wallMotionDirX: number;
@@ -230,8 +232,10 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(cfdSection.body, 'Fluid density', 0.1, 5, 0.1, 'cfdDensity', formatFixed1);
   mkRange(cfdSection.body, 'Viscosity', 0, 60, 1, 'cfdViscosity', formatInteger);
   mkRange(cfdSection.body, 'Particle drag', 0, 4, 0.02, 'cfdDrag', formatFixed2);
+  mkRange(cfdSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
   mkRange(cfdSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
-  mkRange(cfdSection.body, 'Inlet speed', -600, 600, 10, 'cfdInletSpeed', formatInteger);
+  mkRange(cfdSection.body, 'Left inlet speed', -600, 600, 10, 'cfdInletSpeed', formatInteger);
+  mkRange(cfdSection.body, 'Right outlet speed', -600, 600, 10, 'cfdOutletSpeed', formatInteger);
 
   const steppingSection = makeSection('Stepping');
   panel.appendChild(steppingSection.wrap);
@@ -977,6 +981,8 @@ type NumericKey =
   | 'cfdDrag'
   | 'cfdWaterLevel'
   | 'cfdInletSpeed'
+  | 'cfdOutletSpeed'
+  | 'cfdSurfaceTension'
   | 'spawnCount'
   | 'radius'
   | 'radiusJitter'
