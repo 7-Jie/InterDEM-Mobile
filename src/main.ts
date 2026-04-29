@@ -1,5 +1,5 @@
 import { Renderer } from './renderer';
-import { CFDVOFSim } from './cfd';
+import { CFDVOFSim, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
 import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { RemoteSimController } from './remote-sim';
@@ -42,6 +42,8 @@ interface ParticleFactoryConfig {
 interface ParticleSinkConfig {
   mode: WallMotionMode;
 }
+
+type HydraulicBoundaryConfig = HydraulicBoundaryCondition;
 
 interface SimRunner {
   activeWorkerCount: number;
@@ -115,9 +117,32 @@ const uiState: UIState = {
   cfdViscosity: 12,
   cfdDrag: 0.55,
   cfdWaterLevel: 0.45,
-  cfdInletSpeed: 120,
-  cfdOutletSpeed: 120,
   cfdSurfaceTension: 25,
+  cfdHydraulicType: 'no-slip',
+  cfdHydraulicValue: 120,
+  cfdHydraulicDirX: 1,
+  cfdHydraulicDirY: 0,
+  cfdHydraulicAlpha: 1,
+  cfdLeftType: 'velocity-inlet',
+  cfdLeftValue: 120,
+  cfdLeftDirX: 1,
+  cfdLeftDirY: 0,
+  cfdLeftAlpha: 1,
+  cfdRightType: 'velocity-outlet',
+  cfdRightValue: 120,
+  cfdRightDirX: 1,
+  cfdRightDirY: 0,
+  cfdRightAlpha: 1,
+  cfdTopType: 'no-slip',
+  cfdTopValue: 0,
+  cfdTopDirX: 0,
+  cfdTopDirY: 0,
+  cfdTopAlpha: 0,
+  cfdBottomType: 'no-slip',
+  cfdBottomValue: 0,
+  cfdBottomDirX: 0,
+  cfdBottomDirY: 0,
+  cfdBottomAlpha: 1,
   gravityControlMode: 'manual',
   wallMotionSpeed: 40,
   wallMotionDirX: 1,
@@ -169,6 +194,8 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
   onRemoteComputeToggle: () => {
     void toggleRemoteCompute();
   },
+  onApplyHydraulicBoundary: applyHydraulicBoundaryToSelected,
+  onClearHydraulicBoundary: clearHydraulicBoundaryFromSelected,
 });
 const renderer = new Renderer(canvas);
 const cfd = new CFDVOFSim();
@@ -198,6 +225,7 @@ const wallRotations = new Map<number, WallRotationConfig>();
 const geometryGroups = new Map<number, GeometryGroup>();
 const particleFactories = new Map<number, ParticleFactoryConfig>();
 const particleSinks = new Map<number, ParticleSinkConfig>();
+const hydraulicBoundaries = new Map<number, HydraulicBoundaryConfig>();
 const deviceGravity = createDeviceGravityController();
 
 applyUIToParams();
@@ -236,6 +264,7 @@ resetWallsBtn.onclick = () => {
   geometryGroups.clear();
   particleFactories.clear();
   particleSinks.clear();
+  hydraulicBoundaries.clear();
   selectedWallGroupId = -1;
   selectionMode = 'none';
   closeMenu('menu-reset');
@@ -249,6 +278,7 @@ resetAllBtn.onclick = () => {
   geometryGroups.clear();
   particleFactories.clear();
   particleSinks.clear();
+  hydraulicBoundaries.clear();
   selectedWallGroupId = -1;
   selectionMode = 'none';
   closeMenu('menu-reset');
@@ -1186,12 +1216,37 @@ function cfdSettings() {
     viscosity: uiState.cfdViscosity,
     drag: uiState.cfdDrag,
     waterLevel: uiState.cfdWaterLevel,
-    inletSpeed: uiState.cfdInletSpeed,
-    outletSpeed: uiState.cfdOutletSpeed,
     surfaceTension: uiState.cfdSurfaceTension,
     gravityX: params.gx,
     gravityY: params.gy,
+    domainBoundaries: {
+      left: boundaryFromUI('cfdLeft'),
+      right: boundaryFromUI('cfdRight'),
+      top: boundaryFromUI('cfdTop'),
+      bottom: boundaryFromUI('cfdBottom'),
+    },
+    geometryBoundaries: geometryHydraulicBoundaries(),
   };
+}
+
+function boundaryFromUI(prefix: 'cfdLeft' | 'cfdRight' | 'cfdTop' | 'cfdBottom'): HydraulicBoundaryCondition {
+  return {
+    type: uiState[`${prefix}Type`],
+    value: uiState[`${prefix}Value`],
+    dirX: uiState[`${prefix}DirX`],
+    dirY: uiState[`${prefix}DirY`],
+    alpha: uiState[`${prefix}Alpha`],
+  };
+}
+
+function geometryHydraulicBoundaries(): GeometryHydraulicBoundary[] {
+  const result: GeometryHydraulicBoundary[] = [];
+  for (const [group, condition] of hydraulicBoundaries) {
+    const segments = getWallGroupSegments(group);
+    if (segments.length <= 0) continue;
+    result.push({ group, segments, ...condition });
+  }
+  return result;
 }
 
 async function toggleRemoteCompute() {
@@ -1304,6 +1359,22 @@ function toggleSelectedSink() {
   syncGhostWallGroups();
 }
 
+function applyHydraulicBoundaryToSelected() {
+  if (selectedWallGroupId < 0 || !wallGroupExists(selectedWallGroupId)) return;
+  hydraulicBoundaries.set(selectedWallGroupId, {
+    type: uiState.cfdHydraulicType,
+    value: uiState.cfdHydraulicValue,
+    dirX: uiState.cfdHydraulicDirX,
+    dirY: uiState.cfdHydraulicDirY,
+    alpha: uiState.cfdHydraulicAlpha,
+  });
+}
+
+function clearHydraulicBoundaryFromSelected() {
+  if (selectedWallGroupId < 0) return;
+  hydraulicBoundaries.delete(selectedWallGroupId);
+}
+
 function advanceWallMotions() {
   pruneWallMotionState();
   for (const [group, motion] of wallMotions) {
@@ -1378,6 +1449,11 @@ function pruneWallMotionState() {
       particleSinks.delete(group);
     }
   }
+  for (const [group] of hydraulicBoundaries) {
+    if (!wallGroupExists(group)) {
+      hydraulicBoundaries.delete(group);
+    }
+  }
   syncGhostWallGroups();
   if (selectedWallGroupId >= 0 && !wallGroupExists(selectedWallGroupId)) {
     selectedWallGroupId = -1;
@@ -1420,6 +1496,15 @@ function wallGroupExists(group: number) {
     if (sim.wallGroup[i] === group) return true;
   }
   return false;
+}
+
+function getWallGroupSegments(group: number) {
+  const segments: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  for (let i = 0; i < sim.nWalls; i++) {
+    if (sim.wallGroup[i] !== group) continue;
+    segments.push({ x0: sim.wx0[i], y0: sim.wy0[i], x1: sim.wx1[i], y1: sim.wy1[i] });
+  }
+  return segments;
 }
 
 function selectedWallCanFactory() {

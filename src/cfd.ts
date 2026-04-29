@@ -1,6 +1,21 @@
 import type { DEMSim } from './sim';
 
 export type CFDView = 'none' | 'vof' | 'speed' | 'pressure' | 'solid' | 'vectors';
+export type HydraulicBoundaryType = 'no-slip' | 'velocity-inlet' | 'velocity-outlet' | 'pressure-inlet' | 'pressure-outlet';
+export type DomainSide = 'left' | 'right' | 'top' | 'bottom';
+
+export interface HydraulicBoundaryCondition {
+  type: HydraulicBoundaryType;
+  value: number;
+  dirX: number;
+  dirY: number;
+  alpha: number;
+}
+
+export interface GeometryHydraulicBoundary extends HydraulicBoundaryCondition {
+  group: number;
+  segments: Array<{ x0: number; y0: number; x1: number; y1: number }>;
+}
 
 export interface CFDSettings {
   enabled: boolean;
@@ -12,11 +27,11 @@ export interface CFDSettings {
   drag: number;
   buoyancy: boolean;
   waterLevel: number;
-  inletSpeed: number;
-  outletSpeed: number;
   surfaceTension: number;
   gravityX: number;
   gravityY: number;
+  domainBoundaries: Record<DomainSide, HydraulicBoundaryCondition>;
+  geometryBoundaries: GeometryHydraulicBoundary[];
 }
 
 interface Sample {
@@ -181,8 +196,6 @@ export class CFDVOFSim {
 
   private advanceFluid(settings: CFDSettings, dt: number) {
     const visc = Math.max(0, settings.viscosity);
-    const inlet = settings.inletSpeed;
-    const outlet = settings.outletSpeed;
     const sigma = Math.max(0, settings.surfaceTension);
 
     for (let j = 0; j < this.rows; j++) {
@@ -211,9 +224,9 @@ export class CFDVOFSim {
 
     this.u.set(this.nextU);
     this.v.set(this.nextV);
-    this.applyVelocityBoundaries(inlet, outlet);
+    this.applyHydraulicBoundaries(settings, false);
     this.project(settings, dt);
-    this.applyVelocityBoundaries(inlet, outlet);
+    this.applyHydraulicBoundaries(settings, false);
 
     for (let j = 0; j < this.rows; j++) {
       for (let i = 0; i < this.cols; i++) {
@@ -231,35 +244,63 @@ export class CFDVOFSim {
     }
 
     this.alpha.set(this.nextAlpha);
-    this.applyVOFBoundaries(settings);
+    this.applyHydraulicBoundaries(settings, true);
   }
 
-  private applyVelocityBoundaries(inletSpeed: number, outletSpeed: number) {
+  private applyHydraulicBoundaries(settings: CFDSettings, vofOnly: boolean) {
     for (let j = 0; j < this.rows; j++) {
-      this.u[this.idx(0, j)] = inletSpeed;
-      this.v[this.idx(0, j)] = 0;
-      this.u[this.idx(this.cols - 1, j)] = outletSpeed;
-      this.v[this.idx(this.cols - 1, j)] = 0;
+      this.applyBoundaryCell(0, j, settings.domainBoundaries.left, vofOnly);
+      this.applyBoundaryCell(this.cols - 1, j, settings.domainBoundaries.right, vofOnly);
     }
     for (let i = 0; i < this.cols; i++) {
-      this.u[this.idx(i, 0)] = this.u[this.idx(i, 1)];
-      this.v[this.idx(i, 0)] = 0;
-      this.u[this.idx(i, this.rows - 1)] = this.u[this.idx(i, this.rows - 2)];
-      this.v[this.idx(i, this.rows - 1)] = 0;
+      this.applyBoundaryCell(i, 0, settings.domainBoundaries.top, vofOnly);
+      this.applyBoundaryCell(i, this.rows - 1, settings.domainBoundaries.bottom, vofOnly);
+    }
+
+    for (const boundary of settings.geometryBoundaries) {
+      for (const segment of boundary.segments) {
+        const length = Math.hypot(segment.x1 - segment.x0, segment.y1 - segment.y0);
+        const samples = Math.max(1, Math.ceil(length / Math.max(1, this.cell * 0.45)));
+        for (let s = 0; s <= samples; s++) {
+          const t = s / samples;
+          const x = segment.x0 + (segment.x1 - segment.x0) * t;
+          const y = segment.y0 + (segment.y1 - segment.y0) * t;
+          const ci = clampInt(Math.floor(x / this.cell), 0, this.cols - 1);
+          const cj = clampInt(Math.floor(y / this.cell), 0, this.rows - 1);
+          this.applyBoundaryCell(ci, cj, boundary, vofOnly);
+        }
+      }
     }
   }
 
-  private applyVOFBoundaries(settings: CFDSettings) {
-    const interfaceY = this.height * (1 - clamp01(settings.waterLevel));
-    for (let j = 0; j < this.rows; j++) {
-      const y = (j + 0.5) * this.cell;
-      const inletAlpha = y >= interfaceY ? 1 : 0;
-      this.alpha[this.idx(0, j)] = inletAlpha;
-      this.alpha[this.idx(this.cols - 1, j)] = this.alpha[this.idx(this.cols - 2, j)];
+  private applyBoundaryCell(i: number, j: number, bc: HydraulicBoundaryCondition, vofOnly: boolean) {
+    const k = this.idx(i, j);
+    if (bc.type === 'velocity-inlet' || bc.type === 'pressure-inlet') {
+      this.alpha[k] = clamp01(bc.alpha);
+    } else if (bc.type === 'velocity-outlet' || bc.type === 'pressure-outlet') {
+      this.alpha[k] = this.neighborAlpha(i, j);
+    } else if (bc.type === 'no-slip') {
+      this.alpha[k] = this.neighborAlpha(i, j);
     }
-    for (let i = 0; i < this.cols; i++) {
-      this.alpha[this.idx(i, 0)] = this.alpha[this.idx(i, 1)];
-      this.alpha[this.idx(i, this.rows - 1)] = this.alpha[this.idx(i, this.rows - 2)];
+
+    if (vofOnly) return;
+
+    if (bc.type === 'no-slip') {
+      this.u[k] = 0;
+      this.v[k] = 0;
+      this.solid[k] = Math.max(this.solid[k], 0.95);
+      return;
+    }
+    if (bc.type === 'velocity-inlet' || bc.type === 'velocity-outlet') {
+      const len = Math.hypot(bc.dirX, bc.dirY) || 1;
+      this.u[k] = (bc.dirX / len) * bc.value;
+      this.v[k] = (bc.dirY / len) * bc.value;
+      this.solid[k] = 0;
+      return;
+    }
+    if (bc.type === 'pressure-inlet' || bc.type === 'pressure-outlet') {
+      this.pressure[k] = bc.value;
+      this.solid[k] = 0;
     }
   }
 
@@ -296,8 +337,12 @@ export class CFDVOFSim {
         }
       }
       for (let j = 0; j < this.rows; j++) {
-        this.pressure[this.idx(0, j)] = this.pressure[this.idx(1, j)];
-        this.pressure[this.idx(this.cols - 1, j)] = 0;
+        this.applyPressureBoundaryCell(0, j, settings.domainBoundaries.left);
+        this.applyPressureBoundaryCell(this.cols - 1, j, settings.domainBoundaries.right);
+      }
+      for (let i = 0; i < this.cols; i++) {
+        this.applyPressureBoundaryCell(i, 0, settings.domainBoundaries.top);
+        this.applyPressureBoundaryCell(i, this.rows - 1, settings.domainBoundaries.bottom);
       }
     }
 
@@ -321,6 +366,26 @@ export class CFDVOFSim {
     const ny = gy / gl;
     const curvature = this.laplacian(this.alpha, i, j) / Math.max(1, this.cell);
     return { x: -curvature * nx * gl, y: -curvature * ny * gl };
+  }
+
+  private applyPressureBoundaryCell(i: number, j: number, bc: HydraulicBoundaryCondition) {
+    const k = this.idx(i, j);
+    if (bc.type === 'pressure-inlet' || bc.type === 'pressure-outlet') {
+      this.pressure[k] = bc.value;
+      return;
+    }
+    if (i === 0) this.pressure[k] = this.pressure[this.idx(1, j)];
+    else if (i === this.cols - 1) this.pressure[k] = this.pressure[this.idx(this.cols - 2, j)];
+    else if (j === 0) this.pressure[k] = this.pressure[this.idx(i, 1)];
+    else if (j === this.rows - 1) this.pressure[k] = this.pressure[this.idx(i, this.rows - 2)];
+  }
+
+  private neighborAlpha(i: number, j: number) {
+    if (i === 0) return this.alpha[this.idx(1, j)];
+    if (i === this.cols - 1) return this.alpha[this.idx(this.cols - 2, j)];
+    if (j === 0) return this.alpha[this.idx(i, 1)];
+    if (j === this.rows - 1) return this.alpha[this.idx(i, this.rows - 2)];
+    return this.alpha[this.idx(i, j)];
   }
 
   private drawCells(ctx: CanvasRenderingContext2D, view: Exclude<CFDView, 'none' | 'vectors'>) {

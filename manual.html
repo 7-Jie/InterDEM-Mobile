@@ -421,7 +421,7 @@
         </article>
         <article class="card">
           <h3>CFD-DEM / VOF</h3>
-          <p>Enable unresolved fluid-particle coupling, choose a fluid contour view, and tune grid size, fluid density, buoyancy, viscosity, surface tension, particle drag, liquid level, left inlet speed, and right outlet speed.</p>
+          <p>Enable unresolved fluid-particle coupling, choose a fluid contour view, tune material values, assign hydraulic boundary conditions to selected geometry, and configure all four window boundaries.</p>
         </article>
         <article class="card">
           <h3>Stepping</h3>
@@ -536,7 +536,8 @@
         <li>The fluid update uses a browser-grid Navier-Stokes style step: velocity advection, viscosity, pressure projection, VOF advection, and a surface-tension-like interface force.</li>
         <li>Gravity is applied to the liquid phase using the same gravity vector as DEM. Particles also receive buoyancy from displaced liquid when <code>Buoyancy</code> is enabled.</li>
         <li>Set <code>Particle density</code> in <code>Status</code>. Changing it updates existing particles and new particles, so density controls whether particles sink, suspend, or float relative to fluid density.</li>
-        <li>The left boundary is a fixed velocity inlet and the right boundary is a fixed velocity outlet. Set both speeds in the <code>CFD-DEM / VOF</code> panel.</li>
+        <li>Each window side can be set to <code>No-slip wall</code>, <code>Velocity inlet</code>, <code>Velocity outlet</code>, <code>Pressure inlet</code>, or <code>Pressure outlet</code>. Velocity conditions use the specified direction and value; inlet conditions also set the injected liquid fraction.</li>
+        <li>Generated geometric walls can also act as hydraulic boundaries. Select a geometry, set the selected-geometry boundary type, value, direction, and liquid fraction, then apply it to the selected geometry.</li>
         <li>The top and bottom fluid boundaries are impermeable walls: normal velocity is zero and the VOF liquid fraction uses a zero-gradient boundary so liquid is not injected or drained there.</li>
         <li>The VOF field stores liquid fraction, where low values indicate air and high values indicate liquid. The initial liquid level defines the starting fluid-air interface, and the inlet supplies liquid below that level.</li>
         <li>Visualization modes include <code>VOF liquid fraction</code>, <code>Fluid speed</code>, <code>Pressure</code>, <code>Solid fraction</code>, and <code>Velocity vectors</code>.</li>

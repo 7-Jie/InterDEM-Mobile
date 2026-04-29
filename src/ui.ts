@@ -1,4 +1,4 @@
-import type { CFDView } from './cfd';
+import type { CFDView, HydraulicBoundaryType } from './cfd';
 import type { ContactModel, ParticleShape } from './sim';
 
 type MotionMode = 'idle' | 'running' | 'paused';
@@ -18,9 +18,32 @@ export interface UIState {
   cfdViscosity: number;
   cfdDrag: number;
   cfdWaterLevel: number;
-  cfdInletSpeed: number;
-  cfdOutletSpeed: number;
   cfdSurfaceTension: number;
+  cfdHydraulicType: HydraulicBoundaryType;
+  cfdHydraulicValue: number;
+  cfdHydraulicDirX: number;
+  cfdHydraulicDirY: number;
+  cfdHydraulicAlpha: number;
+  cfdLeftType: HydraulicBoundaryType;
+  cfdLeftValue: number;
+  cfdLeftDirX: number;
+  cfdLeftDirY: number;
+  cfdLeftAlpha: number;
+  cfdRightType: HydraulicBoundaryType;
+  cfdRightValue: number;
+  cfdRightDirX: number;
+  cfdRightDirY: number;
+  cfdRightAlpha: number;
+  cfdTopType: HydraulicBoundaryType;
+  cfdTopValue: number;
+  cfdTopDirX: number;
+  cfdTopDirY: number;
+  cfdTopAlpha: number;
+  cfdBottomType: HydraulicBoundaryType;
+  cfdBottomValue: number;
+  cfdBottomDirX: number;
+  cfdBottomDirY: number;
+  cfdBottomAlpha: number;
   gravityControlMode: 'manual' | 'device';
   wallMotionSpeed: number;
   wallMotionDirX: number;
@@ -93,6 +116,8 @@ export interface UIActions {
   onSelectSink(): void;
   onDeviceGravityToggle(): void;
   onRemoteComputeToggle(): void;
+  onApplyHydraulicBoundary(): void;
+  onClearHydraulicBoundary(): void;
 }
 
 export interface UIDeviceGravityStatus {
@@ -238,8 +263,32 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(cfdSection.body, 'Particle drag', 0, 4, 0.02, 'cfdDrag', formatFixed2);
   mkRange(cfdSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
   mkRange(cfdSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
-  mkRange(cfdSection.body, 'Left inlet speed', -600, 600, 10, 'cfdInletSpeed', formatInteger);
-  mkRange(cfdSection.body, 'Right outlet speed', -600, 600, 10, 'cfdOutletSpeed', formatInteger);
+  makeSubheading(cfdSection.body, 'Selected Geometry Boundary');
+  mkSelect(cfdSection.body, 'Geometry BC', 'cfdHydraulicType', hydraulicOptions());
+  mkRange(cfdSection.body, 'BC value', -1000, 1000, 10, 'cfdHydraulicValue', formatInteger);
+  mkRange(cfdSection.body, 'BC direction X', -1, 1, 0.05, 'cfdHydraulicDirX', formatFixed2);
+  mkRange(cfdSection.body, 'BC direction Y', -1, 1, 0.05, 'cfdHydraulicDirY', formatFixed2);
+  mkRange(cfdSection.body, 'BC liquid fraction', 0, 1, 0.01, 'cfdHydraulicAlpha', formatFixed2);
+  const hydraulicActionRow = document.createElement('div');
+  hydraulicActionRow.className = 'ui-actions';
+  cfdSection.body.appendChild(hydraulicActionRow);
+  const applyHydraulicBtn = document.createElement('button');
+  applyHydraulicBtn.type = 'button';
+  applyHydraulicBtn.className = 'btn secondary';
+  applyHydraulicBtn.textContent = 'Apply to Selected Geometry';
+  applyHydraulicBtn.addEventListener('click', () => actions.onApplyHydraulicBoundary());
+  hydraulicActionRow.appendChild(applyHydraulicBtn);
+  const clearHydraulicBtn = document.createElement('button');
+  clearHydraulicBtn.type = 'button';
+  clearHydraulicBtn.className = 'btn secondary';
+  clearHydraulicBtn.textContent = 'Clear Geometry BC';
+  clearHydraulicBtn.addEventListener('click', () => actions.onClearHydraulicBoundary());
+  hydraulicActionRow.appendChild(clearHydraulicBtn);
+  makeSubheading(cfdSection.body, 'Window Boundaries');
+  mkBoundaryControls('Left', 'cfdLeft', cfdSection.body);
+  mkBoundaryControls('Right', 'cfdRight', cfdSection.body);
+  mkBoundaryControls('Top', 'cfdTop', cfdSection.body);
+  mkBoundaryControls('Bottom', 'cfdBottom', cfdSection.body);
 
   const steppingSection = makeSection('Stepping');
   panel.appendChild(steppingSection.wrap);
@@ -955,6 +1004,25 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     sync();
     parent.appendChild(wrap);
   }
+
+  function mkBoundaryControls(label: string, prefix: 'cfdLeft' | 'cfdRight' | 'cfdTop' | 'cfdBottom', parent: HTMLElement) {
+    makeSubheading(parent, label);
+    mkSelect(parent, `${label} type`, `${prefix}Type`, hydraulicOptions());
+    mkRange(parent, `${label} value`, -1000, 1000, 10, `${prefix}Value`, formatInteger);
+    mkRange(parent, `${label} direction X`, -1, 1, 0.05, `${prefix}DirX`, formatFixed2);
+    mkRange(parent, `${label} direction Y`, -1, 1, 0.05, `${prefix}DirY`, formatFixed2);
+    mkRange(parent, `${label} liquid`, 0, 1, 0.01, `${prefix}Alpha`, formatFixed2);
+  }
+}
+
+function hydraulicOptions(): Array<{ label: string; value: HydraulicBoundaryType }> {
+  return [
+    { label: 'No-slip wall', value: 'no-slip' },
+    { label: 'Velocity inlet', value: 'velocity-inlet' },
+    { label: 'Velocity outlet', value: 'velocity-outlet' },
+    { label: 'Pressure inlet', value: 'pressure-inlet' },
+    { label: 'Pressure outlet', value: 'pressure-outlet' },
+  ];
 }
 
 type NumericKey =
@@ -985,16 +1053,44 @@ type NumericKey =
   | 'cfdViscosity'
   | 'cfdDrag'
   | 'cfdWaterLevel'
-  | 'cfdInletSpeed'
-  | 'cfdOutletSpeed'
   | 'cfdSurfaceTension'
+  | 'cfdHydraulicValue'
+  | 'cfdHydraulicDirX'
+  | 'cfdHydraulicDirY'
+  | 'cfdHydraulicAlpha'
+  | 'cfdLeftValue'
+  | 'cfdLeftDirX'
+  | 'cfdLeftDirY'
+  | 'cfdLeftAlpha'
+  | 'cfdRightValue'
+  | 'cfdRightDirX'
+  | 'cfdRightDirY'
+  | 'cfdRightAlpha'
+  | 'cfdTopValue'
+  | 'cfdTopDirX'
+  | 'cfdTopDirY'
+  | 'cfdTopAlpha'
+  | 'cfdBottomValue'
+  | 'cfdBottomDirX'
+  | 'cfdBottomDirY'
+  | 'cfdBottomAlpha'
   | 'spawnCount'
   | 'radius'
   | 'radiusJitter'
   | 'strokeW';
 
 type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityDirY' | 'factoryDirX' | 'factoryDirY';
-type SelectKey = 'particleShape' | 'contactModel' | 'cfdView' | 'wallRotationDir' | 'gravityControlMode';
+type SelectKey =
+  | 'particleShape'
+  | 'contactModel'
+  | 'cfdView'
+  | 'cfdHydraulicType'
+  | 'cfdLeftType'
+  | 'cfdRightType'
+  | 'cfdTopType'
+  | 'cfdBottomType'
+  | 'wallRotationDir'
+  | 'gravityControlMode';
 type SelectValue = UIState[SelectKey];
 type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdBuoyancy';
 type ColorKey = 'fill' | 'stroke';
