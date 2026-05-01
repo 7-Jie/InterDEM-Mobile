@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>InterDEM Mobile Manual</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f12;
+      --panel: rgba(14, 20, 26, 0.92);
+      --panel-strong: rgba(18, 28, 36, 0.96);
+      --border: rgba(67, 95, 116, 0.9);
+      --text: #e7eff6;
+      --muted: #a9bfce;
+      --accent: #78b7ff;
+      --accent-2: #1e4460;
+      --accent-3: #173247;
+      --good: #7cff5b;
+      --shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at top, rgba(57, 104, 145, 0.18), transparent 30%),
+        linear-gradient(180deg, #0d1217 0%, var(--bg) 100%);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+    }
+
+    body {
+      line-height: 1.55;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    .page {
+      width: min(1040px, calc(100vw - 32px));
+      margin: 0 auto;
+      padding: 28px 0 48px;
+    }
+
+    .hero,
+    .section,
+    .tip-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .hero {
+      padding: 28px;
+      margin-bottom: 18px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(32, 55, 73, 0.82);
+      color: #d4e7f8;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    h3 {
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    h1 {
+      margin-top: 16px;
+      font-size: clamp(32px, 5vw, 44px);
+    }
+
+    h2 {
+      font-size: 24px;
+      margin-bottom: 14px;
+    }
+
+    h3 {
+      font-size: 17px;
+      margin-bottom: 8px;
+      color: #d8e7f5;
+    }
+
+    p {
+      margin: 10px 0 0;
+      color: var(--muted);
+    }
+
+    .hero p {
+      max-width: 760px;
+      font-size: 16px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: 1px solid #2f5673;
+      background: var(--accent-3);
+      color: #f2f8fc;
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+      transition: background 120ms ease, transform 120ms ease, border-color 120ms ease;
+    }
+
+    .btn:hover {
+      background: var(--accent-2);
+      border-color: #6da4d8;
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
+    .btn.secondary {
+      background: rgba(34, 49, 61, 0.86);
+      border-color: rgba(93, 119, 141, 0.95);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+      margin-top: 18px;
+    }
+
+    .section {
+      padding: 22px 22px 20px;
+      margin-bottom: 18px;
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .section-note {
+      color: #b7cada;
+      font-size: 13px;
+    }
+
+    .card {
+      padding: 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(64, 86, 103, 0.82);
+      background: var(--panel-strong);
+    }
+
+    .card p {
+      margin-top: 8px;
+      font-size: 14px;
+    }
+
+    .list {
+      margin: 12px 0 0;
+      padding-left: 18px;
+      color: var(--muted);
+    }
+
+    .list li + li {
+      margin-top: 8px;
+    }
+
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 24px;
+      padding: 1px 7px;
+      border-radius: 8px;
+      border: 1px solid rgba(111, 142, 166, 0.9);
+      background: rgba(24, 36, 45, 0.92);
+      color: #edf6fd;
+      font-size: 12px;
+      font-weight: 700;
+      vertical-align: middle;
+    }
+
+    code {
+      padding: 1px 6px;
+      border-radius: 7px;
+      background: rgba(23, 40, 53, 0.88);
+      color: #d7edff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.93em;
+    }
+
+    .steps {
+      counter-reset: step;
+      display: grid;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .step {
+      display: grid;
+      grid-template-columns: 34px 1fr;
+      gap: 12px;
+      align-items: start;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(66, 90, 109, 0.78);
+      background: var(--panel-strong);
+    }
+
+    .step::before {
+      counter-increment: step;
+      content: counter(step);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: rgba(44, 81, 112, 0.92);
+      color: #f2f8fc;
+      font-weight: 800;
+    }
+
+    .tip-box {
+      padding: 18px 20px;
+      margin-top: 16px;
+    }
+
+    .tip-box strong {
+      color: var(--good);
+    }
+
+    .footer {
+      margin-top: 20px;
+      color: #94aebe;
+      font-size: 13px;
+      text-align: center;
+    }
+
+    @media (max-width: 720px) {
+      .page {
+        width: min(100vw - 20px, 1040px);
+        padding-top: 20px;
+      }
+
+      .hero,
+      .section {
+        padding-left: 16px;
+        padding-right: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="hero">
+      <span class="eyebrow">InterDEM Mobile Manual</span>
+      <h1>InterDEM Mobile</h1>
+      <p>
+        InterDEM Mobile is the touch-first version of InterDEM for phones and tablets. It keeps the DEM sandbox,
+        geometric walls, moving boundaries, factories, and sinks, but organizes the controls for mobile use and
+        lets you steer gravity by tilting the device.
+      </p>
+      <div class="hero-actions">
+        <a class="btn" href="./index.html">Open InterDEM Mobile</a>
+        <a class="btn secondary" href="https://github.com/7-Jie/InterDEM-Mobile" target="_blank" rel="noopener noreferrer">Project Repo</a>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Quick Start</h2>
+        <span class="section-note">A good first path through the interface</span>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <div>
+            <h3>Spawn particles</h3>
+            <p>Choose <code>Generator</code>, click once to add one particle, or use <code>Spawn Burst</code> in the top bar to add many at once.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h3>Create walls</h3>
+            <p>Use <code>Line</code>, <code>Rect</code>, <code>Circle</code>, or <code>Triangle</code> and drag on the canvas to create a geometric wall.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h3>Adjust physics</h3>
+            <p>Open the left control panel and tune contact stiffness, friction, gravity, stepping, wall radius, and rendering style.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h3>Drive geometry</h3>
+            <p>Use <code>Select Dynamic Wall</code> in <code>Wall Motion</code>, click a generated wall, then start linear motion or rotation.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h3>Add inflow and outflow</h3>
+            <p>Use <code>Select Factory</code> or <code>Select Sink</code>, click a geometry, then start or pause particle generation and deletion.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Mobile Top Bar</h2>
+        <span class="section-note">Grouped controls for phone-sized screens</span>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>Tilt Button</h3>
+          <p>The top-left tilt button both shows tilt state and switches device tilt on or off. It can display states such as <code>Tilt Off</code>, <code>Tilt Waiting</code>, <code>Tilt Active</code>, or <code>Tilt Blocked</code>.</p>
+        </article>
+        <article class="card">
+          <h3>Run Controls</h3>
+          <p><code>Pause</code> toggles time integration. <code>Step</code> advances the simulation by one frame while paused.</p>
+        </article>
+        <article class="card">
+          <h3>Spawn Burst</h3>
+          <p><code>Spawn Burst</code> creates a batch using the current particle settings and current default shape.</p>
+        </article>
+        <article class="card">
+          <h3>Fullscreen</h3>
+          <p><code>Full</code> expands the app to the browser fullscreen view. Use <code>Exit Full</code> or the browser escape gesture to return.</p>
+        </article>
+        <article class="card">
+          <h3>Reset Menu</h3>
+          <p>The single <code>Reset</code> menu groups <code>Reset Particles</code>, <code>Reset Walls</code>, and <code>Reset All</code> so the top bar stays compact.</p>
+        </article>
+        <article class="card">
+          <h3>Help</h3>
+          <p><code>Help</code> opens this manual in a separate tab so you can keep the simulation open while reading.</p>
+        </article>
+        <article class="card">
+          <h3>Hide Buttons</h3>
+          <p>The top controls can be hidden to the left edge with the small side arrow, just like the main control panel.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Toolbar Tools</h2>
+        <span class="section-note">Grouped touch controls above the canvas</span>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>Generator</h3>
+          <p>Click to create a particle. Drag while clicking to give the new particle an initial throw velocity.</p>
+        </article>
+        <article class="card">
+          <h3>Drag Menu</h3>
+          <p><code>Drag</code> now opens a small menu with <code>Drag Particle</code> and <code>Drag Wall</code>, so particle dragging and wall dragging are chosen explicitly.</p>
+        </article>
+        <article class="card">
+          <h3>Shovel</h3>
+          <p>Sweep nearby particles away from the cursor. Useful for clearing jams or redirecting flow.</p>
+        </article>
+        <article class="card">
+          <h3>Draw Menu</h3>
+          <p><code>Draw</code> groups <code>Line</code>, <code>Rect</code>, <code>Circle</code>, and <code>Triangle</code> into one touch-friendly menu.</p>
+        </article>
+        <article class="card">
+          <h3>Delete wall</h3>
+          <p>Click near a wall segment to remove it. If the last segment of a grouped geometry is removed, its motion/factory/sink setup is cleared too.</p>
+        </article>
+      </div>
+      <div class="tip-box">
+        <strong>Tip:</strong> on mobile, the grouped menus are the fastest way to switch tools without overcrowding the screen.
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Control Panel</h2>
+        <span class="section-note">The collapsible panel on the left side of the app</span>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>Status</h3>
+          <p>Shows particle count, wall count, contacts, worker count, compute mode, FPS, current tool, selected wall, and wall-motion status. The same section also contains particle shape, spawn, size, and remote-compute controls.</p>
+        </article>
+        <article class="card">
+          <h3>Contact Model</h3>
+          <p>Choose <code>Linear spring</code> or <code>Hertz-Mindlin</code>, then use <code>kn</code>, <code>kt</code>, <code>kn wall</code>, <code>kt wall</code>, restitution, friction, damping, rolling drag, and wall radius to tune response.</p>
+        </article>
+        <article class="card">
+          <h3>CFD-DEM / VOF</h3>
+          <p>Enable unresolved fluid-particle coupling, choose a fluid contour view, tune material values, assign hydraulic boundary conditions to selected geometry, and configure all four window boundaries.</p>
+        </article>
+        <article class="card">
+          <h3>Stepping</h3>
+          <p>Adjust <code>dt</code>, substeps, cell size, and max speed. Higher stiffness often benefits from smaller steps or more substeps.</p>
+        </article>
+        <article class="card">
+          <h3>Environment</h3>
+          <p>Choose <code>Ellipse</code> or <code>Sphere</code>, set gravity magnitude, drag the gravity direction arrow, switch between <code>Manual</code> and <code>Device tilt</code>, and tune spawn count and particle size distribution.</p>
+        </article>
+        <article class="card">
+          <h3>Wall Motion</h3>
+          <p>Select a generated wall, assign linear velocity and rotation, and control start, pause, or resume for each motion mode independently.</p>
+        </article>
+        <article class="card">
+          <h3>Particle Factory</h3>
+          <p>Assign a geometry, set particles per second, initial launch speed, and launch direction, then start or pause generation.</p>
+        </article>
+        <article class="card">
+          <h3>Particle Sink</h3>
+          <p>Assign a geometry as an outflow region. Particles entering the sink geometry are deleted while the sink is active.</p>
+        </article>
+        <article class="card">
+          <h3>Rendering</h3>
+          <p>Switch filled mode, choose colors, and tune stroke width for clearer visualization of packed or flowing particles.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Selecting Geometries</h2>
+        <span class="section-note">How to tell InterDEM which wall you want to control</span>
+      </div>
+      <ul class="list">
+        <li>Click <code>Select Dynamic Wall</code>, then click a generated geometry on the canvas to make it the target for wall motion and rotation controls.</li>
+        <li>Click <code>Select Factory</code>, then click a generated geometry to make that geometry the active target for factory controls.</li>
+        <li>Click <code>Select Sink</code>, then click a generated geometry to make that geometry the active target for sink controls.</li>
+        <li>You can create many geometries in one scene and assign different roles to different groups. Selection is always driven by the mouse click on the canvas.</li>
+      </ul>
+      <div class="tip-box">
+        <strong>Tip:</strong> use <code>Drag Wall</code> when you want to inspect or reposition an existing geometry without drawing a new one.
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Mobile Gravity</h2>
+        <span class="section-note">Phone tilt as a live gravity controller</span>
+      </div>
+      <ul class="list">
+        <li>In <code>Environment</code>, change <code>Gravity source</code> to <code>Device tilt</code>.</li>
+        <li>Tap the top-left tilt button to start the sensor. On iPhone, Safari will ask for permission the first time.</li>
+        <li>Once enabled, tilting the phone updates the gravity arrow and the particles respond in real time.</li>
+        <li>If you want to go back to a fixed gravity direction, switch <code>Gravity source</code> back to <code>Manual</code>.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Factories, Sinks, and Dynamic Walls</h2>
+        <span class="section-note">Common domain-building workflow</span>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>Dynamic Wall</h3>
+          <p>After selecting a wall, set move speed and direction, or angular speed and direction, then use the start/pause/resume buttons.</p>
+        </article>
+        <article class="card">
+          <h3>Factory Geometry</h3>
+          <p>Factories generate particles at random positions inside the chosen geometry. Launch speed and direction can be zero for calm insertion or non-zero for inflow jets.</p>
+        </article>
+        <article class="card">
+          <h3>Sink Geometry</h3>
+          <p>Sinks act as non-mechanical collector regions. They remove particles that enter the selected geometry while active.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Particle Shape Modes</h2>
+        <span class="section-note">Choose the right shape model for the task</span>
+      </div>
+      <ul class="list">
+        <li><code>Sphere</code> mode is faster and is helpful when you want simpler contacts or larger particle counts.</li>
+        <li><code>Ellipse</code> mode captures orientation and rotation effects more clearly, which is useful for anisotropic packing and flow.</li>
+        <li><code>Superellipse</code> mode uses the same oriented-particle controls with a power <code>p</code>: <code>p = 2</code> matches an ellipse, <code>p &gt; 2</code> becomes boxier, and <code>1 &lt; p &lt; 2</code> becomes more diamond-like.</li>
+        <li>If a configuration becomes numerically harsh, try reducing stiffness, lowering time step, or increasing substeps.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Contact Models</h2>
+        <span class="section-note">Linear and nonlinear DEM contact laws</span>
+      </div>
+      <ul class="list">
+        <li><code>Linear spring</code> keeps the original force law with normal force proportional to overlap and constant tangential stiffness.</li>
+        <li><code>Hertz-Mindlin</code> uses a nonlinear normal response proportional to overlap to the <code>3/2</code> power and a Mindlin-style tangential stiffness scaled by contact radius and overlap.</li>
+        <li>The same model selection is used for particle-particle contacts, geometric walls, boundary walls, worker physics, and remote compute.</li>
+        <li>Hertz-Mindlin contacts can become stiff at larger overlaps, so reduce <code>dt</code> or increase <code>Substeps</code> if particles jitter or gain energy.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>CFD-DEM and VOF</h2>
+        <span class="section-note">Unresolved fluid-particle coupling with a free-surface field</span>
+      </div>
+      <ul class="list">
+        <li>The current CFD-DEM module is an unresolved grid model: particles exchange drag with fluid cells, and the DEM particles remain explicitly resolved as moving bodies.</li>
+        <li>The fluid update uses a browser-grid Navier-Stokes style step: velocity advection, viscosity, pressure projection, VOF advection, and a surface-tension-like interface force.</li>
+        <li>Gravity is applied to the liquid phase using the same gravity vector as DEM. Particles also receive buoyancy from displaced liquid when <code>Buoyancy</code> is enabled.</li>
+        <li>Set <code>Particle density</code> in <code>Status</code>. Changing it updates existing particles and new particles, so density controls whether particles sink, suspend, or float relative to fluid density.</li>
+        <li>Each window side can be set to <code>No-slip wall</code>, <code>Velocity inlet</code>, <code>Velocity outlet</code>, <code>Pressure inlet</code>, or <code>Pressure outlet</code>. Velocity conditions use the specified direction and value; inlet conditions also set the injected liquid fraction.</li>
+        <li>Generated geometric walls can also act as hydraulic boundaries. Select a geometry, set the selected-geometry boundary type, value, direction, and liquid fraction, then apply it to the selected geometry.</li>
+        <li>The top and bottom fluid boundaries are impermeable walls: normal velocity is zero and the VOF liquid fraction uses a zero-gradient boundary so liquid is not injected or drained there.</li>
+        <li>The VOF field stores liquid fraction, where low values indicate air and high values indicate liquid. The initial liquid level defines the starting fluid-air interface, and the inlet supplies liquid below that level.</li>
+        <li>Visualization modes include <code>VOF liquid fraction</code>, <code>Fluid speed</code>, <code>Pressure</code>, <code>Solid fraction</code>, and <code>Velocity vectors</code>.</li>
+        <li><code>Grid size</code> controls the CFD resolution. Smaller cells reveal more detail but cost more CPU time.</li>
+        <li>This is intentionally prepared as an unresolved first stage. A fully resolved CFD-DEM path can be added later behind the same panel without replacing the DEM workflow.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Remote Compute</h2>
+        <span class="section-note">Run physics on another machine and visualize locally</span>
+      </div>
+      <ul class="list">
+        <li>For the easiest setup, run <code>npm run remote:server</code> on the compute laptop. It serves both the app and the real DEM compute WebSocket from one port.</li>
+        <li>Open the app from the compute laptop address, for example <code>http://192.168.1.50:8787/InterDEM-Mobile/</code>. Then open <code>Status</code>, leave the remote address blank, and click <code>Connect Remote</code>.</li>
+        <li>On Linux, HPC login nodes, or WSL, run <code>hostname -I</code> on the remote device and use the first reachable address, usually in the <code>192.168.x.x</code>, <code>10.x.x.x</code>, or <code>172.x.x.x</code> range. If needed, run <code>ip addr</code> for more detail.</li>
+        <li>On macOS, run <code>ipconfig getifaddr en0</code> for Wi-Fi. For Ethernet, try <code>ipconfig getifaddr en1</code>.</li>
+        <li>On Windows, run <code>ipconfig</code> in PowerShell or Command Prompt and look for the <code>IPv4 Address</code>.</li>
+        <li>If you need to enter the address manually, include the WebSocket scheme, server port, and compute path, for example <code>ws://192.168.1.50:8787/compute</code>.</li>
+        <li>The browser sends one <code>interdem-remote-v1</code> step request per simulation step. The request includes particles, shapes, walls, contact parameters, gravity, and time-step settings.</li>
+        <li>The remote service should reply with updated arrays for <code>x</code>, <code>y</code>, <code>vx</code>, <code>vy</code>, <code>th</code>, and <code>w</code>, plus an optional contact count.</li>
+        <li>If the endpoint disconnects, times out, or returns invalid data, InterDEM automatically keeps stepping with the local browser solver.</li>
+        <li>Your browser device and remote computer usually need to be on the same network, and the remote firewall must allow the chosen port.</li>
+        <li>For a local connection test, run <code>npm run remote:test-client -- ws://127.0.0.1:8787/compute</code> in another terminal while <code>npm run remote:server</code> is running.</li>
+        <li>This one-port mode is recommended for home Wi-Fi because if the phone can open the app, it is usually allowed to reach the compute WebSocket on the same host and port.</li>
+        <li>For HPC systems, a login-node address may not be enough. You may need SSH port forwarding from the compute node or a cluster-approved web service endpoint.</li>
+        <li>On HTTPS deployments such as GitHub Pages, browsers usually require a secure <code>wss://</code> endpoint instead of plain <code>ws://</code>. To use GitHub Pages directly on iPhone with laptop computation, expose the laptop compute service through a TLS reverse proxy or tunnel that gives you a valid <code>wss://</code> address.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Practical Tips</h2>
+        <span class="section-note">Small habits that make the app easier to use</span>
+      </div>
+      <ul class="list">
+        <li>Start with moderate stiffness and increase it after the geometry behaves the way you want.</li>
+        <li>For large scenes, sphere mode and a higher worker count can improve throughput.</li>
+        <li>Use factories and sinks to build steady inflow-outflow tests without constantly clicking.</li>
+        <li>When tuning wall motion, set direction first with the arrow widget, then fine-tune speed numerically.</li>
+        <li>If the left panel covers too much of the scene, use the small edge arrow button to hide it temporarily.</li>
+      </ul>
+    </section>
+
+    <p class="footer">InterDEM Mobile manual page for the GitHub Pages build of InterDEM-Mobile.</p>
+  </main>
+</body>
+</html>

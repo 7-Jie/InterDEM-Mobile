@@ -1,0 +1,1763 @@
+import { Renderer } from './renderer';
+import { CFDVOFSim, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
+import { DEMSim, Params } from './sim';
+import { ParallelSimController } from './parallel-sim';
+import { RemoteSimController } from './remote-sim';
+import { mountUI, type UIDeviceGravityStatus, type UIState } from './ui';
+
+type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall' | 'del-particle';
+type WallMotionMode = 'idle' | 'running' | 'paused';
+type GeometryKind = 'line' | 'polygon' | 'circle';
+type SelectionMode = 'none' | 'dynamic-wall' | 'factory' | 'sink';
+type DeviceGravityPermission = UIDeviceGravityStatus['permission'];
+
+interface WallMotionConfig {
+  vx: number;
+  vy: number;
+  mode: WallMotionMode;
+}
+
+interface WallRotationConfig {
+  omega: number;
+  mode: WallMotionMode;
+}
+
+interface GeometryGroup {
+  kind: GeometryKind;
+  cx: number;
+  cy: number;
+  angle: number;
+  localPoints: Array<{ x: number; y: number }>;
+  radius: number;
+}
+
+interface ParticleFactoryConfig {
+  rate: number;
+  vx: number;
+  vy: number;
+  carry: number;
+  mode: WallMotionMode;
+}
+
+interface ParticleSinkConfig {
+  mode: WallMotionMode;
+}
+
+type HydraulicBoundaryConfig = HydraulicBoundaryCondition;
+
+interface SimRunner {
+  activeWorkerCount: number;
+  step(): Promise<void>;
+}
+
+const canvas = document.getElementById('gl') as HTMLCanvasElement;
+const overlay = document.getElementById('overlay') as HTMLCanvasElement;
+const hint = document.getElementById('hint') as HTMLSpanElement;
+const deviceGravityBtn = document.getElementById('btn-device-gravity') as HTMLButtonElement;
+const dragSummaryBtn = document.getElementById('btn-drag-summary') as HTMLButtonElement;
+const drawSummaryBtn = document.getElementById('btn-draw-summary') as HTMLButtonElement;
+const delSummaryBtn = document.getElementById('btn-del-summary') as HTMLButtonElement;
+const playBtn = document.getElementById('btn-play') as HTMLButtonElement;
+const stepBtn = document.getElementById('btn-step') as HTMLButtonElement;
+const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
+const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement;
+const resetParticlesBtn = document.getElementById('btn-reset-particles') as HTMLButtonElement;
+const resetWallsBtn = document.getElementById('btn-reset-walls') as HTMLButtonElement;
+const resetAllBtn = document.getElementById('btn-reset-all') as HTMLButtonElement;
+const topToggleBtn = document.getElementById('top-toggle') as HTMLButtonElement;
+const topControls = document.getElementById('top-controls') as HTMLDivElement;
+const panelToggleBtn = document.getElementById('panel-toggle') as HTMLButtonElement;
+const uiRoot = document.getElementById('controls') as HTMLDivElement;
+const octx = overlay.getContext('2d')!;
+
+const params: Params = {
+  particleShape: 'sphere',
+  contactModel: 'linear',
+  particleDensity: 2.5,
+  superellipsePower: 4.0,
+  kn: 5e6,
+  kt: 5e6,
+  e: 0.35,
+  knw: 5e6,
+  ktw: 5e6,
+  ew: 0.35,
+  mu: 0.42,
+  muw: 0.1,
+  g: 1500,
+  gx: 0,
+  gy: 1500,
+  damp: 0.45,
+  dt: 1 / 240,
+  substeps: 4,
+  cell: 36,
+  rollingDrag: 0.12,
+  maxSpeed: 2200,
+  wallRadius: 2,
+};
+
+const sim = new DEMSim(
+  10000,
+  Math.floor(innerWidth * (devicePixelRatio || 1)),
+  Math.floor(innerHeight * (devicePixelRatio || 1)),
+  params,
+);
+
+const uiState: UIState = {
+  particleShape: params.particleShape,
+  contactModel: params.contactModel,
+  particleDensity: params.particleDensity,
+  superellipsePower: params.superellipsePower,
+  remoteComputeUrl: '',
+  cfdEnabled: false,
+  cfdView: 'vof',
+  cfdOpacity: 0.55,
+  cfdGridSize: 28,
+  cfdDensity: 1.0,
+  cfdBuoyancy: true,
+  cfdViscosity: 12,
+  cfdDrag: 0.55,
+  cfdWaterLevel: 0.45,
+  cfdSurfaceTension: 25,
+  cfdHydraulicType: 'no-slip',
+  cfdHydraulicValue: 120,
+  cfdHydraulicDirX: 1,
+  cfdHydraulicDirY: 0,
+  cfdHydraulicAlpha: 1,
+  cfdLeftType: 'velocity-inlet',
+  cfdLeftValue: 120,
+  cfdLeftDirX: 1,
+  cfdLeftDirY: 0,
+  cfdLeftAlpha: 1,
+  cfdRightType: 'velocity-outlet',
+  cfdRightValue: 120,
+  cfdRightDirX: 1,
+  cfdRightDirY: 0,
+  cfdRightAlpha: 1,
+  cfdTopType: 'no-slip',
+  cfdTopValue: 0,
+  cfdTopDirX: 0,
+  cfdTopDirY: 0,
+  cfdTopAlpha: 0,
+  cfdBottomType: 'no-slip',
+  cfdBottomValue: 0,
+  cfdBottomDirX: 0,
+  cfdBottomDirY: 0,
+  cfdBottomAlpha: 1,
+  gravityControlMode: 'manual',
+  wallMotionSpeed: 40,
+  wallMotionDirX: 1,
+  wallMotionDirY: 0,
+  wallRotationSpeed: 30,
+  wallRotationDir: 'ccw',
+  factoryRate: 20,
+  factorySpeed: 0,
+  factoryDirX: 0,
+  factoryDirY: 1,
+  kn: params.kn,
+  kt: params.kt,
+  knw: params.knw,
+  ktw: params.ktw,
+  mu: params.mu,
+  muw: params.muw,
+  e: params.e,
+  ew: params.ew,
+  g: params.g,
+  gravityDirX: 0,
+  gravityDirY: 1,
+  damp: params.damp,
+  rollingDrag: params.rollingDrag,
+  dt: params.dt,
+  substeps: params.substeps,
+  cell: params.cell,
+  maxSpeed: params.maxSpeed,
+  wallRadius: params.wallRadius,
+  spawnCount: 50,
+  radius: 20,
+  radiusJitter: 0.1,
+  filled: true,
+  fill: '#173f14',
+  stroke: '#7cff5b',
+  strokeW: 1.1,
+};
+
+const ui = mountUI(uiRoot, uiState, handleUIChange, {
+  onWallMotionToggle: toggleSelectedWallMotion,
+  onWallRotationToggle: toggleSelectedWallRotation,
+  onFactoryToggle: toggleSelectedFactory,
+  onSinkToggle: toggleSelectedSink,
+  onSelectDynamicWall: () => toggleSelectionMode('dynamic-wall'),
+  onSelectFactory: () => toggleSelectionMode('factory'),
+  onSelectSink: () => toggleSelectionMode('sink'),
+  onDeviceGravityToggle: () => {
+    void toggleDeviceGravity();
+  },
+  onRemoteComputeToggle: () => {
+    void toggleRemoteCompute();
+  },
+  onApplyHydraulicBoundary: applyHydraulicBoundaryToSelected,
+  onClearHydraulicBoundary: clearHydraulicBoundaryFromSelected,
+});
+const renderer = new Renderer(canvas);
+const cfd = new CFDVOFSim();
+const localSimRunner: SimRunner = createSimRunner();
+const remoteSimRunner = new RemoteSimController(sim);
+
+const pointer = { active: false, x: 0, y: 0 };
+let dragging = false;
+let lastx = 0;
+let lasty = 0;
+let idx = -1;
+let wallGroupIdx = -1;
+let selectedWallGroupId = -1;
+let penStart: [number, number] | null = null;
+let currentTool: Tool = 'gen';
+let accumulator = 0;
+let simTime = 0;
+let fps = 60;
+let lastFrameTime = performance.now();
+let paused = false;
+let panelHidden = false;
+let topControlsHidden = false;
+let selectionMode: SelectionMode = 'none';
+let nextWallGroupId = 1;
+const wallMotions = new Map<number, WallMotionConfig>();
+const wallRotations = new Map<number, WallRotationConfig>();
+const geometryGroups = new Map<number, GeometryGroup>();
+const particleFactories = new Map<number, ParticleFactoryConfig>();
+const particleSinks = new Map<number, ParticleSinkConfig>();
+const hydraulicBoundaries = new Map<number, HydraulicBoundaryConfig>();
+const deviceGravity = createDeviceGravityController();
+
+applyUIToParams();
+syncDeviceGravityUI();
+seedParticles(180);
+setTool('gen');
+syncPanelToggle();
+syncTopControlsToggle();
+
+playBtn.onclick = () => {
+  paused = !paused;
+  syncPlaybackButtons();
+};
+
+stepBtn.onclick = () => {
+  void stepSimulation();
+};
+
+spawnBtn.onclick = () => {
+  seedParticles(uiState.spawnCount);
+};
+
+fullscreenBtn.onclick = () => {
+  void toggleFullscreen();
+};
+
+resetParticlesBtn.onclick = () => {
+  sim.clearParticles();
+  closeMenu('menu-reset');
+};
+
+resetWallsBtn.onclick = () => {
+  sim.clearWalls();
+  wallMotions.clear();
+  wallRotations.clear();
+  geometryGroups.clear();
+  particleFactories.clear();
+  particleSinks.clear();
+  hydraulicBoundaries.clear();
+  selectedWallGroupId = -1;
+  selectionMode = 'none';
+  closeMenu('menu-reset');
+};
+
+resetAllBtn.onclick = () => {
+  sim.clearAll();
+  simTime = 0;
+  wallMotions.clear();
+  wallRotations.clear();
+  geometryGroups.clear();
+  particleFactories.clear();
+  particleSinks.clear();
+  hydraulicBoundaries.clear();
+  selectedWallGroupId = -1;
+  selectionMode = 'none';
+  closeMenu('menu-reset');
+};
+
+panelToggleBtn.onclick = () => {
+  panelHidden = !panelHidden;
+  syncPanelToggle();
+};
+
+topToggleBtn.onclick = () => {
+  topControlsHidden = !topControlsHidden;
+  syncTopControlsToggle();
+};
+
+document.addEventListener('fullscreenchange', syncFullscreenButton);
+
+deviceGravityBtn.onclick = () => {
+  void toggleDeviceGravity();
+};
+
+document.addEventListener('click', (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  for (const menu of Array.from(document.querySelectorAll('.menu-group')) as HTMLDetailsElement[]) {
+    if (!menu.open) continue;
+    if (!menu.contains(target)) menu.open = false;
+  }
+});
+
+for (const button of Array.from(document.querySelectorAll('[data-tool]')) as HTMLButtonElement[]) {
+  button.onclick = () => {
+    setTool((button.dataset.tool as Tool) || 'gen');
+    const menu = button.closest('details');
+    if (menu instanceof HTMLDetailsElement) menu.open = false;
+  };
+}
+
+addEventListener('resize', resize);
+resize();
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  const [px, py] = eventToPixels(e);
+  pointer.active = true;
+  pointer.x = px;
+  pointer.y = py;
+  dragging = true;
+  lastx = px;
+  lasty = py;
+
+  if (selectionMode !== 'none') {
+    handleSelectionClick(px, py);
+    dragging = false;
+    return;
+  }
+
+  if (currentTool === 'gen') {
+    idx = addParticle(px, py);
+    return;
+  }
+
+  if (currentTool === 'drag-particle') {
+    idx = pickParticle(px, py);
+    wallGroupIdx = -1;
+    return;
+  }
+
+  if (currentTool === 'drag-wall') {
+    idx = -1;
+    const wallIndex = pickWall(px, py);
+    if (wallIndex >= 0) {
+      wallGroupIdx = sim.getWallGroup(wallIndex);
+      selectedWallGroupId = wallGroupIdx;
+    } else {
+      wallGroupIdx = -1;
+      selectedWallGroupId = -1;
+    }
+    return;
+  }
+
+  if (currentTool.startsWith('pen')) {
+    penStart = [px, py];
+    return;
+  }
+
+  if (currentTool === 'del-wall') {
+    const wallIndex = pickWall(px, py);
+    if (wallIndex >= 0) {
+      const group = sim.getWallGroup(wallIndex);
+      sim.removeWallAt(wallIndex);
+      if (group >= 0 && !wallGroupExists(group)) {
+        wallMotions.delete(group);
+        wallRotations.delete(group);
+        geometryGroups.delete(group);
+        particleFactories.delete(group);
+        particleSinks.delete(group);
+        syncGhostWallGroups();
+        if (selectedWallGroupId === group) selectedWallGroupId = -1;
+      }
+    }
+    dragging = false;
+    return;
+  }
+
+  if (currentTool === 'del-particle') {
+    const particleIndex = pickParticle(px, py);
+    if (particleIndex >= 0) sim.removeParticleAt(particleIndex);
+    dragging = false;
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const [px, py] = eventToPixels(e);
+  pointer.x = px;
+  pointer.y = py;
+  if (!dragging) return;
+
+  if (currentTool === 'gen' && idx >= 0) {
+    sim.vx[idx] += (px - lastx) * 5;
+    sim.vy[idx] += (py - lasty) * 5;
+  } else if (currentTool === 'drag-particle' && idx >= 0) {
+    sim.x[idx] = px;
+    sim.y[idx] = py;
+    sim.vx[idx] = (px - lastx) * 10;
+    sim.vy[idx] = (py - lasty) * 10;
+  } else if (currentTool === 'drag-wall' && wallGroupIdx >= 0) {
+    moveWallGroup(wallGroupIdx, px - lastx, py - lasty);
+  }
+
+  lastx = px;
+  lasty = py;
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  const [px, py] = eventToPixels(e);
+  finishPointer(px, py);
+});
+
+canvas.addEventListener('pointercancel', () => {
+  finishPointer(pointer.x, pointer.y);
+});
+
+addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    paused = !paused;
+    syncPlaybackButtons();
+    return;
+  }
+
+  if (e.key === '.') {
+    e.preventDefault();
+    void stepSimulation();
+    return;
+  }
+
+  const toolKeyMap: Record<string, Tool> = {
+    g: 'gen',
+    h: 'drag-particle',
+    w: 'drag-wall',
+    l: 'pen-line',
+    r: 'pen-rect',
+    c: 'pen-circle',
+    t: 'pen-tri',
+    x: 'del-wall',
+    z: 'del-particle',
+  };
+
+  const nextTool = toolKeyMap[e.key.toLowerCase()];
+  if (nextTool) {
+    setTool(nextTool);
+  }
+});
+
+requestAnimationFrame((now) => {
+  void draw(now);
+});
+
+function applyUIToParams() {
+  if (params.particleShape !== uiState.particleShape) {
+    params.particleShape = uiState.particleShape;
+  }
+  if (params.contactModel !== uiState.contactModel) {
+    params.contactModel = uiState.contactModel;
+    sim.invalidateContactHistory();
+  }
+  const nextSuperellipsePower = clamp(uiState.superellipsePower, 1.1, 8);
+  if (Math.abs(params.superellipsePower - nextSuperellipsePower) > 1e-9) {
+    params.superellipsePower = nextSuperellipsePower;
+    uiState.superellipsePower = nextSuperellipsePower;
+  }
+  const nextParticleDensity = Math.max(0.01, uiState.particleDensity);
+  if (Math.abs(params.particleDensity - nextParticleDensity) > 1e-9) {
+    sim.setParticleDensity(nextParticleDensity);
+    uiState.particleDensity = nextParticleDensity;
+  }
+  params.kn = uiState.kn;
+  params.kt = uiState.kt;
+  params.knw = uiState.knw;
+  params.ktw = uiState.ktw;
+  params.mu = uiState.mu;
+  params.muw = uiState.muw;
+  params.e = uiState.e;
+  params.ew = uiState.ew;
+  params.g = uiState.g;
+  params.damp = uiState.damp;
+  params.dt = uiState.dt;
+  params.substeps = Math.max(1, Math.round(uiState.substeps));
+  params.rollingDrag = uiState.rollingDrag;
+  params.maxSpeed = uiState.maxSpeed;
+  params.wallRadius = uiState.wallRadius;
+  sim.setCellSize(uiState.cell);
+
+  const gravityLength = Math.hypot(uiState.gravityDirX, uiState.gravityDirY);
+  if (gravityLength <= 1e-9 || uiState.g <= 0) {
+    params.gx = 0;
+    params.gy = 0;
+  } else {
+    params.gx = (uiState.gravityDirX / gravityLength) * uiState.g;
+    params.gy = (uiState.gravityDirY / gravityLength) * uiState.g;
+  }
+}
+
+function handleUIChange() {
+  if (uiState.gravityControlMode === 'manual') {
+    deviceGravity.stop();
+  } else {
+    void ensureDeviceGravityActive();
+  }
+  applyUIToParams();
+  syncDeviceGravityUI();
+}
+
+function createSimRunner(): SimRunner {
+  try {
+    return new ParallelSimController(sim);
+  } catch (error) {
+    console.warn('[ParallelSim] Falling back to single-thread mode:', error);
+    return {
+      activeWorkerCount: 0,
+      async step() {
+        sim.step();
+      },
+    };
+  }
+}
+
+function createDeviceGravityController() {
+  const DeviceOrientationCtor = window.DeviceOrientationEvent as
+    | (typeof DeviceOrientationEvent & {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      })
+    | undefined;
+  const DeviceMotionCtor = window.DeviceMotionEvent as
+    | (typeof DeviceMotionEvent & {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      })
+    | undefined;
+
+  const state = {
+    supported:
+      typeof window !== 'undefined' &&
+      (typeof DeviceOrientationCtor !== 'undefined' || typeof DeviceMotionCtor !== 'undefined'),
+    permission: (typeof window !== 'undefined' &&
+    (typeof DeviceOrientationCtor !== 'undefined' || typeof DeviceMotionCtor !== 'undefined')
+      ? 'unknown'
+      : 'unavailable') as DeviceGravityPermission,
+    listeningOrientation: false,
+    listeningMotion: false,
+    receiving: false,
+    source: 'none' as 'none' | 'orientation' | 'motion',
+  };
+
+  const onOrientation = (event: DeviceOrientationEvent) => {
+    if (uiState.gravityControlMode !== 'device') return;
+    if (typeof event.beta !== 'number' || typeof event.gamma !== 'number') return;
+
+    state.receiving = true;
+    state.source = 'orientation';
+    state.permission = 'granted';
+    const vector = tiltToScreenVector(event.beta, event.gamma);
+    uiState.gravityDirX = vector.x;
+    uiState.gravityDirY = vector.y;
+    applyUIToParams();
+    ui.sync();
+    syncDeviceGravityUI();
+  };
+
+  const onMotion = (event: DeviceMotionEvent) => {
+    if (uiState.gravityControlMode !== 'device') return;
+    if (state.source === 'orientation') return;
+    const ax = event.accelerationIncludingGravity?.x;
+    const ay = event.accelerationIncludingGravity?.y;
+    if (typeof ax !== 'number' || typeof ay !== 'number') return;
+
+    state.receiving = true;
+    state.source = 'motion';
+    state.permission = 'granted';
+    const vector = motionToScreenVector(ax, ay);
+    uiState.gravityDirX = vector.x;
+    uiState.gravityDirY = vector.y;
+    applyUIToParams();
+    ui.sync();
+    syncDeviceGravityUI();
+  };
+
+  return {
+    async ensurePermission() {
+      if (!state.supported) {
+        state.permission = 'unavailable';
+        return false;
+      }
+      const requests: Array<Promise<'granted' | 'denied'>> = [];
+      if (typeof DeviceOrientationCtor?.requestPermission === 'function') {
+        requests.push(DeviceOrientationCtor.requestPermission());
+      }
+      if (typeof DeviceMotionCtor?.requestPermission === 'function') {
+        requests.push(DeviceMotionCtor.requestPermission());
+      }
+
+      if (requests.length > 0) {
+        try {
+          const results = await Promise.all(requests);
+          const granted = results.includes('granted');
+          state.permission = granted ? 'granted' : 'denied';
+          return granted;
+        } catch (error) {
+          console.warn('[DeviceGravity] Permission request failed:', error);
+          state.permission = 'denied';
+          return false;
+        }
+      }
+
+      state.permission = 'granted';
+      return true;
+    },
+
+    start() {
+      if (!state.supported) return;
+      if (!state.listeningOrientation && typeof DeviceOrientationCtor !== 'undefined') {
+        window.addEventListener('deviceorientation', onOrientation);
+        state.listeningOrientation = true;
+      }
+      if (!state.listeningMotion && typeof DeviceMotionCtor !== 'undefined') {
+        window.addEventListener('devicemotion', onMotion);
+        state.listeningMotion = true;
+      }
+      state.receiving = false;
+      state.source = 'none';
+    },
+
+    stop() {
+      if (state.listeningOrientation) {
+        window.removeEventListener('deviceorientation', onOrientation);
+      }
+      if (state.listeningMotion) {
+        window.removeEventListener('devicemotion', onMotion);
+      }
+      state.listeningOrientation = false;
+      state.listeningMotion = false;
+      state.receiving = false;
+      state.source = 'none';
+    },
+
+    status(): UIDeviceGravityStatus {
+      if (!state.supported) {
+        return {
+          supported: false,
+          active: false,
+          permission: 'unavailable',
+          message: 'Device tilt is unavailable in this browser.',
+        };
+      }
+
+      if (uiState.gravityControlMode === 'manual') {
+        return {
+          supported: true,
+          active: false,
+          permission: state.permission,
+          message: 'Manual gravity is active. Switch to Device tilt and enable sensors to control gravity by tilting the phone.',
+        };
+      }
+
+      if (state.permission === 'denied') {
+        return {
+          supported: true,
+          active: false,
+          permission: 'denied',
+          message: 'Tilt access was denied. Tap the button to try again. On iPhone, Safari requires a user gesture before sensors can start.',
+        };
+      }
+
+      if ((state.listeningOrientation || state.listeningMotion) && state.receiving) {
+        const sourceLabel = state.source === 'motion' ? 'motion sensors' : 'device orientation';
+        return {
+          supported: true,
+          active: true,
+          permission: state.permission,
+          message: `Device tilt is driving gravity using ${sourceLabel}. Rotate or tilt the phone to change the gravity arrow and particle flow.`,
+        };
+      }
+
+      if (state.permission === 'granted' && (state.listeningOrientation || state.listeningMotion)) {
+        return {
+          supported: true,
+          active: false,
+          permission: state.permission,
+          message: 'Tilt access is granted, but no sensor data has arrived yet. Move the phone a little, and if nothing happens tap Enable Tilt again.',
+        };
+      }
+
+      return {
+        supported: true,
+        active: false,
+        permission: state.permission,
+        message: 'Device tilt is selected. Tap Enable Tilt to start reading the phone sensors.',
+      };
+    },
+  };
+}
+
+function tiltToScreenVector(beta: number, gamma: number) {
+  const sx = clamp(gamma / 45, -1, 1);
+  const sy = clamp(beta / 45, -1, 1);
+  const angle = getScreenAngle();
+
+  if (angle === 90) return { x: -sy, y: sx };
+  if (angle === 180) return { x: -sx, y: -sy };
+  if (angle === 270) return { x: sy, y: -sx };
+  return { x: sx, y: sy };
+}
+
+function motionToScreenVector(ax: number, ay: number) {
+  const sx = clamp(ax / 9.81, -1, 1);
+  const sy = clamp(-ay / 9.81, -1, 1);
+  const angle = getScreenAngle();
+
+  if (angle === 90) return { x: -sy, y: sx };
+  if (angle === 180) return { x: -sx, y: -sy };
+  if (angle === 270) return { x: sy, y: -sx };
+  return { x: sx, y: sy };
+}
+
+function getScreenAngle() {
+  const legacyOrientation = (window as Window & { orientation?: number }).orientation;
+  const orientationValue =
+    typeof screen !== 'undefined' && typeof screen.orientation?.angle === 'number'
+      ? screen.orientation.angle
+      : typeof legacyOrientation === 'number'
+        ? Number(legacyOrientation)
+        : 0;
+
+  const normalized = ((orientationValue % 360) + 360) % 360;
+  if (normalized >= 315 || normalized < 45) return 0;
+  if (normalized < 135) return 90;
+  if (normalized < 225) return 180;
+  return 270;
+}
+
+async function toggleDeviceGravity() {
+  if (uiState.gravityControlMode === 'device' && deviceGravity.status().active) {
+    uiState.gravityControlMode = 'manual';
+    deviceGravity.stop();
+    applyUIToParams();
+    ui.sync();
+    syncDeviceGravityUI();
+    return;
+  }
+
+  uiState.gravityControlMode = 'device';
+  ui.sync();
+  syncDeviceGravityUI();
+  await ensureDeviceGravityActive();
+}
+
+function syncDeviceGravityUI() {
+  const status = deviceGravity.status();
+  ui.setDeviceGravityStatus(status);
+
+  if (!status.supported) {
+    deviceGravityBtn.textContent = 'Tilt N/A';
+    deviceGravityBtn.disabled = true;
+    deviceGravityBtn.className = 'btn secondary status-btn error';
+    return;
+  }
+
+  deviceGravityBtn.disabled = false;
+  if (status.active) {
+    deviceGravityBtn.textContent = 'Tilt Active';
+    deviceGravityBtn.className = 'btn secondary status-btn active';
+  } else if (uiState.gravityControlMode === 'device') {
+    deviceGravityBtn.textContent = status.permission === 'denied' ? 'Tilt Blocked' : 'Tilt Waiting';
+    deviceGravityBtn.className = `btn secondary status-btn ${status.permission === 'denied' ? 'error' : 'pending'}`;
+  } else {
+    deviceGravityBtn.textContent = 'Tilt Off';
+    deviceGravityBtn.className = 'btn secondary status-btn';
+  }
+  updateTopControlsHideOffset();
+}
+
+async function ensureDeviceGravityActive() {
+  const granted = await deviceGravity.ensurePermission();
+  if (!granted) {
+    syncDeviceGravityUI();
+    return false;
+  }
+  deviceGravity.start();
+  syncDeviceGravityUI();
+  return true;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function workerCountLabel() {
+  return localSimRunner.activeWorkerCount > 0 ? String(localSimRunner.activeWorkerCount) : 'Single';
+}
+
+function computeLabel() {
+  return remoteSimRunner.status.label;
+}
+
+function workerDisplayLabel() {
+  const remoteStatus = remoteSimRunner.status;
+  if (remoteStatus.connected) {
+    const n = remoteStatus.remoteWorkerCount ?? 'unknown';
+    return `Remote CPUs: ${n}`;
+  }
+  return workerCountLabel();
+}
+
+function seedParticles(count: number) {
+  for (let i = 0; i < count; i++) {
+    const x = Math.random() * canvas.width;
+    const y = Math.random() * canvas.height * 0.35;
+    addParticle(x, y);
+  }
+}
+
+function addParticle(px: number, py: number) {
+  const before = sim.n;
+  const base = uiState.radius;
+  const jitter = uiState.radiusJitter;
+  if (uiState.particleShape === 'sphere') {
+    const scale = 1 + (Math.random() * 2 - 1) * jitter;
+    const radius = Math.max(3, base * scale);
+    sim.add(px, py, radius, radius, uiState.particleShape, uiState.superellipsePower);
+    return sim.n > before ? sim.n - 1 : -1;
+  }
+
+  const scaleA = 1 + (Math.random() * 2 - 1) * jitter;
+  const scaleB = 1 + (Math.random() * 2 - 1) * jitter;
+  const aa = Math.max(3, base * scaleA);
+  const bb = Math.max(3, base * 0.75 * scaleB);
+  sim.add(px, py, aa, bb, uiState.particleShape, uiState.superellipsePower);
+  return sim.n > before ? sim.n - 1 : -1;
+}
+
+function makeLineGeometry(x0: number, y0: number, x1: number, y1: number): GeometryGroup {
+  const cx = 0.5 * (x0 + x1);
+  const cy = 0.5 * (y0 + y1);
+  return {
+    kind: 'line',
+    cx,
+    cy,
+    angle: 0,
+    radius: 0,
+    localPoints: [
+      { x: x0 - cx, y: y0 - cy },
+      { x: x1 - cx, y: y1 - cy },
+    ],
+  };
+}
+
+function makePolygonGeometry(points: Array<{ x: number; y: number }>): GeometryGroup {
+  let cx = 0;
+  let cy = 0;
+  for (const point of points) {
+    cx += point.x;
+    cy += point.y;
+  }
+  cx /= points.length;
+  cy /= points.length;
+  return {
+    kind: 'polygon',
+    cx,
+    cy,
+    angle: 0,
+    radius: 0,
+    localPoints: points.map((point) => ({ x: point.x - cx, y: point.y - cy })),
+  };
+}
+
+function getGeometry(group: number) {
+  return geometryGroups.get(group) ?? null;
+}
+
+function getGeometryWorldPoints(geometry: GeometryGroup) {
+  const c = Math.cos(geometry.angle);
+  const s = Math.sin(geometry.angle);
+  return geometry.localPoints.map((point) => ({
+    x: geometry.cx + c * point.x - s * point.y,
+    y: geometry.cy + s * point.x + c * point.y,
+  }));
+}
+
+function moveWallGroup(group: number, dx: number, dy: number) {
+  sim.moveWallGroup(group, dx, dy);
+  const geometry = geometryGroups.get(group);
+  if (geometry) {
+    geometry.cx += dx;
+    geometry.cy += dy;
+  }
+}
+
+function rotateWallGroup(group: number, angle: number, cx: number, cy: number) {
+  sim.rotateWallGroup(group, angle, cx, cy);
+  const geometry = geometryGroups.get(group);
+  if (!geometry) return;
+  const dx = geometry.cx - cx;
+  const dy = geometry.cy - cy;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  geometry.cx = cx + c * dx - s * dy;
+  geometry.cy = cy + s * dx + c * dy;
+  geometry.angle += angle;
+}
+
+function finishPointer(px: number, py: number) {
+  if (currentTool === 'pen-line' && penStart && longEnough(penStart[0], penStart[1], px, py)) {
+    const group = allocWallGroup();
+    sim.addWallWithGroup(penStart[0], penStart[1], px, py, group);
+    geometryGroups.set(group, makeLineGeometry(penStart[0], penStart[1], px, py));
+    selectedWallGroupId = group;
+  }
+  if (currentTool === 'pen-rect' && penStart) addRect(penStart[0], penStart[1], px, py);
+  if (currentTool === 'pen-circle' && penStart) addCircle(penStart[0], penStart[1], px, py);
+  if (currentTool === 'pen-tri' && penStart) addTri(penStart[0], penStart[1], px, py);
+
+  dragging = false;
+  idx = -1;
+  wallGroupIdx = -1;
+  penStart = null;
+  pointer.active = false;
+}
+
+function addRect(x0: number, y0: number, x1: number, y1: number) {
+  if (Math.abs(x1 - x0) < 4 || Math.abs(y1 - y0) < 4) return;
+  const group = allocWallGroup();
+  const minx = Math.min(x0, x1);
+  const maxx = Math.max(x0, x1);
+  const miny = Math.min(y0, y1);
+  const maxy = Math.max(y0, y1);
+  sim.addWallWithGroup(minx, miny, maxx, miny, group);
+  sim.addWallWithGroup(maxx, miny, maxx, maxy, group);
+  sim.addWallWithGroup(maxx, maxy, minx, maxy, group);
+  sim.addWallWithGroup(minx, maxy, minx, miny, group);
+  geometryGroups.set(group, makePolygonGeometry([
+    { x: minx, y: miny },
+    { x: maxx, y: miny },
+    { x: maxx, y: maxy },
+    { x: minx, y: maxy },
+  ]));
+  selectedWallGroupId = group;
+}
+
+function addCircle(cx: number, cy: number, px: number, py: number) {
+  const radius = Math.hypot(px - cx, py - cy);
+  if (radius < 6) return;
+  const group = allocWallGroup();
+  const segs = Math.max(24, Math.round(radius / 4));
+  let prevx = cx + radius;
+  let prevy = cy;
+  for (let k = 1; k <= segs; k++) {
+    const ang = (2 * Math.PI * k) / segs;
+    const nx = cx + radius * Math.cos(ang);
+    const ny = cy + radius * Math.sin(ang);
+    sim.addWallWithGroup(prevx, prevy, nx, ny, group);
+    prevx = nx;
+    prevy = ny;
+  }
+  geometryGroups.set(group, { kind: 'circle', cx, cy, angle: 0, localPoints: [], radius });
+  selectedWallGroupId = group;
+}
+
+function triPreview(x0: number, y0: number, x1: number, y1: number) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const size = Math.hypot(dx, dy) || 1;
+  const ang = Math.atan2(dy, dx);
+  const v0 = { x: x0, y: y0 };
+  const v1 = { x: x0 + size * Math.cos(ang + (2 * Math.PI) / 3), y: y0 + size * Math.sin(ang + (2 * Math.PI) / 3) };
+  const v2 = { x: x0 + size * Math.cos(ang + (4 * Math.PI) / 3), y: y0 + size * Math.sin(ang + (4 * Math.PI) / 3) };
+  return [v0, v1, v2];
+}
+
+function addTri(x0: number, y0: number, x1: number, y1: number) {
+  if (!longEnough(x0, y0, x1, y1)) return;
+  const group = allocWallGroup();
+  const vertices = triPreview(x0, y0, x1, y1);
+  sim.addWallWithGroup(vertices[0].x, vertices[0].y, vertices[1].x, vertices[1].y, group);
+  sim.addWallWithGroup(vertices[1].x, vertices[1].y, vertices[2].x, vertices[2].y, group);
+  sim.addWallWithGroup(vertices[2].x, vertices[2].y, vertices[0].x, vertices[0].y, group);
+  geometryGroups.set(group, makePolygonGeometry(vertices));
+  selectedWallGroupId = group;
+}
+
+function resize() {
+  const dpr = devicePixelRatio || 1;
+  canvas.width = Math.floor(innerWidth * dpr);
+  canvas.height = Math.floor(innerHeight * dpr);
+  canvas.style.width = `${innerWidth}px`;
+  canvas.style.height = `${innerHeight}px`;
+
+  overlay.width = Math.floor(innerWidth * dpr);
+  overlay.height = Math.floor(innerHeight * dpr);
+  overlay.style.width = `${innerWidth}px`;
+  overlay.style.height = `${innerHeight}px`;
+
+  sim.resize(canvas.width, canvas.height);
+  updateTopControlsHideOffset();
+}
+
+function particlePickRadius(i: number) {
+  if (sim.shape[i] === 0) return Math.sqrt(Math.max(1e-6, sim.a[i] * sim.b[i]));
+  return Math.max(sim.a[i], sim.b[i]);
+}
+
+function pickParticle(px: number, py: number) {
+  const dpr = devicePixelRatio || 1;
+  const margin = 12 * dpr;
+  let best = -1;
+  let bestd = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < sim.n; i++) {
+    const dx = sim.x[i] - px;
+    const dy = sim.y[i] - py;
+    const d = dx * dx + dy * dy;
+    const reach = particlePickRadius(i) + margin;
+    if (d <= reach * reach && d < bestd) {
+      bestd = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function allocWallGroup() {
+  return nextWallGroupId++;
+}
+
+function pickWall(px: number, py: number) {
+  const threshold = 10 * (devicePixelRatio || 1);
+  const threshold2 = threshold * threshold;
+  let best = -1;
+  let bestd2 = threshold2;
+
+  for (let i = 0; i < sim.nWalls; i++) {
+    const x1 = sim.wx0[i];
+    const y1 = sim.wy0[i];
+    const x2 = sim.wx1[i];
+    const y2 = sim.wy1[i];
+    const vx = x2 - x1;
+    const vy = y2 - y1;
+    const wx = px - x1;
+    const wy = py - y1;
+    const denom = vx * vx + vy * vy;
+    let t = 0;
+    if (denom > 0) {
+      t = (wx * vx + wy * vy) / denom;
+      t = Math.max(0, Math.min(1, t));
+    }
+    const cx = x1 + t * vx;
+    const cy = y1 + t * vy;
+    const dx = px - cx;
+    const dy = py - cy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bestd2) {
+      bestd2 = d2;
+      best = i;
+    }
+  }
+
+  return best;
+}
+
+function drawOverlay() {
+  const dpr = devicePixelRatio || 1;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  cfd.draw(octx, cfdSettings());
+
+  for (let i = 0; i < sim.nWalls; i++) {
+    const group = sim.wallGroup[i];
+    const isSelected = group >= 0 && group === selectedWallGroupId;
+    const factory = group >= 0 ? particleFactories.get(group) : undefined;
+    const sink = group >= 0 ? particleSinks.get(group) : undefined;
+    let stroke = '#8fa7c1';
+    if (factory?.mode === 'running' && sink?.mode === 'running') stroke = '#d7a7ff';
+    else if (sink?.mode === 'running') stroke = '#ff7a7a';
+    else if (factory?.mode === 'running') stroke = '#7cff8b';
+    else if (isSelected) stroke = '#ffd166';
+
+    octx.save();
+    octx.lineWidth = Math.max(1, Math.floor((isSelected ? 3 : 2) * dpr));
+    octx.strokeStyle = stroke;
+    octx.beginPath();
+    octx.moveTo(sim.wx0[i], sim.wy0[i]);
+    octx.lineTo(sim.wx1[i], sim.wy1[i]);
+    octx.stroke();
+    octx.restore();
+  }
+
+  if (!pointer.active) return;
+
+  if (currentTool === 'drag-particle' || currentTool === 'drag-wall' || currentTool === 'del-particle') {
+    octx.save();
+    octx.strokeStyle = currentTool === 'del-particle' ? '#ff7a7a' : '#ffd166';
+    octx.lineWidth = Math.max(1, Math.floor(2 * dpr));
+    octx.beginPath();
+    octx.arc(pointer.x, pointer.y, 14 * dpr, 0, Math.PI * 2);
+    octx.stroke();
+    octx.restore();
+    return;
+  }
+
+  if (!currentTool.startsWith('pen')) return;
+
+  octx.save();
+  octx.strokeStyle = '#7de5ff';
+  octx.lineWidth = Math.max(1, Math.floor(2 * dpr));
+
+  if (!penStart) {
+    octx.beginPath();
+    octx.moveTo(pointer.x - 8 * dpr, pointer.y);
+    octx.lineTo(pointer.x + 8 * dpr, pointer.y);
+    octx.moveTo(pointer.x, pointer.y - 8 * dpr);
+    octx.lineTo(pointer.x, pointer.y + 8 * dpr);
+    octx.stroke();
+    octx.restore();
+    return;
+  }
+
+  if (currentTool === 'pen-line') {
+    octx.beginPath();
+    octx.moveTo(penStart[0], penStart[1]);
+    octx.lineTo(pointer.x, pointer.y);
+    octx.stroke();
+  } else if (currentTool === 'pen-rect') {
+    const x = Math.min(penStart[0], pointer.x);
+    const y = Math.min(penStart[1], pointer.y);
+    const w = Math.abs(pointer.x - penStart[0]);
+    const h = Math.abs(pointer.y - penStart[1]);
+    octx.strokeRect(x, y, w, h);
+  } else if (currentTool === 'pen-circle') {
+    const radius = Math.hypot(pointer.x - penStart[0], pointer.y - penStart[1]);
+    octx.beginPath();
+    octx.arc(penStart[0], penStart[1], radius, 0, Math.PI * 2);
+    octx.stroke();
+  } else if (currentTool === 'pen-tri') {
+    const vertices = triPreview(penStart[0], penStart[1], pointer.x, pointer.y);
+    octx.beginPath();
+    octx.moveTo(vertices[0].x, vertices[0].y);
+    octx.lineTo(vertices[1].x, vertices[1].y);
+    octx.lineTo(vertices[2].x, vertices[2].y);
+    octx.closePath();
+    octx.stroke();
+  }
+
+  octx.restore();
+}
+
+async function draw(now: number) {
+  pruneWallMotionState();
+  const rawFrameDt = Math.max(0.001, (now - lastFrameTime) / 1000);
+  const frameDt = Math.min(0.25, rawFrameDt);
+  lastFrameTime = now;
+  fps = fps * 0.9 + (1 / rawFrameDt) * 0.1;
+
+  renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.shape, sim.superellipsePower, sim.n, uiState);
+  drawOverlay();
+  const fluidStats = cfd.stats();
+  ui.setStats({
+    particles: sim.n,
+    walls: sim.nWalls,
+    contacts: sim.contactCount,
+    workers: workerCountLabel(),
+    compute: computeLabel(),
+    fluid: uiState.cfdEnabled ? `${Math.round(fluidStats.liquidFraction * 100)}% | ${fluidStats.meanSpeed.toFixed(0)}` : 'Off',
+    fps,
+    simTime,
+    tool: toolLabel(currentTool),
+    selectedWall: selectedWallGroupId >= 0 ? `Group ${selectedWallGroupId}` : 'None',
+    wallMotion: selectedWallMotionLabel(),
+  });
+  ui.setWallMotionStatus({
+    selectedGroup: selectedWallGroupId,
+    selectionMode,
+    linearMode: selectedWallLinearMode(),
+    rotationMode: selectedWallRotationMode(),
+    factoryMode: selectedWallFactoryMode(),
+    sinkMode: selectedWallSinkMode(),
+    canFactory: selectedWallCanFactory(),
+    canSink: selectedWallCanSink(),
+  });
+  ui.setRemoteComputeStatus(remoteSimRunner.status);
+
+  if (!paused) {
+    accumulator = Math.min(accumulator + frameDt, params.dt * 12);
+    let steps = 0;
+    while (accumulator >= params.dt && steps < 12) {
+      await stepSimulation(false);
+      accumulator -= params.dt;
+      steps++;
+    }
+  }
+
+  requestAnimationFrame((nextNow) => {
+    void draw(nextNow);
+  });
+}
+
+async function stepSimulation(resetAccumulator = true) {
+  advanceWallMotions();
+  advanceFactories();
+  cfd.step(sim, cfdSettings(), params.dt);
+  await remoteSimRunner.step(localSimRunner);
+  cfd.step(sim, cfdSettings(), params.dt);
+  applyParticleSinks();
+  simTime += params.dt;
+  if (resetAccumulator) accumulator = 0;
+}
+
+function cfdSettings() {
+  return {
+    enabled: uiState.cfdEnabled,
+    view: uiState.cfdView,
+    opacity: uiState.cfdOpacity,
+    gridSize: uiState.cfdGridSize,
+    density: uiState.cfdDensity,
+    buoyancy: uiState.cfdBuoyancy,
+    viscosity: uiState.cfdViscosity,
+    drag: uiState.cfdDrag,
+    waterLevel: uiState.cfdWaterLevel,
+    surfaceTension: uiState.cfdSurfaceTension,
+    gravityX: params.gx,
+    gravityY: params.gy,
+    domainBoundaries: {
+      left: boundaryFromUI('cfdLeft'),
+      right: boundaryFromUI('cfdRight'),
+      top: boundaryFromUI('cfdTop'),
+      bottom: boundaryFromUI('cfdBottom'),
+    },
+    geometryBoundaries: geometryHydraulicBoundaries(),
+  };
+}
+
+function boundaryFromUI(prefix: 'cfdLeft' | 'cfdRight' | 'cfdTop' | 'cfdBottom'): HydraulicBoundaryCondition {
+  return {
+    type: uiState[`${prefix}Type`],
+    value: uiState[`${prefix}Value`],
+    dirX: uiState[`${prefix}DirX`],
+    dirY: uiState[`${prefix}DirY`],
+    alpha: uiState[`${prefix}Alpha`],
+  };
+}
+
+function geometryHydraulicBoundaries(): GeometryHydraulicBoundary[] {
+  const result: GeometryHydraulicBoundary[] = [];
+  for (const [group, condition] of hydraulicBoundaries) {
+    const segments = getWallGroupSegments(group);
+    if (segments.length <= 0) continue;
+    result.push({ group, segments, ...condition });
+  }
+  return result;
+}
+
+async function toggleRemoteCompute() {
+  if (remoteSimRunner.status.enabled) {
+    remoteSimRunner.disconnect();
+  } else {
+    await remoteSimRunner.connect(uiState.remoteComputeUrl);
+  }
+  ui.setRemoteComputeStatus(remoteSimRunner.status);
+  updateTopControlsHideOffset();
+}
+
+function toggleSelectedWallMotion() {
+  pruneWallMotionState();
+  if (selectedWallGroupId < 0 || !wallGroupExists(selectedWallGroupId)) return;
+
+  const existing = wallMotions.get(selectedWallGroupId);
+  if (existing?.mode === 'running') {
+    existing.mode = 'paused';
+    return;
+  }
+
+  const dirLength = Math.hypot(uiState.wallMotionDirX, uiState.wallMotionDirY);
+  if (dirLength <= 1e-9 || uiState.wallMotionSpeed <= 0) return;
+
+  const nx = uiState.wallMotionDirX / dirLength;
+  const ny = uiState.wallMotionDirY / dirLength;
+  wallMotions.set(selectedWallGroupId, {
+    vx: nx * uiState.wallMotionSpeed,
+    vy: ny * uiState.wallMotionSpeed,
+    mode: 'running',
+  });
+}
+
+function toggleSelectionMode(mode: Exclude<SelectionMode, 'none'>) {
+  selectionMode = selectionMode === mode ? 'none' : mode;
+}
+
+function handleSelectionClick(px: number, py: number) {
+  const wallIndex = pickWall(px, py);
+  if (wallIndex < 0) return;
+  const group = sim.getWallGroup(wallIndex);
+  if (group < 0) return;
+
+  if (selectionMode === 'dynamic-wall') {
+    selectedWallGroupId = group;
+    selectionMode = 'none';
+    return;
+  }
+
+  const geometry = geometryGroups.get(group);
+  if (!geometry || geometry.kind === 'line') return;
+
+  selectedWallGroupId = group;
+  selectionMode = 'none';
+}
+
+function toggleSelectedWallRotation() {
+  pruneWallMotionState();
+  if (selectedWallGroupId < 0 || !wallGroupExists(selectedWallGroupId)) return;
+
+  const existing = wallRotations.get(selectedWallGroupId);
+  if (existing?.mode === 'running') {
+    existing.mode = 'paused';
+    return;
+  }
+
+  if (uiState.wallRotationSpeed <= 0) return;
+  const sign = uiState.wallRotationDir === 'cw' ? -1 : 1;
+  wallRotations.set(selectedWallGroupId, {
+    omega: sign * (uiState.wallRotationSpeed * Math.PI) / 180,
+    mode: 'running',
+  });
+}
+
+function toggleSelectedFactory() {
+  pruneWallMotionState();
+  if (!selectedWallCanFactory()) return;
+
+  const existing = particleFactories.get(selectedWallGroupId);
+  if (existing?.mode === 'running') {
+    existing.mode = 'paused';
+    return;
+  }
+
+  const dirLength = Math.hypot(uiState.factoryDirX, uiState.factoryDirY);
+  if (dirLength <= 1e-9 || uiState.factoryRate <= 0) return;
+
+  const nx = uiState.factoryDirX / dirLength;
+  const ny = uiState.factoryDirY / dirLength;
+  particleFactories.set(selectedWallGroupId, {
+    rate: uiState.factoryRate,
+    vx: nx * uiState.factorySpeed,
+    vy: ny * uiState.factorySpeed,
+    carry: existing?.carry ?? 0,
+    mode: 'running',
+  });
+  syncGhostWallGroups();
+}
+
+function toggleSelectedSink() {
+  pruneWallMotionState();
+  if (!selectedWallCanSink()) return;
+  const existing = particleSinks.get(selectedWallGroupId);
+  if (existing?.mode === 'running') {
+    existing.mode = 'paused';
+    return;
+  }
+  particleSinks.set(selectedWallGroupId, { mode: 'running' });
+  syncGhostWallGroups();
+}
+
+function applyHydraulicBoundaryToSelected() {
+  if (selectedWallGroupId < 0 || !wallGroupExists(selectedWallGroupId)) return;
+  hydraulicBoundaries.set(selectedWallGroupId, {
+    type: uiState.cfdHydraulicType,
+    value: uiState.cfdHydraulicValue,
+    dirX: uiState.cfdHydraulicDirX,
+    dirY: uiState.cfdHydraulicDirY,
+    alpha: uiState.cfdHydraulicAlpha,
+  });
+}
+
+function clearHydraulicBoundaryFromSelected() {
+  if (selectedWallGroupId < 0) return;
+  hydraulicBoundaries.delete(selectedWallGroupId);
+}
+
+function advanceWallMotions() {
+  pruneWallMotionState();
+  for (const [group, motion] of wallMotions) {
+    if (motion.mode !== 'running') continue;
+    moveWallGroup(group, motion.vx * params.dt, motion.vy * params.dt);
+  }
+  for (const [group, rotation] of wallRotations) {
+    if (rotation.mode !== 'running') continue;
+    const center = getWallGroupCenter(group);
+    if (!center) continue;
+    rotateWallGroup(group, rotation.omega * params.dt, center.x, center.y);
+  }
+}
+
+function advanceFactories() {
+  pruneWallMotionState();
+  for (const [group, factory] of particleFactories) {
+    if (factory.mode !== 'running') continue;
+    const geometry = geometryGroups.get(group);
+    if (!geometry || geometry.kind === 'line') continue;
+
+    factory.carry += Math.max(0, factory.rate) * params.dt;
+    const spawnTotal = Math.floor(factory.carry);
+    factory.carry -= spawnTotal;
+
+    for (let i = 0; i < spawnTotal; i++) {
+      const point = randomPointInGeometry(geometry);
+      if (!point) break;
+      const particleIndex = addParticle(point.x, point.y);
+      if (particleIndex < 0) break;
+      sim.vx[particleIndex] = factory.vx;
+      sim.vy[particleIndex] = factory.vy;
+    }
+  }
+}
+
+function applyParticleSinks() {
+  if (particleSinks.size === 0 || sim.n === 0) return;
+  for (let i = sim.n - 1; i >= 0; i--) {
+    let remove = false;
+    for (const [group, sink] of particleSinks) {
+      if (sink.mode !== 'running') continue;
+      const geometry = geometryGroups.get(group);
+      if (!geometry || geometry.kind === 'line') continue;
+      if (particleInsideGeometry(i, geometry)) {
+        remove = true;
+        break;
+      }
+    }
+    if (remove) sim.removeParticleAt(i);
+  }
+}
+
+function pruneWallMotionState() {
+  for (const [group] of wallMotions) {
+    if (!wallGroupExists(group)) {
+      wallMotions.delete(group);
+    }
+  }
+  for (const [group] of wallRotations) {
+    if (!wallGroupExists(group)) {
+      wallRotations.delete(group);
+    }
+  }
+  for (const [group] of particleFactories) {
+    if (!wallGroupExists(group) || !geometryGroups.has(group)) {
+      particleFactories.delete(group);
+    }
+  }
+  for (const [group] of particleSinks) {
+    if (!wallGroupExists(group)) {
+      particleSinks.delete(group);
+    }
+  }
+  for (const [group] of hydraulicBoundaries) {
+    if (!wallGroupExists(group)) {
+      hydraulicBoundaries.delete(group);
+    }
+  }
+  syncGhostWallGroups();
+  if (selectedWallGroupId >= 0 && !wallGroupExists(selectedWallGroupId)) {
+    selectedWallGroupId = -1;
+  }
+  if (selectionMode !== 'none' && selectedWallGroupId >= 0 && !wallGroupExists(selectedWallGroupId)) {
+    selectionMode = 'none';
+  }
+}
+
+function syncGhostWallGroups() {
+  const groups = new Set<number>();
+  for (const group of particleFactories.keys()) groups.add(group);
+  for (const group of particleSinks.keys()) groups.add(group);
+  for (let i = 0; i < sim.nWalls; i++) {
+    const group = sim.wallGroup[i];
+    if (group < 0) continue;
+    sim.setWallGroupGhost(group, groups.has(group));
+  }
+}
+
+function getWallGroupCenter(group: number) {
+  const geometry = geometryGroups.get(group);
+  if (geometry) return { x: geometry.cx, y: geometry.cy };
+  let sumx = 0;
+  let sumy = 0;
+  let count = 0;
+  for (let i = 0; i < sim.nWalls; i++) {
+    if (sim.wallGroup[i] !== group) continue;
+    sumx += sim.wx0[i] + sim.wx1[i];
+    sumy += sim.wy0[i] + sim.wy1[i];
+    count += 2;
+  }
+  if (count === 0) return null;
+  return { x: sumx / count, y: sumy / count };
+}
+
+function wallGroupExists(group: number) {
+  if (group < 0) return false;
+  for (let i = 0; i < sim.nWalls; i++) {
+    if (sim.wallGroup[i] === group) return true;
+  }
+  return false;
+}
+
+function getWallGroupSegments(group: number) {
+  const segments: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  for (let i = 0; i < sim.nWalls; i++) {
+    if (sim.wallGroup[i] !== group) continue;
+    segments.push({ x0: sim.wx0[i], y0: sim.wy0[i], x1: sim.wx1[i], y1: sim.wy1[i] });
+  }
+  return segments;
+}
+
+function selectedWallCanFactory() {
+  if (selectedWallGroupId < 0) return false;
+  const geometry = getGeometry(selectedWallGroupId);
+  return !!geometry && geometry.kind !== 'line';
+}
+
+function selectedWallCanSink() {
+  if (selectedWallGroupId < 0) return false;
+  const geometry = getGeometry(selectedWallGroupId);
+  return !!geometry && geometry.kind !== 'line';
+}
+
+function selectedWallLinearMode(): WallMotionMode {
+  if (selectedWallGroupId < 0) return 'idle';
+  return wallMotions.get(selectedWallGroupId)?.mode ?? 'idle';
+}
+
+function selectedWallRotationMode(): WallMotionMode {
+  if (selectedWallGroupId < 0) return 'idle';
+  return wallRotations.get(selectedWallGroupId)?.mode ?? 'idle';
+}
+
+function selectedWallFactoryMode(): WallMotionMode {
+  if (selectedWallGroupId < 0) return 'idle';
+  return particleFactories.get(selectedWallGroupId)?.mode ?? 'idle';
+}
+
+function selectedWallSinkMode(): WallMotionMode {
+  if (selectedWallGroupId < 0) return 'idle';
+  return particleSinks.get(selectedWallGroupId)?.mode ?? 'idle';
+}
+
+function pointToSegmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const denom = vx * vx + vy * vy;
+  let t = 0;
+  if (denom > 0) {
+    t = ((px - ax) * vx + (py - ay) * vy) / denom;
+    t = Math.max(0, Math.min(1, t));
+  }
+  const cx = ax + t * vx;
+  const cy = ay + t * vy;
+  return Math.hypot(px - cx, py - cy);
+}
+
+function particleInsideGeometry(i: number, geometry: GeometryGroup) {
+  if (geometry.kind === 'circle') {
+    return Math.hypot(sim.x[i] - geometry.cx, sim.y[i] - geometry.cy) <= geometry.radius;
+  }
+  const points = getGeometryWorldPoints(geometry);
+  return pointInPolygon(sim.x[i], sim.y[i], points);
+}
+
+function randomPointInGeometry(geometry: GeometryGroup) {
+  if (geometry.kind === 'circle') {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = geometry.radius * Math.sqrt(Math.random());
+    return {
+      x: geometry.cx + Math.cos(angle) * radius,
+      y: geometry.cy + Math.sin(angle) * radius,
+    };
+  }
+
+  const points = getGeometryWorldPoints(geometry);
+  if (points.length < 3) return null;
+  let minx = Number.POSITIVE_INFINITY;
+  let miny = Number.POSITIVE_INFINITY;
+  let maxx = Number.NEGATIVE_INFINITY;
+  let maxy = Number.NEGATIVE_INFINITY;
+  for (const point of points) {
+    minx = Math.min(minx, point.x);
+    miny = Math.min(miny, point.y);
+    maxx = Math.max(maxx, point.x);
+    maxy = Math.max(maxy, point.y);
+  }
+  for (let attempt = 0; attempt < 48; attempt++) {
+    const x = minx + Math.random() * (maxx - minx);
+    const y = miny + Math.random() * (maxy - miny);
+    if (pointInPolygon(x, y, points)) return { x, y };
+  }
+  return { x: geometry.cx, y: geometry.cy };
+}
+
+function pointInPolygon(px: number, py: number, points: Array<{ x: number; y: number }>) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const xi = points[i].x;
+    const yi = points[i].y;
+    const xj = points[j].x;
+    const yj = points[j].y;
+    const intersect = (yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / Math.max(1e-12, yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function selectedWallMotionLabel() {
+  if (selectedWallGroupId < 0) return 'No wall selected';
+  const parts: string[] = [];
+  const motion = wallMotions.get(selectedWallGroupId);
+  if (motion && motion.mode !== 'idle') {
+    const speed = Math.hypot(motion.vx, motion.vy);
+    const dirLength = Math.max(1e-9, speed);
+    const dx = motion.vx / dirLength;
+    const dy = motion.vy / dirLength;
+    const state = motion.mode === 'running' ? 'Move' : 'Move paused';
+    parts.push(`${state} ${speed.toFixed(0)} px/s (${dx.toFixed(2)}, ${dy.toFixed(2)})`);
+  }
+
+  const rotation = wallRotations.get(selectedWallGroupId);
+  if (rotation && rotation.mode !== 'idle') {
+    const state = rotation.mode === 'running' ? 'Spin' : 'Spin paused';
+    const dir = rotation.omega >= 0 ? 'CCW' : 'CW';
+    const degPerSec = Math.abs((rotation.omega * 180) / Math.PI);
+    parts.push(`${state} ${dir} ${degPerSec.toFixed(0)} deg/s`);
+  }
+
+  const factory = particleFactories.get(selectedWallGroupId);
+  if (factory && factory.mode !== 'idle') {
+    const state = factory.mode === 'running' ? 'Factory' : 'Factory paused';
+    parts.push(`${state} ${factory.rate.toFixed(0)} /s`);
+  }
+
+  const sink = particleSinks.get(selectedWallGroupId);
+  if (sink && sink.mode !== 'idle') {
+    parts.push(sink.mode === 'running' ? 'Sink active' : 'Sink paused');
+  }
+
+  return parts.length > 0 ? parts.join(' | ') : 'Ready';
+}
+
+function syncPlaybackButtons() {
+  playBtn.textContent = paused ? 'Run' : 'Pause';
+  stepBtn.disabled = !paused;
+  updateTopControlsHideOffset();
+}
+
+function syncPanelToggle() {
+  document.body.classList.toggle('panel-hidden', panelHidden);
+  panelToggleBtn.textContent = panelHidden ? '>' : '<';
+  panelToggleBtn.setAttribute('aria-expanded', panelHidden ? 'false' : 'true');
+  panelToggleBtn.title = panelHidden ? 'Show controls panel' : 'Hide controls panel';
+}
+
+function syncTopControlsToggle() {
+  updateTopControlsHideOffset();
+  document.body.classList.toggle('top-hidden', topControlsHidden);
+  topToggleBtn.textContent = topControlsHidden ? '>' : '<';
+  topToggleBtn.setAttribute('aria-expanded', topControlsHidden ? 'false' : 'true');
+  topToggleBtn.title = topControlsHidden ? 'Show top controls' : 'Hide top controls';
+}
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch (error) {
+    console.warn('[Fullscreen] Toggle failed:', error);
+  }
+  syncFullscreenButton();
+  resize();
+}
+
+function syncFullscreenButton() {
+  const active = !!document.fullscreenElement;
+  fullscreenBtn.textContent = active ? 'Exit Full' : 'Full';
+  fullscreenBtn.classList.toggle('active', active);
+  fullscreenBtn.title = active ? 'Exit fullscreen' : 'Enter fullscreen';
+  updateTopControlsHideOffset();
+}
+
+function updateTopControlsHideOffset() {
+  const leftInset = window.innerWidth <= 430 ? 8 : 12;
+  const toggleWidth = topToggleBtn.offsetWidth || 24;
+  const trayWidth = topControls.offsetWidth || 0;
+  const shift = -(Math.max(0, trayWidth - toggleWidth) + leftInset);
+  topControls.style.setProperty('--top-hide-shift', `${shift}px`);
+}
+
+function setTool(tool: Tool) {
+  currentTool = tool;
+  for (const button of Array.from(document.querySelectorAll('#toolbar [data-tool]')) as HTMLButtonElement[]) {
+    button.classList.toggle('active', button.dataset.tool === tool);
+  }
+  syncToolSummaries();
+  hint.textContent = '';
+}
+
+function eventToPixels(e: PointerEvent): [number, number] {
+  const dpr = devicePixelRatio || 1;
+  return [e.clientX * dpr, e.clientY * dpr];
+}
+
+function longEnough(x0: number, y0: number, x1: number, y1: number) {
+  return Math.hypot(x1 - x0, y1 - y0) >= 6 * (devicePixelRatio || 1);
+}
+
+function toolLabel(tool: Tool) {
+  const labels: Record<Tool, string> = {
+    gen: 'Gen',
+    'drag-particle': 'Drag Particle',
+    'drag-wall': 'Drag Wall',
+    'pen-line': 'Line',
+    'pen-rect': 'Rectangle',
+    'pen-circle': 'Circle',
+    'pen-tri': 'Triangle',
+    'del-wall': 'Delete Wall',
+    'del-particle': 'Delete Particle',
+  };
+  return labels[tool];
+}
+
+function toolHint(tool: Tool) {
+  const hints: Record<Tool, string> = {
+    gen: 'Generator: click to add one particle, drag to throw it.',
+    'drag-particle': 'Drag particle: drag particles directly. Shortcut H.',
+    'drag-wall': 'Drag wall: drag a generated wall shape directly. Shortcut W.',
+    'pen-line': 'Line tool: drag to place a wall segment. Shortcut L.',
+    'pen-rect': 'Rect tool: drag to place a box. Shortcut R.',
+    'pen-circle': 'Circle tool: drag from the center to set radius. Shortcut C.',
+    'pen-tri': 'Triangle tool: drag to size an equilateral triangle. Shortcut T.',
+    'del-wall': 'Delete wall: click near a wall segment to remove it. Shortcut X.',
+    'del-particle': 'Delete particle: tap a particle to remove it. Shortcut Z.',
+  };
+  return `${hints[tool]} Space toggles pause, period steps one frame.`;
+}
+
+function syncToolSummaries() {
+  dragSummaryBtn.classList.toggle('active', currentTool === 'drag-particle' || currentTool === 'drag-wall');
+  drawSummaryBtn.classList.toggle(
+    'active',
+    currentTool === 'pen-line' || currentTool === 'pen-rect' || currentTool === 'pen-circle' || currentTool === 'pen-tri',
+  );
+  delSummaryBtn.classList.toggle('active', currentTool === 'del-wall' || currentTool === 'del-particle');
+  updateTopControlsHideOffset();
+}
+
+function closeMenu(id: string) {
+  const menu = document.getElementById(id);
+  if (menu instanceof HTMLDetailsElement) menu.open = false;
+}
