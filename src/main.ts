@@ -20,6 +20,8 @@ interface WallMotionConfig {
 interface WallRotationConfig {
   omega: number;
   mode: WallMotionMode;
+  pivotX?: number;
+  pivotY?: number;
 }
 
 interface GeometryGroup {
@@ -44,6 +46,23 @@ interface ParticleSinkConfig {
 }
 
 type HydraulicBoundaryConfig = HydraulicBoundaryCondition;
+type PresetScenario =
+  | {
+      kind: 'shear';
+      startTime: number;
+      stage: 'compact' | 'shear';
+      box: { left: number; right: number; top: number; bottom: number };
+      topGroup: number;
+      leftGroup: number;
+      rightGroup: number;
+    }
+  | {
+      kind: 'hopper';
+      startTime: number;
+      opened: boolean;
+      outletGroup: number;
+      fillRegion: Array<{ x: number; y: number }>;
+    };
 
 interface SimRunner {
   activeWorkerCount: number;
@@ -112,6 +131,7 @@ const uiState: UIState = {
   superellipsePower: params.superellipsePower,
   remoteComputeUrl: '',
   cfdEnabled: false,
+  cfdVofEnabled: true,
   cfdView: 'vof',
   cfdOpacity: 0.55,
   cfdGridSize: 28,
@@ -121,6 +141,8 @@ const uiState: UIState = {
   cfdDrag: 0.55,
   cfdWaterLevel: 0.45,
   cfdSurfaceTension: 25,
+  cfdInterfaceSharpness: 0.65,
+  cfdTimeStepRatio: 10,
   cfdSolverMode: 'vof-projection',
   cfdDragLaw: 'di-felice',
   cfdPressureIterations: 36,
@@ -156,6 +178,8 @@ const uiState: UIState = {
   wallMotionDirY: 0,
   wallRotationSpeed: 30,
   wallRotationDir: 'ccw',
+  wallRotationPivotX: 0,
+  wallRotationPivotY: 0,
   factoryRate: 20,
   factorySpeed: 0,
   factoryDirX: 0,
@@ -253,6 +277,8 @@ const particleSinks = new Map<number, ParticleSinkConfig>();
 const hydraulicBoundaries = new Map<number, HydraulicBoundaryConfig>();
 const deviceGravity = createDeviceGravityController();
 const postHistory: Array<{ time: number; variables: Record<PostVariable, number[]> }> = [];
+let presetScenario: PresetScenario | null = null;
+let cfdStepCounter = 0;
 type Edge = 'left' | 'right';
 
 applyUIToParams();
@@ -283,6 +309,7 @@ fullscreenBtn.onclick = () => {
 
 resetParticlesBtn.onclick = () => {
   sim.clearParticles();
+  presetScenario = null;
   closeMenu('menu-reset');
 };
 
@@ -297,6 +324,7 @@ resetWallsBtn.onclick = () => {
   selectedWallGroupId = -1;
   selectedWallGroupIds.clear();
   selectionMode = 'none';
+  presetScenario = null;
   closeMenu('menu-reset');
 };
 
@@ -317,6 +345,7 @@ resetAllBtn.onclick = () => {
   selectedWallGroupId = -1;
   selectedWallGroupIds.clear();
   selectionMode = 'none';
+  presetScenario = null;
   resetCfdState();
   closeMenu('menu-reset');
 };
@@ -878,6 +907,60 @@ function seedParticles(count: number) {
   }
 }
 
+function seedScenarioParticles(count: number) {
+  if (presetScenario?.kind === 'shear') {
+    const box = presetScenario.box;
+    fillParticlesInBox(box.left + 28, box.top + 36, box.right - 28, box.bottom - 38, count, 'ellipse');
+    return;
+  }
+  if (presetScenario?.kind === 'hopper') {
+    fillParticlesInPolygon(presetScenario.fillRegion, count, 'sphere');
+    return;
+  }
+  seedParticles(count);
+}
+
+function fillParticlesInBox(left: number, top: number, right: number, bottom: number, target: number, shape: UIState['particleShape']) {
+  const previousRadius = uiState.radius;
+  const radius = Math.max(4, uiState.radius);
+  const spacing = radius * 2.35;
+  let added = 0;
+  for (let y = bottom - spacing; y >= top + spacing && added < target; y -= spacing) {
+    const rowOffset = Math.floor((bottom - y) / spacing) % 2 === 0 ? 0 : spacing * 0.45;
+    for (let x = left + spacing + rowOffset; x <= right - spacing && added < target; x += spacing) {
+      const p = addParticle(x, y, shape);
+      if (p >= 0) {
+        sim.th[p] = shape === 'ellipse' ? ((added % 5) - 2) * 0.16 : 0;
+        added++;
+      }
+    }
+  }
+  uiState.radius = previousRadius;
+}
+
+function fillParticlesInPolygon(points: Array<{ x: number; y: number }>, target: number, shape: UIState['particleShape']) {
+  let minx = Number.POSITIVE_INFINITY;
+  let miny = Number.POSITIVE_INFINITY;
+  let maxx = Number.NEGATIVE_INFINITY;
+  let maxy = Number.NEGATIVE_INFINITY;
+  for (const point of points) {
+    minx = Math.min(minx, point.x);
+    miny = Math.min(miny, point.y);
+    maxx = Math.max(maxx, point.x);
+    maxy = Math.max(maxy, point.y);
+  }
+  const radius = Math.max(4, uiState.radius);
+  const spacing = radius * 2.35;
+  let added = 0;
+  for (let y = maxy - spacing; y >= miny + spacing && added < target; y -= spacing) {
+    const rowOffset = Math.floor((maxy - y) / spacing) % 2 === 0 ? 0 : spacing * 0.48;
+    for (let x = minx + spacing + rowOffset; x <= maxx - spacing && added < target; x += spacing) {
+      if (!pointInPolygon(x, y, points)) continue;
+      if (addParticle(x, y, shape) >= 0) added++;
+    }
+  }
+}
+
 function addParticle(px: number, py: number, shape = uiState.particleShape) {
   const before = sim.n;
   const base = uiState.radius;
@@ -1272,11 +1355,16 @@ async function draw(now: number) {
 }
 
 async function stepSimulation(resetAccumulator = true) {
+  advancePresetScenario();
   advanceWallMotions();
   advanceFactories();
-  cfd.step(sim, cfdSettings(), params.dt);
   await remoteSimRunner.step(localSimRunner);
-  cfd.step(sim, cfdSettings(), params.dt);
+  cfdStepCounter++;
+  const cfdRatio = Math.max(1, Math.min(50, Math.round(uiState.cfdTimeStepRatio)));
+  if (uiState.cfdEnabled && cfdStepCounter >= cfdRatio) {
+    cfd.step(sim, cfdSettings(), params.dt * cfdStepCounter);
+    cfdStepCounter = 0;
+  }
   applyParticleSinks();
   simTime += params.dt;
   if (resetAccumulator) accumulator = 0;
@@ -1285,6 +1373,7 @@ async function stepSimulation(resetAccumulator = true) {
 function cfdSettings() {
   return {
     enabled: uiState.cfdEnabled,
+    vofEnabled: uiState.cfdVofEnabled,
     view: uiState.cfdView,
     opacity: uiState.cfdOpacity,
     gridSize: uiState.cfdGridSize,
@@ -1294,6 +1383,7 @@ function cfdSettings() {
     drag: uiState.cfdDrag,
     waterLevel: uiState.cfdWaterLevel,
     surfaceTension: uiState.cfdSurfaceTension,
+    interfaceSharpness: uiState.cfdInterfaceSharpness,
     solverMode: uiState.cfdSolverMode,
     dragLaw: uiState.cfdDragLaw,
     pressureIterations: uiState.cfdPressureIterations,
@@ -1345,8 +1435,10 @@ function clearPostHistory() {
 
 function resetCfdState() {
   uiState.cfdEnabled = false;
+  uiState.cfdVofEnabled = true;
   uiState.cfdView = 'vof';
   uiState.cfdWaterLevel = 0.45;
+  cfdStepCounter = 0;
   cfd.resize(sim.width, sim.height, uiState.cfdGridSize, uiState.cfdWaterLevel);
   cfd.u.fill(0);
   cfd.v.fill(0);
@@ -1418,7 +1510,7 @@ function runPythonControlScript(script: string) {
     if (!line) continue;
     let match = line.match(/^spawn\((\d+)\)$/);
     if (match) {
-      seedParticles(clamp(parseInt(match[1], 10), 1, 1000));
+      seedScenarioParticles(clamp(parseInt(match[1], 10), 1, 1000));
       continue;
     }
     if (line === 'setup_shear_test()') {
@@ -1488,28 +1580,53 @@ function setupShearTestCase() {
   particleFactories.clear();
   particleSinks.clear();
   hydraulicBoundaries.clear();
+  presetScenario = null;
   const w = sim.width;
   const h = sim.height;
   const left = w * 0.18;
   const right = w * 0.82;
   const top = h * 0.28;
   const bottom = h * 0.72;
+  uiState.particleShape = 'ellipse';
+  uiState.spawnParticleShape = 'ellipse';
+  uiState.radius = 7;
+  uiState.radiusJitter = 0.04;
+  uiState.dt = 0.002;
+  uiState.wallRotationPivotX = left;
+  uiState.wallRotationPivotY = bottom;
   const bottomGroup = allocWallGroup();
   sim.addWallWithGroup(left, bottom, right, bottom, bottomGroup);
   geometryGroups.set(bottomGroup, makeLineGeometry(left, bottom, right, bottom));
   const topGroup = allocWallGroup();
   sim.addWallWithGroup(left, top, right, top, topGroup);
   geometryGroups.set(topGroup, makeLineGeometry(left, top, right, top));
-  const sideGroup = allocWallGroup();
-  sim.addWallWithGroup(left, top, left, bottom, sideGroup);
-  sim.addWallWithGroup(right, top, right, bottom, sideGroup);
-  geometryGroups.set(sideGroup, makePolygonGeometry([{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]));
-  wallMotions.set(topGroup, { vx: 60 * (devicePixelRatio || 1), vy: 0, mode: 'running' });
+  const leftGroup = allocWallGroup();
+  sim.addWallWithGroup(left, top, left, bottom, leftGroup);
+  geometryGroups.set(leftGroup, makeLineGeometry(left, top, left, bottom));
+  const rightGroup = allocWallGroup();
+  sim.addWallWithGroup(right, top, right, bottom, rightGroup);
+  geometryGroups.set(rightGroup, makeLineGeometry(right, top, right, bottom));
+  wallMotions.set(topGroup, { vx: 0, vy: 18 * (devicePixelRatio || 1), mode: 'running' });
   selectedWallGroupId = topGroup;
   selectedWallGroupIds.add(topGroup);
   uiState.postVariable = 'shear-stress';
   uiState.contactModel = 'hertz-mindlin';
   uiState.g = 0;
+  uiState.damp = 0.85;
+  uiState.kn = 1.2e6;
+  uiState.kt = 8e5;
+  uiState.knw = 1.2e6;
+  uiState.ktw = 8e5;
+  fillParticlesInBox(left + 28, top + 36, right - 28, bottom - 38, 180, 'ellipse');
+  presetScenario = {
+    kind: 'shear',
+    startTime: simTime,
+    stage: 'compact',
+    box: { left, right, top, bottom },
+    topGroup,
+    leftGroup,
+    rightGroup,
+  };
   applyUIToParams();
 }
 
@@ -1522,16 +1639,58 @@ function setupHopperCase() {
   particleFactories.clear();
   particleSinks.clear();
   hydraulicBoundaries.clear();
+  presetScenario = null;
   const w = sim.width;
   const h = sim.height;
-  const group = allocWallGroup();
-  sim.addWallWithGroup(w * 0.18, h * 0.2, w * 0.44, h * 0.78, group);
-  sim.addWallWithGroup(w * 0.82, h * 0.2, w * 0.56, h * 0.78, group);
-  geometryGroups.set(group, makePolygonGeometry([{ x: w * 0.18, y: h * 0.2 }, { x: w * 0.82, y: h * 0.2 }, { x: w * 0.56, y: h * 0.78 }, { x: w * 0.44, y: h * 0.78 }]));
-  selectedWallGroupId = group;
-  selectedWallGroupIds.add(group);
+  uiState.particleShape = 'sphere';
+  uiState.spawnParticleShape = 'sphere';
+  uiState.radius = 7;
+  uiState.radiusJitter = 0.08;
+  uiState.dt = 0.002;
+  const topLeft = { x: w * 0.28, y: h * 0.12 };
+  const topRight = { x: w * 0.72, y: h * 0.12 };
+  const leftLower = { x: w * 0.28, y: h * 0.58 };
+  const rightLower = { x: w * 0.72, y: h * 0.58 };
+  const outletLeft = { x: w * 0.47, y: h * 0.77 };
+  const outletRight = { x: w * 0.53, y: h * 0.77 };
+  const hopperGroup = allocWallGroup();
+  sim.addWallWithGroup(topLeft.x, topLeft.y, leftLower.x, leftLower.y, hopperGroup);
+  sim.addWallWithGroup(topRight.x, topRight.y, rightLower.x, rightLower.y, hopperGroup);
+  sim.addWallWithGroup(leftLower.x, leftLower.y, outletLeft.x, outletLeft.y, hopperGroup);
+  sim.addWallWithGroup(rightLower.x, rightLower.y, outletRight.x, outletRight.y, hopperGroup);
+  sim.addWallWithGroup(topLeft.x, topLeft.y, topRight.x, topRight.y, hopperGroup);
+  geometryGroups.set(hopperGroup, makePolygonGeometry([topLeft, topRight, rightLower, outletRight, outletLeft, leftLower]));
+  const outletGroup = allocWallGroup();
+  sim.addWallWithGroup(outletLeft.x, outletLeft.y, outletRight.x, outletRight.y, outletGroup);
+  geometryGroups.set(outletGroup, makeLineGeometry(outletLeft.x, outletLeft.y, outletRight.x, outletRight.y));
+  const sinkGroup = allocWallGroup();
+  const sinkTop = h * 0.84;
+  const sinkBottom = h * 0.98;
+  const sinkLeft = w * 0.39;
+  const sinkRight = w * 0.61;
+  sim.addWallWithGroup(sinkLeft, sinkTop, sinkRight, sinkTop, sinkGroup);
+  sim.addWallWithGroup(sinkRight, sinkTop, sinkRight, sinkBottom, sinkGroup);
+  sim.addWallWithGroup(sinkRight, sinkBottom, sinkLeft, sinkBottom, sinkGroup);
+  sim.addWallWithGroup(sinkLeft, sinkBottom, sinkLeft, sinkTop, sinkGroup);
+  geometryGroups.set(
+    sinkGroup,
+    makePolygonGeometry([
+      { x: sinkLeft, y: sinkTop },
+      { x: sinkRight, y: sinkTop },
+      { x: sinkRight, y: sinkBottom },
+      { x: sinkLeft, y: sinkBottom },
+    ]),
+  );
+  particleSinks.set(sinkGroup, { mode: 'running' });
+  syncGhostWallGroups();
+  const fillRegion = [topLeft, topRight, rightLower, outletRight, outletLeft, leftLower];
+  fillParticlesInPolygon(fillRegion, 240, 'sphere');
+  selectedWallGroupId = hopperGroup;
+  selectedWallGroupIds.add(hopperGroup);
   uiState.postVariable = 'particle-speed';
   uiState.g = 1500;
+  uiState.damp = 0.55;
+  presetScenario = { kind: 'hopper', startTime: simTime, opened: false, outletGroup, fillRegion };
   applyUIToParams();
 }
 
@@ -1540,27 +1699,25 @@ function loadPythonPreset(preset: PythonPreset) {
   if (preset === 'shear-test') {
     uiState.pythonScript = [
       "# Case 1: simple shear validation",
-      "pause()",
-      "set_shape('sphere')",
+      "set_shape('ellipse')",
       "set_contact('hertz-mindlin')",
-      "set_dt(0.001)",
+      "set_dt(0.002)",
       "set_gravity(0)",
-      "set_post('particle-force')",
+      "set_post('shear-stress')",
       "setup_shear_test()",
-      "spawn(160)",
       "plot('shear-stress')",
+      "run()",
     ].join('\n');
   } else if (preset === 'hopper-discharge') {
     uiState.pythonScript = [
       "# Case 2: hopper discharge",
-      "pause()",
-      "set_shape('ellipse')",
+      "set_shape('sphere')",
       "set_dt(0.002)",
       "set_gravity(1500)",
       "set_post('particle-speed')",
       "setup_hopper()",
-      "spawn(220)",
       "plot('particle-speed')",
+      "run()",
     ].join('\n');
   }
   ui.sync();
@@ -1697,7 +1854,14 @@ function toggleSelectedWallRotation() {
 
   if (uiState.wallRotationSpeed <= 0) return;
   const sign = uiState.wallRotationDir === 'cw' ? -1 : 1;
-  for (const group of groups) wallRotations.set(group, { omega: sign * (uiState.wallRotationSpeed * Math.PI) / 180, mode: 'running' });
+  for (const group of groups) {
+    wallRotations.set(group, {
+      omega: sign * (uiState.wallRotationSpeed * Math.PI) / 180,
+      mode: 'running',
+      pivotX: uiState.wallRotationPivotX,
+      pivotY: uiState.wallRotationPivotY,
+    });
+  }
 }
 
 function toggleSelectedFactory() {
@@ -1787,9 +1951,38 @@ function advanceWallMotions() {
   }
   for (const [group, rotation] of wallRotations) {
     if (rotation.mode !== 'running') continue;
-    const center = getWallGroupCenter(group);
+    const center = Number.isFinite(rotation.pivotX) && Number.isFinite(rotation.pivotY) ? { x: rotation.pivotX!, y: rotation.pivotY! } : getWallGroupCenter(group);
     if (!center) continue;
     rotateWallGroup(group, rotation.omega * params.dt, center.x, center.y);
+  }
+}
+
+function advancePresetScenario() {
+  if (!presetScenario) return;
+  const elapsed = simTime - presetScenario.startTime;
+  if (presetScenario.kind === 'shear') {
+    if (presetScenario.stage === 'compact' && elapsed >= 0.85) {
+      presetScenario.stage = 'shear';
+      wallMotions.set(presetScenario.topGroup, { vx: 58 * (devicePixelRatio || 1), vy: 0, mode: 'running' });
+      wallRotations.set(presetScenario.leftGroup, {
+        omega: -0.06,
+        mode: 'running',
+        pivotX: presetScenario.box.left,
+        pivotY: presetScenario.box.bottom,
+      });
+      wallRotations.set(presetScenario.rightGroup, {
+        omega: -0.06,
+        mode: 'running',
+        pivotX: presetScenario.box.right,
+        pivotY: presetScenario.box.bottom,
+      });
+    }
+    return;
+  }
+
+  if (!presetScenario.opened && elapsed >= 1.1) {
+    removeWallGroup(presetScenario.outletGroup);
+    presetScenario.opened = true;
   }
 }
 
@@ -1849,7 +2042,7 @@ function pruneWallMotionState() {
     }
   }
   for (const [group] of particleSinks) {
-    if (!wallGroupExists(group)) {
+    if (!geometryGroups.has(group)) {
       particleSinks.delete(group);
     }
   }
@@ -1879,6 +2072,21 @@ function syncGhostWallGroups() {
     if (group < 0) continue;
     sim.setWallGroupGhost(group, groups.has(group));
   }
+}
+
+function removeWallGroup(group: number) {
+  for (let i = sim.nWalls - 1; i >= 0; i--) {
+    if (sim.wallGroup[i] === group) sim.removeWallAt(i);
+  }
+  wallMotions.delete(group);
+  wallRotations.delete(group);
+  geometryGroups.delete(group);
+  particleFactories.delete(group);
+  particleSinks.delete(group);
+  hydraulicBoundaries.delete(group);
+  selectedWallGroupIds.delete(group);
+  if (selectedWallGroupId === group) selectedWallGroupId = selectedWallGroupIds.values().next().value ?? -1;
+  syncGhostWallGroups();
 }
 
 function getWallGroupCenter(group: number) {
@@ -2142,15 +2350,17 @@ function applyFloatingPanelState(panel: HTMLElement, toggle: HTMLButtonElement, 
   toggle.textContent = arrow;
   if (kind === 'controls') {
     const visibleOffset = 6;
-    const toggleLeft =
-      edge === 'right'
-        ? window.innerWidth - toggle.offsetWidth
-        : Math.max(0, rect.left + rect.width + visibleOffset);
+    const visibleToggleLeft = edge === 'right' ? rect.left - toggle.offsetWidth - visibleOffset : rect.right + visibleOffset;
+    const hiddenToggleLeft = edge === 'right' ? window.innerWidth - toggle.offsetWidth : 0;
+    const toggleLeft = hidden ? hiddenToggleLeft : visibleToggleLeft;
     const toggleTop = clamp(rect.top + 6, 0, window.innerHeight - toggle.offsetHeight);
-    toggle.style.left = hidden && edge === 'left' ? '0px' : `${toggleLeft}px`;
+    toggle.style.left = `${clamp(toggleLeft, 0, Math.max(0, window.innerWidth - toggle.offsetWidth))}px`;
     toggle.style.top = `${toggleTop}px`;
+    toggle.style.borderRadius = edge === 'right' ? '12px 0 0 12px' : '0 12px 12px 0';
     panel.style.setProperty('--controls-hidden-transform', hiddenTransform(edge, rect, kind, toggle.offsetWidth || 24));
   } else {
+    toggle.style.order = edge === 'right' ? '-1' : '99';
+    toggle.style.borderRadius = edge === 'right' ? '12px 0 0 12px' : '0 12px 12px 0';
     panel.style.setProperty('--top-hidden-transform', hiddenTransform(edge, rect, kind, toggle.offsetWidth || 24));
   }
 }

@@ -11,6 +11,7 @@ export interface UIState {
   superellipsePower: number;
   remoteComputeUrl: string;
   cfdEnabled: boolean;
+  cfdVofEnabled: boolean;
   cfdView: CFDView;
   cfdOpacity: number;
   cfdGridSize: number;
@@ -20,6 +21,8 @@ export interface UIState {
   cfdDrag: number;
   cfdWaterLevel: number;
   cfdSurfaceTension: number;
+  cfdInterfaceSharpness: number;
+  cfdTimeStepRatio: number;
   cfdSolverMode: CFDSolverMode;
   cfdDragLaw: CFDDragLaw;
   cfdPressureIterations: number;
@@ -55,6 +58,8 @@ export interface UIState {
   wallMotionDirY: number;
   wallRotationSpeed: number;
   wallRotationDir: 'cw' | 'ccw';
+  wallRotationPivotX: number;
+  wallRotationPivotY: number;
   factoryRate: number;
   factorySpeed: number;
   factoryDirX: number;
@@ -190,6 +195,8 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   const syncers: Array<() => void> = [];
   const statEls = new Map<keyof UIStats, HTMLSpanElement>();
   let postCanvas: HTMLCanvasElement | null = null;
+  let postWindow: HTMLDivElement | null = null;
+  let postWindowCanvas: HTMLCanvasElement | null = null;
   let postNote: HTMLDivElement | null = null;
   let wallMotionStatus: UIWallMotionStatus = {
     selectedGroup: -1,
@@ -225,9 +232,9 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   title.className = 'ui-title';
   panel.appendChild(title);
 
-  const demLayer = makeLayer('dem', 'DEM Controls');
-  const cfdLayer = makeLayer('cfd', 'CFD Controls');
-  const postLayer = makeLayer('post', 'Post Processing');
+  const demLayer = makeLayer('dem', 'DEM');
+  const cfdLayer = makeLayer('cfd', 'CFD');
+  const postLayer = makeLayer('post', 'Post');
   panel.appendChild(demLayer.body);
   panel.appendChild(cfdLayer.body);
   panel.appendChild(postLayer.body);
@@ -311,6 +318,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   const cfdSection = makeSection('CFD-DEM / VOF');
   cfdLayer.body.appendChild(cfdSection.wrap);
   mkCheck(cfdSection.body, 'Enable unresolved CFD-DEM', 'cfdEnabled');
+  mkCheck(cfdSection.body, 'Track VOF interface', 'cfdVofEnabled');
   mkSelect(cfdSection.body, 'Fluid view', 'cfdView', [
     { label: 'None', value: 'none' },
     { label: 'VOF liquid fraction', value: 'vof' },
@@ -339,7 +347,10 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(cfdSection.body, 'Coupling strength', 0, 4, 0.05, 'cfdCouplingStrength', formatFixed2);
   mkRange(cfdSection.body, 'Pressure iterations', 4, 96, 1, 'cfdPressureIterations', formatInteger);
   mkRange(cfdSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
+  mkRange(cfdSection.body, 'Interface sharpening', 0, 1, 0.01, 'cfdInterfaceSharpness', formatFixed2);
   mkRange(cfdSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
+  makeSubheading(cfdSection.body, 'Stepping');
+  mkRangeWithNumber(cfdSection.body, 'CFD step ratio', 1, 50, 1, 'cfdTimeStepRatio', (value) => `${Math.round(value)} x DEM dt`);
   makeSubheading(cfdSection.body, 'Selected Geometry Boundaries');
   mkSelect(cfdSection.body, 'Geometry BC', 'cfdHydraulicType', hydraulicOptions());
   mkRange(cfdSection.body, 'BC value', -1000, 1000, 10, 'cfdHydraulicValue', formatInteger);
@@ -415,6 +426,8 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Counterclockwise', value: 'ccw' },
     { label: 'Clockwise', value: 'cw' },
   ]);
+  mkRangeWithNumber(wallMotionSection.body, 'Pivot X', 0, 4096, 1, 'wallRotationPivotX', formatInteger);
+  mkRangeWithNumber(wallMotionSection.body, 'Pivot Y', 0, 4096, 1, 'wallRotationPivotY', formatInteger);
 
   const motionActionRow = document.createElement('div');
   motionActionRow.className = 'ui-actions';
@@ -504,6 +517,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   postCanvas.width = 560;
   postCanvas.height = 260;
   postSection.body.appendChild(postCanvas);
+  postWindow = makePostWindow();
   const postActionRow = document.createElement('div');
   postActionRow.className = 'ui-actions';
   postSection.body.appendChild(postActionRow);
@@ -1254,11 +1268,16 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   function drawPostProcessing(data: UIPostProcessingData) {
     if (!postCanvas) return;
-    postCanvas.classList.toggle('expanded', state.postExpandedView);
-    const ctx = postCanvas.getContext('2d');
+    drawPlotToCanvas(postCanvas, data, true);
+    if (postWindow) postWindow.hidden = !state.postExpandedView;
+    if (postWindowCanvas && state.postExpandedView) drawPlotToCanvas(postWindowCanvas, data, false);
+  }
+
+  function drawPlotToCanvas(canvas: HTMLCanvasElement, data: UIPostProcessingData, updateNote: boolean) {
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const w = postCanvas.width;
-    const h = postCanvas.height;
+    const w = canvas.width;
+    const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#0c141b';
     ctx.fillRect(0, 0, w, h);
@@ -1298,7 +1317,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
         ctx.fillRect(padL + i * barW + 2, padT + plotH - barH, Math.max(1, barW - 4), barH);
       }
       drawAxisLabels(ctx, padL, padT, plotW, plotH, min, max);
-      if (postNote) postNote.textContent = `${values.length} samples at t=${data.time.toFixed(2)} s.`;
+      if (updateNote && postNote) postNote.textContent = `${values.length} samples at t=${data.time.toFixed(2)} s.`;
       return;
     }
 
@@ -1334,7 +1353,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     });
     ctx.stroke();
     drawAxisLabels(ctx, padL, padT, plotW, plotH, minY, maxY);
-    if (postNote) postNote.textContent = `${series.length} history points, latest t=${data.time.toFixed(2)} s.`;
+    if (updateNote && postNote) postNote.textContent = `${series.length} history points, latest t=${data.time.toFixed(2)} s.`;
   }
 
   function drawEmptyPlot(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -1342,6 +1361,102 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     ctx.font = '16px system-ui, sans-serif';
     ctx.fillText('No samples yet', w * 0.5 - 48, h * 0.5);
     if (postNote) postNote.textContent = 'Run the simulation or refresh after particles are present.';
+  }
+
+  function makePostWindow() {
+    const wrap = document.createElement('div');
+    wrap.className = 'post-window';
+    wrap.hidden = true;
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'post-window-title';
+    wrap.appendChild(titleRow);
+    const titleText = document.createElement('strong');
+    titleText.textContent = 'Post visualization';
+    titleRow.appendChild(titleText);
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'btn secondary';
+    refreshBtn.textContent = 'Refresh';
+    refreshBtn.addEventListener('click', () => actions.onPostRefresh());
+    titleRow.appendChild(refreshBtn);
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn secondary';
+    clearBtn.textContent = 'Clear';
+    clearBtn.addEventListener('click', () => actions.onPostClear());
+    titleRow.appendChild(clearBtn);
+    const minimizeBtn = document.createElement('button');
+    minimizeBtn.type = 'button';
+    minimizeBtn.className = 'btn secondary';
+    minimizeBtn.textContent = 'Min';
+    minimizeBtn.addEventListener('click', () => {
+      state.postExpandedView = false;
+      onChange();
+      syncers.forEach((sync) => sync());
+      wrap.hidden = true;
+    });
+    titleRow.appendChild(minimizeBtn);
+
+    const controls = document.createElement('div');
+    controls.className = 'post-window-controls';
+    wrap.appendChild(controls);
+    mkSelect(controls, 'Variable', 'postVariable', [
+      { label: 'Particle velocity', value: 'particle-speed' },
+      { label: 'Particle force', value: 'particle-force' },
+      { label: 'Kinetic energy', value: 'kinetic-energy' },
+      { label: 'Contact force', value: 'contact-force' },
+      { label: 'Particle-fluid interaction', value: 'fluid-interaction' },
+      { label: 'Contact count', value: 'contact-count' },
+      { label: 'Shear stress', value: 'shear-stress' },
+    ]);
+    mkSelect(controls, 'Plot', 'postPlot', [
+      { label: 'Time series', value: 'timeseries' },
+      { label: 'Distribution', value: 'distribution' },
+    ]);
+
+    postWindowCanvas = document.createElement('canvas');
+    postWindowCanvas.className = 'analysis-canvas';
+    postWindowCanvas.width = 760;
+    postWindowCanvas.height = 360;
+    wrap.appendChild(postWindowCanvas);
+    document.body.appendChild(wrap);
+    makeDraggableWindow(wrap, titleRow);
+    return wrap;
+  }
+
+  function makeDraggableWindow(wrap: HTMLElement, handle: HTMLElement) {
+    let pointerId = -1;
+    let sx = 0;
+    let sy = 0;
+    let sl = 0;
+    let st = 0;
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      if ((event.target as HTMLElement).closest('button, input, select')) return;
+      pointerId = event.pointerId;
+      const rect = wrap.getBoundingClientRect();
+      sx = event.clientX;
+      sy = event.clientY;
+      sl = rect.left;
+      st = rect.top;
+      handle.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== pointerId) return;
+      const rect = wrap.getBoundingClientRect();
+      wrap.style.left = `${Math.max(0, Math.min(window.innerWidth - rect.width, sl + event.clientX - sx))}px`;
+      wrap.style.top = `${Math.max(0, Math.min(window.innerHeight - rect.height, st + event.clientY - sy))}px`;
+      wrap.style.right = 'auto';
+    });
+    const stop = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      pointerId = -1;
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+    };
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
   }
 
   function drawAxisLabels(ctx: CanvasRenderingContext2D, padL: number, padT: number, plotW: number, plotH: number, min: number, max: number) {
@@ -1393,6 +1508,8 @@ type NumericKey =
   | 'cfdDrag'
   | 'cfdWaterLevel'
   | 'cfdSurfaceTension'
+  | 'cfdInterfaceSharpness'
+  | 'cfdTimeStepRatio'
   | 'cfdPressureIterations'
   | 'cfdCouplingStrength'
   | 'cfdHydraulicValue'
@@ -1419,6 +1536,8 @@ type NumericKey =
   | 'postWindow'
   | 'radius'
   | 'radiusJitter'
+  | 'wallRotationPivotX'
+  | 'wallRotationPivotY'
   | 'strokeW';
 
 type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityDirY' | 'factoryDirX' | 'factoryDirY';
@@ -1440,7 +1559,7 @@ type SelectKey =
   | 'postPlot'
   | 'pythonPreset';
 type SelectValue = UIState[SelectKey];
-type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdBuoyancy' | 'postExpandedView';
+type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdVofEnabled' | 'cfdBuoyancy' | 'postExpandedView';
 type ColorKey = 'fill' | 'stroke';
 type TextKey = 'remoteComputeUrl';
 type TextAreaKey = 'pythonScript';

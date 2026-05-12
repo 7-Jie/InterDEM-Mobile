@@ -21,6 +21,7 @@ export interface GeometryHydraulicBoundary extends HydraulicBoundaryCondition {
 
 export interface CFDSettings {
   enabled: boolean;
+  vofEnabled: boolean;
   view: CFDView;
   opacity: number;
   gridSize: number;
@@ -30,6 +31,7 @@ export interface CFDSettings {
   buoyancy: boolean;
   waterLevel: number;
   surfaceTension: number;
+  interfaceSharpness: number;
   solverMode: CFDSolverMode;
   dragLaw: CFDDragLaw;
   pressureIterations: number;
@@ -99,8 +101,8 @@ export class CFDVOFSim {
     const interfaceY = this.height * (1 - clamp01(waterLevel));
     for (let j = 0; j < this.rows; j++) {
       const y = (j + 0.5) * this.cell;
-      const band = Math.max(1, this.cell);
-      const fill = clamp01((y - interfaceY + band) / (2 * band));
+      const band = Math.max(1, this.cell * 0.35);
+      const fill = smoothstep(clamp01((y - interfaceY + band) / (2 * band)));
       for (let i = 0; i < this.cols; i++) this.alpha[this.idx(i, j)] = fill;
     }
   }
@@ -112,6 +114,7 @@ export class CFDVOFSim {
     this.depositSolid(sim);
     this.applyParticleDrag(sim, settings, safeDt);
     this.advanceFluid(settings, safeDt);
+    if (!settings.vofEnabled) this.alpha.fill(1);
   }
 
   draw(ctx: CanvasRenderingContext2D, settings: CFDSettings) {
@@ -173,7 +176,7 @@ export class CFDVOFSim {
 
     for (let p = 0; p < sim.n; p++) {
       const sample = this.sample(sim.x[p], sim.y[p]);
-      const liquid = sample.alpha;
+      const liquid = settings.vofEnabled ? sample.alpha : 1;
       if (liquid <= 1e-4) continue;
       const area = Math.PI * sim.a[p] * sim.b[p];
       let dvx = 0;
@@ -231,10 +234,10 @@ export class CFDVOFSim {
         const backY = y - this.v[k] * dt;
         let u = this.sampleScalar(this.u, backX, backY);
         let v = this.sampleScalar(this.v, backX, backY);
-        const liquid = this.alpha[k];
+        const liquid = settings.vofEnabled ? this.alpha[k] : 1;
         const lapU = this.laplacian(this.u, i, j);
         const lapV = this.laplacian(this.v, i, j);
-        const tension = this.surfaceTensionForce(i, j);
+        const tension = settings.vofEnabled ? this.surfaceTensionForce(i, j) : { x: 0, y: 0 };
         u += (visc * lapU + this.impulseU[k] + sigma * tension.x / Math.max(0.1, settings.density) + settings.gravityX * liquid) * dt;
         v += (visc * lapV + this.impulseV[k] + sigma * tension.y / Math.max(0.1, settings.density) + settings.gravityY * liquid) * dt;
         u *= 1 / (1 + (0.25 + solid * porousDamping) * dt);
@@ -250,6 +253,11 @@ export class CFDVOFSim {
     this.project(settings, dt);
     this.applyHydraulicBoundaries(settings, false);
 
+    if (!settings.vofEnabled) {
+      this.alpha.fill(1);
+      return;
+    }
+
     for (let j = 0; j < this.rows; j++) {
       for (let i = 0; i < this.cols; i++) {
         const k = this.idx(i, j);
@@ -258,15 +266,24 @@ export class CFDVOFSim {
         const backX = x - this.u[k] * dt;
         const backY = y - this.v[k] * dt;
         const advected = this.sampleScalar(this.alpha, backX, backY);
-        const gx = this.gradX(this.alpha, i, j);
-        const gy = this.gradY(this.alpha, i, j);
-        const compression = 0.08 * advected * (1 - advected) * Math.hypot(gx, gy) * dt;
-        this.nextAlpha[k] = clamp01(advected + compression);
+        this.nextAlpha[k] = clamp01(advected);
       }
     }
 
     this.alpha.set(this.nextAlpha);
+    this.sharpenInterface(settings.interfaceSharpness);
     this.applyHydraulicBoundaries(settings, true);
+  }
+
+  private sharpenInterface(strength: number) {
+    const amount = clamp(strength, 0, 1);
+    if (amount <= 0) return;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let k = 0; k < this.alpha.length; k++) {
+        const a = this.alpha[k];
+        this.alpha[k] = clamp01(a + (a - 0.5) * a * (1 - a) * 0.85 * amount);
+      }
+    }
   }
 
   private applyHydraulicBoundaries(settings: CFDSettings, vofOnly: boolean) {
@@ -530,6 +547,10 @@ function clamp01(value: number) {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+}
+
+function smoothstep(value: number) {
+  return value * value * (3 - 2 * value);
 }
 
 function dragCoefficient(law: CFDDragLaw, reynolds: number, voidage: number) {

@@ -223,10 +223,11 @@
       gap: 6px;
       align-items: center;
       margin-bottom: 10px;
-      overflow-x: auto;
+      overflow: visible;
     }
 
     .ui-tab {
+      flex: 1 1 0;
       appearance: none;
       border: 1px solid rgba(55, 75, 91, 0.85);
       border-radius: 8px;
@@ -516,14 +517,49 @@
       box-sizing: border-box;
     }
 
-    .analysis-canvas.expanded {
+    .post-window {
       position: fixed;
-      top: 12px;
-      right: 12px;
-      width: min(52vw, 760px);
-      height: auto;
-      z-index: 8;
+      right: 18px;
+      top: 92px;
+      z-index: 9;
+      width: min(560px, calc(100vw - 32px));
+      padding: 10px;
+      border: 1px solid rgba(77, 111, 135, 0.85);
+      border-radius: 10px;
+      background: rgba(12, 20, 27, 0.94);
       box-shadow: 0 18px 42px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(10px);
+    }
+
+    .post-window[hidden] {
+      display: none;
+    }
+
+    .post-window-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .post-window-title strong {
+      flex: 1 1 auto;
+      font-size: 12px;
+      letter-spacing: 0;
+      color: #d7e6f3;
+    }
+
+    .post-window-controls {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .post-window .analysis-canvas {
+      margin-top: 0;
     }
 
     .ui-file-input {
