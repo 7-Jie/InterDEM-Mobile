@@ -1,10 +1,11 @@
-import type { CFDView, HydraulicBoundaryType } from './cfd';
+import type { CFDDragLaw, CFDSolverMode, CFDView, HydraulicBoundaryType } from './cfd';
 import type { ContactModel, ParticleShape } from './sim';
 
 type MotionMode = 'idle' | 'running' | 'paused';
 
 export interface UIState {
   particleShape: ParticleShape;
+  spawnParticleShape: ParticleShape;
   contactModel: ContactModel;
   particleDensity: number;
   superellipsePower: number;
@@ -19,6 +20,10 @@ export interface UIState {
   cfdDrag: number;
   cfdWaterLevel: number;
   cfdSurfaceTension: number;
+  cfdSolverMode: CFDSolverMode;
+  cfdDragLaw: CFDDragLaw;
+  cfdPressureIterations: number;
+  cfdCouplingStrength: number;
   cfdHydraulicType: HydraulicBoundaryType;
   cfdHydraulicValue: number;
   cfdHydraulicDirX: number;
@@ -79,6 +84,29 @@ export interface UIState {
   fill: string;
   stroke: string;
   strokeW: number;
+  postVariable: PostVariable;
+  postPlot: PostPlotMode;
+  postWindow: number;
+  pythonScript: string;
+}
+
+export type PostVariable =
+  | 'particle-speed'
+  | 'particle-force'
+  | 'kinetic-energy'
+  | 'contact-force'
+  | 'fluid-interaction'
+  | 'contact-count';
+export type PostPlotMode = 'timeseries' | 'distribution';
+
+export interface UIPostProcessingData {
+  time: number;
+  variable: PostVariable;
+  plot: PostPlotMode;
+  values: number[];
+  series: Array<{ time: number; mean: number; min: number; max: number }>;
+  label: string;
+  unit: string;
 }
 
 export interface UIStats {
@@ -118,6 +146,11 @@ export interface UIActions {
   onRemoteComputeToggle(): void;
   onApplyHydraulicBoundary(): void;
   onClearHydraulicBoundary(): void;
+  onPostRefresh(): void;
+  onPostClear(): void;
+  onPythonRun(script: string): void;
+  onPythonClear(): void;
+  onExportSnapshot(): void;
 }
 
 export interface UIDeviceGravityStatus {
@@ -141,6 +174,7 @@ export interface UIBindings {
   setWallMotionStatus(status: UIWallMotionStatus): void;
   setDeviceGravityStatus(status: UIDeviceGravityStatus): void;
   setRemoteComputeStatus(status: UIRemoteComputeStatus): void;
+  setPostProcessingData(data: UIPostProcessingData): void;
   sync(): void;
 }
 
@@ -149,6 +183,8 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   const syncers: Array<() => void> = [];
   const statEls = new Map<keyof UIStats, HTMLSpanElement>();
+  let postCanvas: HTMLCanvasElement | null = null;
+  let postNote: HTMLDivElement | null = null;
   let wallMotionStatus: UIWallMotionStatus = {
     selectedGroup: -1,
     selectionMode: 'none',
@@ -200,23 +236,37 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeStat(statsGrid, 'Selected wall', 'selectedWall');
   makeStat(statsGrid, 'Wall motion', 'wallMotion');
 
-  makeSubheading(statsSection.body, 'Particles');
-  mkSelect(statsSection.body, 'Particle shape', 'particleShape', [
+  const steppingSection = makeSection('Stepping');
+  panel.appendChild(steppingSection.wrap);
+  mkRangeWithNumber(steppingSection.body, 'dt', 0.0001, 0.05, 0.0001, 'dt', formatMilliseconds);
+  mkRange(steppingSection.body, 'Substeps', 1, 12, 1, 'substeps', formatInteger);
+  mkRange(steppingSection.body, 'Cell size', 16, 96, 1, 'cell', formatInteger);
+  mkRange(steppingSection.body, 'Max speed', 200, 4000, 50, 'maxSpeed', formatInteger);
+
+  const generatorSection = makeSection('Generator / Spawn');
+  panel.appendChild(generatorSection.wrap);
+  mkSelect(generatorSection.body, 'Gen particle shape', 'particleShape', [
     { label: 'Sphere', value: 'sphere' },
     { label: 'Ellipse', value: 'ellipse' },
     { label: 'Superellipse', value: 'superellipse' },
   ]);
-  mkRange(statsSection.body, 'Superellipse power', 1.1, 8, 0.1, 'superellipsePower', formatFixed1, false);
-  mkRange(statsSection.body, 'Particle density', 0.1, 12, 0.1, 'particleDensity', formatFixed1);
-  mkRange(statsSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
-  mkRange(statsSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
-  mkRange(statsSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
+  mkSelect(generatorSection.body, 'Spawn default shape', 'spawnParticleShape', [
+    { label: 'Sphere', value: 'sphere' },
+    { label: 'Ellipse', value: 'ellipse' },
+    { label: 'Superellipse', value: 'superellipse' },
+  ]);
+  mkRange(generatorSection.body, 'Superellipse power', 1.1, 8, 0.1, 'superellipsePower', formatFixed1, false);
+  mkRange(generatorSection.body, 'Particle density', 0.1, 12, 0.1, 'particleDensity', formatFixed1);
+  mkRange(generatorSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
+  mkRange(generatorSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
+  mkRange(generatorSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
 
-  makeSubheading(statsSection.body, 'Remote Compute');
-  mkText(statsSection.body, 'Remote address', 'remoteComputeUrl', 'blank = this app server');
+  const remoteSection = makeSection('Remote Compute');
+  panel.appendChild(remoteSection.wrap);
+  mkText(remoteSection.body, 'Remote address', 'remoteComputeUrl', 'blank = this app server');
   const remoteActionRow = document.createElement('div');
   remoteActionRow.className = 'ui-actions';
-  statsSection.body.appendChild(remoteActionRow);
+  remoteSection.body.appendChild(remoteActionRow);
   const remoteBtn = document.createElement('button');
   remoteBtn.type = 'button';
   remoteBtn.className = 'btn secondary';
@@ -224,7 +274,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   remoteActionRow.appendChild(remoteBtn);
   const remoteNote = document.createElement('div');
   remoteNote.className = 'ui-note';
-  statsSection.body.appendChild(remoteNote);
+  remoteSection.body.appendChild(remoteNote);
 
   const contactSection = makeSection('Contact Model');
   panel.appendChild(contactSection.wrap);
@@ -259,8 +309,21 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(cfdSection.body, 'Grid size', 10, 80, 1, 'cfdGridSize', formatInteger);
   mkRange(cfdSection.body, 'Fluid density', 0.1, 5, 0.1, 'cfdDensity', formatFixed1);
   mkCheck(cfdSection.body, 'Buoyancy', 'cfdBuoyancy');
+  mkSelect(cfdSection.body, 'CFD solver', 'cfdSolverMode', [
+    { label: 'VOF projection', value: 'vof-projection' },
+    { label: 'Darcy porous flow', value: 'darcy-porous' },
+    { label: 'LBM relaxation', value: 'lbm-relaxation' },
+  ]);
+  mkSelect(cfdSection.body, 'Drag law', 'cfdDragLaw', [
+    { label: 'Linear coupling', value: 'linear' },
+    { label: 'Schiller-Naumann', value: 'schiller-naumann' },
+    { label: 'Wen-Yu', value: 'wen-yu' },
+    { label: 'Di Felice', value: 'di-felice' },
+  ]);
   mkRange(cfdSection.body, 'Viscosity', 0, 60, 1, 'cfdViscosity', formatInteger);
   mkRange(cfdSection.body, 'Particle drag', 0, 4, 0.02, 'cfdDrag', formatFixed2);
+  mkRange(cfdSection.body, 'Coupling strength', 0, 4, 0.05, 'cfdCouplingStrength', formatFixed2);
+  mkRange(cfdSection.body, 'Pressure iterations', 4, 96, 1, 'cfdPressureIterations', formatInteger);
   mkRange(cfdSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
   mkRange(cfdSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
   makeSubheading(cfdSection.body, 'Selected Geometry Boundary');
@@ -289,13 +352,6 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkBoundaryControls('Right', 'cfdRight', cfdSection.body);
   mkBoundaryControls('Top', 'cfdTop', cfdSection.body);
   mkBoundaryControls('Bottom', 'cfdBottom', cfdSection.body);
-
-  const steppingSection = makeSection('Stepping');
-  panel.appendChild(steppingSection.wrap);
-  mkRange(steppingSection.body, 'dt', 1 / 720, 1 / 60, 1 / 720, 'dt', formatMilliseconds);
-  mkRange(steppingSection.body, 'Substeps', 1, 12, 1, 'substeps', formatInteger);
-  mkRange(steppingSection.body, 'Cell size', 16, 96, 1, 'cell', formatInteger);
-  mkRange(steppingSection.body, 'Max speed', 200, 4000, 50, 'maxSpeed', formatInteger);
 
   const environmentSection = makeSection('Environment');
   panel.appendChild(environmentSection.wrap);
@@ -409,6 +465,90 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   sinkBtn.addEventListener('click', () => actions.onSinkToggle());
   sinkActionRow.appendChild(sinkBtn);
 
+  const postSection = makeSection('Post Processing');
+  panel.appendChild(postSection.wrap);
+  mkSelect(postSection.body, 'Variable', 'postVariable', [
+    { label: 'Particle velocity', value: 'particle-speed' },
+    { label: 'Particle force', value: 'particle-force' },
+    { label: 'Kinetic energy', value: 'kinetic-energy' },
+    { label: 'Contact force', value: 'contact-force' },
+    { label: 'Particle-fluid interaction', value: 'fluid-interaction' },
+    { label: 'Contact count', value: 'contact-count' },
+  ]);
+  mkSelect(postSection.body, 'Plot', 'postPlot', [
+    { label: 'Time series', value: 'timeseries' },
+    { label: 'Distribution', value: 'distribution' },
+  ]);
+  mkRangeWithNumber(postSection.body, 'History window', 1, 60, 1, 'postWindow', formatSeconds);
+  postCanvas = document.createElement('canvas');
+  postCanvas.className = 'analysis-canvas';
+  postCanvas.width = 560;
+  postCanvas.height = 260;
+  postSection.body.appendChild(postCanvas);
+  const postActionRow = document.createElement('div');
+  postActionRow.className = 'ui-actions';
+  postSection.body.appendChild(postActionRow);
+  const postRefreshBtn = document.createElement('button');
+  postRefreshBtn.type = 'button';
+  postRefreshBtn.className = 'btn secondary';
+  postRefreshBtn.textContent = 'Refresh Plot';
+  postRefreshBtn.addEventListener('click', () => actions.onPostRefresh());
+  postActionRow.appendChild(postRefreshBtn);
+  const postClearBtn = document.createElement('button');
+  postClearBtn.type = 'button';
+  postClearBtn.className = 'btn secondary';
+  postClearBtn.textContent = 'Clear History';
+  postClearBtn.addEventListener('click', () => actions.onPostClear());
+  postActionRow.appendChild(postClearBtn);
+  postNote = document.createElement('div');
+  postNote.className = 'ui-note';
+  postSection.body.appendChild(postNote);
+
+  const pythonSection = makeSection('Python Interface');
+  panel.appendChild(pythonSection.wrap);
+  mkTextArea(
+    pythonSection.body,
+    'Script',
+    'pythonScript',
+    "set_dt(0.001)\nset_shape('ellipse')\nspawn(25)\nplot('particle-speed')",
+  );
+  const pythonFile = document.createElement('input');
+  pythonFile.type = 'file';
+  pythonFile.accept = '.py,text/x-python,text/plain';
+  pythonFile.className = 'ui-file-input';
+  pythonFile.addEventListener('change', async () => {
+    const file = pythonFile.files?.[0];
+    if (!file) return;
+    state.pythonScript = await file.text();
+    syncers.forEach((sync) => sync());
+  });
+  pythonSection.body.appendChild(pythonFile);
+  const pythonActionRow = document.createElement('div');
+  pythonActionRow.className = 'ui-actions';
+  pythonSection.body.appendChild(pythonActionRow);
+  const pythonRunBtn = document.createElement('button');
+  pythonRunBtn.type = 'button';
+  pythonRunBtn.className = 'btn secondary';
+  pythonRunBtn.textContent = 'Run Script';
+  pythonRunBtn.addEventListener('click', () => actions.onPythonRun(state.pythonScript));
+  pythonActionRow.appendChild(pythonRunBtn);
+  const pythonClearBtn = document.createElement('button');
+  pythonClearBtn.type = 'button';
+  pythonClearBtn.className = 'btn secondary';
+  pythonClearBtn.textContent = 'Clear';
+  pythonClearBtn.addEventListener('click', () => actions.onPythonClear());
+  pythonActionRow.appendChild(pythonClearBtn);
+  const snapshotBtn = document.createElement('button');
+  snapshotBtn.type = 'button';
+  snapshotBtn.className = 'btn secondary';
+  snapshotBtn.textContent = 'Export Snapshot';
+  snapshotBtn.addEventListener('click', () => actions.onExportSnapshot());
+  pythonSection.body.appendChild(snapshotBtn);
+  const pythonNote = document.createElement('div');
+  pythonNote.className = 'ui-note';
+  pythonNote.textContent = 'Browser Python support is a lightweight control layer; upload or paste scripts for local commands and offline post-processing snapshots.';
+  pythonSection.body.appendChild(pythonNote);
+
   const renderSection = makeSection('Rendering');
   panel.appendChild(renderSection.wrap);
   mkCheck(renderSection.body, 'Filled', 'filled');
@@ -514,6 +654,9 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       remoteComputeStatus = status;
       syncRemoteCompute();
     },
+    setPostProcessingData(data) {
+      drawPostProcessing(data);
+    },
     sync() {
       syncers.forEach((sync) => sync());
       syncActionButtons();
@@ -545,7 +688,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   function makeSection(titleText: string) {
     const wrap = document.createElement('details');
     wrap.className = 'ui-section';
-    wrap.open = true;
+    wrap.open = titleText === 'Status';
 
     const summary = document.createElement('summary');
     summary.textContent = titleText;
@@ -953,6 +1096,42 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     parent.appendChild(wrap);
   }
 
+  function mkTextArea(parent: HTMLElement, label: string, key: TextAreaKey, placeholder: string) {
+    const wrap = document.createElement('label');
+    wrap.className = 'ui-field';
+
+    const header = document.createElement('div');
+    header.className = 'ui-field-head';
+    wrap.appendChild(header);
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    header.appendChild(name);
+
+    const input = document.createElement('textarea');
+    input.placeholder = placeholder;
+    input.autocapitalize = 'off';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    wrap.appendChild(input);
+
+    const sync = () => {
+      input.value = state[key];
+    };
+
+    input.addEventListener('change', () => {
+      state[key] = input.value;
+      onChange();
+    });
+    input.addEventListener('input', () => {
+      state[key] = input.value;
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
   function mkCheck(parent: HTMLElement, label: string, key: BooleanKey) {
     const wrap = document.createElement('label');
     wrap.className = 'ui-inline';
@@ -1013,6 +1192,106 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     mkRange(parent, `${label} direction Y`, -1, 1, 0.05, `${prefix}DirY`, formatFixed2);
     mkRange(parent, `${label} liquid`, 0, 1, 0.01, `${prefix}Alpha`, formatFixed2);
   }
+
+  function drawPostProcessing(data: UIPostProcessingData) {
+    if (!postCanvas) return;
+    const ctx = postCanvas.getContext('2d');
+    if (!ctx) return;
+    const w = postCanvas.width;
+    const h = postCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#0c141b';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#29404f';
+    ctx.lineWidth = 1;
+    const padL = 48;
+    const padR = 14;
+    const padT = 28;
+    const padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    ctx.strokeRect(padL, padT, plotW, plotH);
+    ctx.fillStyle = '#d7e6f3';
+    ctx.font = '18px system-ui, sans-serif';
+    ctx.fillText(`${data.label}${data.unit ? ` (${data.unit})` : ''}`, padL, 20);
+
+    if (data.plot === 'distribution') {
+      const values = data.values.filter(Number.isFinite);
+      if (values.length === 0) {
+        drawEmptyPlot(ctx, w, h);
+        return;
+      }
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const span = Math.max(1e-9, max - min);
+      const bins = 18;
+      const counts = new Array<number>(bins).fill(0);
+      for (const value of values) {
+        const idx = Math.min(bins - 1, Math.max(0, Math.floor(((value - min) / span) * bins)));
+        counts[idx]++;
+      }
+      const peak = Math.max(1, ...counts);
+      ctx.fillStyle = '#2f7ef7';
+      for (let i = 0; i < bins; i++) {
+        const barW = plotW / bins;
+        const barH = (counts[i] / peak) * plotH;
+        ctx.fillRect(padL + i * barW + 2, padT + plotH - barH, Math.max(1, barW - 4), barH);
+      }
+      drawAxisLabels(ctx, padL, padT, plotW, plotH, min, max);
+      if (postNote) postNote.textContent = `${values.length} samples at t=${data.time.toFixed(2)} s.`;
+      return;
+    }
+
+    const series = data.series.filter((point) => Number.isFinite(point.mean));
+    if (series.length < 2) {
+      drawEmptyPlot(ctx, w, h);
+      return;
+    }
+    const minT = series[0].time;
+    const maxT = series[series.length - 1].time;
+    const minY = Math.min(...series.map((point) => point.min));
+    const maxY = Math.max(...series.map((point) => point.max));
+    const spanT = Math.max(1e-9, maxT - minT);
+    const spanY = Math.max(1e-9, maxY - minY);
+    ctx.strokeStyle = 'rgba(125, 229, 255, 0.28)';
+    ctx.beginPath();
+    for (const point of series) {
+      const x = padL + ((point.time - minT) / spanT) * plotW;
+      const y0 = padT + plotH - ((point.min - minY) / spanY) * plotH;
+      const y1 = padT + plotH - ((point.max - minY) / spanY) * plotH;
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x, y1);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#7de5ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    series.forEach((point, index) => {
+      const x = padL + ((point.time - minT) / spanT) * plotW;
+      const y = padT + plotH - ((point.mean - minY) / spanY) * plotH;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    drawAxisLabels(ctx, padL, padT, plotW, plotH, minY, maxY);
+    if (postNote) postNote.textContent = `${series.length} history points, latest t=${data.time.toFixed(2)} s.`;
+  }
+
+  function drawEmptyPlot(ctx: CanvasRenderingContext2D, w: number, h: number) {
+    ctx.fillStyle = '#8fb4d2';
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.fillText('No samples yet', w * 0.5 - 48, h * 0.5);
+    if (postNote) postNote.textContent = 'Run the simulation or refresh after particles are present.';
+  }
+
+  function drawAxisLabels(ctx: CanvasRenderingContext2D, padL: number, padT: number, plotW: number, plotH: number, min: number, max: number) {
+    ctx.fillStyle = '#afc5d8';
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.fillText(formatPlotNumber(max), 8, padT + 5);
+    ctx.fillText(formatPlotNumber(min), 8, padT + plotH);
+    ctx.fillText('min', padL, padT + plotH + 23);
+    ctx.fillText('max', padL + plotW - 26, padT + plotH + 23);
+  }
 }
 
 function hydraulicOptions(): Array<{ label: string; value: HydraulicBoundaryType }> {
@@ -1054,6 +1333,8 @@ type NumericKey =
   | 'cfdDrag'
   | 'cfdWaterLevel'
   | 'cfdSurfaceTension'
+  | 'cfdPressureIterations'
+  | 'cfdCouplingStrength'
   | 'cfdHydraulicValue'
   | 'cfdHydraulicDirX'
   | 'cfdHydraulicDirY'
@@ -1075,6 +1356,7 @@ type NumericKey =
   | 'cfdBottomDirY'
   | 'cfdBottomAlpha'
   | 'spawnCount'
+  | 'postWindow'
   | 'radius'
   | 'radiusJitter'
   | 'strokeW';
@@ -1082,19 +1364,25 @@ type NumericKey =
 type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityDirY' | 'factoryDirX' | 'factoryDirY';
 type SelectKey =
   | 'particleShape'
+  | 'spawnParticleShape'
   | 'contactModel'
   | 'cfdView'
+  | 'cfdSolverMode'
+  | 'cfdDragLaw'
   | 'cfdHydraulicType'
   | 'cfdLeftType'
   | 'cfdRightType'
   | 'cfdTopType'
   | 'cfdBottomType'
   | 'wallRotationDir'
-  | 'gravityControlMode';
+  | 'gravityControlMode'
+  | 'postVariable'
+  | 'postPlot';
 type SelectValue = UIState[SelectKey];
 type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdBuoyancy';
 type ColorKey = 'fill' | 'stroke';
 type TextKey = 'remoteComputeUrl';
+type TextAreaKey = 'pythonScript';
 
 function formatCompact(value: number) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
@@ -1116,6 +1404,16 @@ function formatInteger(value: number) {
 
 function formatMilliseconds(value: number) {
   return `${(value * 1000).toFixed(2)} ms`;
+}
+
+function formatSeconds(value: number) {
+  return `${Math.round(value)} s`;
+}
+
+function formatPlotNumber(value: number) {
+  const abs = Math.abs(value);
+  if (abs >= 1000 || (abs > 0 && abs < 0.01)) return value.toExponential(1);
+  return value.toFixed(abs >= 10 ? 1 : 3);
 }
 
 function formatDegreesPerSecond(value: number) {

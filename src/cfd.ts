@@ -3,6 +3,8 @@ import type { DEMSim } from './sim';
 export type CFDView = 'none' | 'vof' | 'speed' | 'pressure' | 'solid' | 'vectors';
 export type HydraulicBoundaryType = 'no-slip' | 'velocity-inlet' | 'velocity-outlet' | 'pressure-inlet' | 'pressure-outlet';
 export type DomainSide = 'left' | 'right' | 'top' | 'bottom';
+export type CFDSolverMode = 'vof-projection' | 'darcy-porous' | 'lbm-relaxation';
+export type CFDDragLaw = 'linear' | 'schiller-naumann' | 'wen-yu' | 'di-felice';
 
 export interface HydraulicBoundaryCondition {
   type: HydraulicBoundaryType;
@@ -28,6 +30,10 @@ export interface CFDSettings {
   buoyancy: boolean;
   waterLevel: number;
   surfaceTension: number;
+  solverMode: CFDSolverMode;
+  dragLaw: CFDDragLaw;
+  pressureIterations: number;
+  couplingStrength: number;
   gravityX: number;
   gravityY: number;
   domainBoundaries: Record<DomainSide, HydraulicBoundaryCondition>;
@@ -134,6 +140,10 @@ export class CFDVOFSim {
     };
   }
 
+  sampleAt(x: number, y: number) {
+    return this.sample(x, y);
+  }
+
   private depositSolid(sim: DEMSim) {
     this.solid.fill(0);
     const cellArea = this.cell * this.cell;
@@ -159,6 +169,7 @@ export class CFDVOFSim {
     this.impulseU.fill(0);
     this.impulseV.fill(0);
     const drag = Math.max(0, settings.drag);
+    const couplingStrength = Math.max(0, settings.couplingStrength);
 
     for (let p = 0; p < sim.n; p++) {
       const sample = this.sample(sim.x[p], sim.y[p]);
@@ -171,7 +182,16 @@ export class CFDVOFSim {
       if (drag > 0) {
         const relU = sample.u - sim.vx[p];
         const relV = sample.v - sim.vy[p];
-        const coeff = Math.min(0.45, (drag * liquid * area * dt) / Math.max(1e-6, sim.m[p]));
+        const relSpeed = Math.hypot(relU, relV);
+        const hydraulicDiameter = 2 * Math.sqrt(Math.max(1e-6, sim.a[p] * sim.b[p]));
+        const reynolds = (relSpeed * hydraulicDiameter) / Math.max(1e-6, settings.viscosity);
+        const voidage = clamp(1 - this.sampleScalar(this.solid, sim.x[p], sim.y[p]), 0.08, 1);
+        const cd = dragCoefficient(settings.dragLaw, reynolds, voidage);
+        const empiricalForce = 0.5 * settings.density * cd * area * relSpeed * relSpeed;
+        const mass = Math.max(1e-6, sim.m[p]);
+        const empiricalCoeff = relSpeed > 1e-6 ? (empiricalForce * dt * couplingStrength) / (mass * relSpeed) : 0;
+        const legacyCoeff = (drag * liquid * area * dt) / mass;
+        const coeff = Math.min(0.65, settings.dragLaw === 'linear' ? legacyCoeff : empiricalCoeff);
         dvx += relU * coeff;
         dvy += relV * coeff;
       }
@@ -197,6 +217,8 @@ export class CFDVOFSim {
   private advanceFluid(settings: CFDSettings, dt: number) {
     const visc = Math.max(0, settings.viscosity);
     const sigma = Math.max(0, settings.surfaceTension);
+    const porousDamping = settings.solverMode === 'darcy-porous' ? 14 : settings.solverMode === 'lbm-relaxation' ? 2.2 : 8;
+    const relaxation = settings.solverMode === 'lbm-relaxation' ? 0.82 : 1;
 
     for (let j = 0; j < this.rows; j++) {
       for (let i = 0; i < this.cols; i++) {
@@ -215,10 +237,10 @@ export class CFDVOFSim {
         const tension = this.surfaceTensionForce(i, j);
         u += (visc * lapU + this.impulseU[k] + sigma * tension.x / Math.max(0.1, settings.density) + settings.gravityX * liquid) * dt;
         v += (visc * lapV + this.impulseV[k] + sigma * tension.y / Math.max(0.1, settings.density) + settings.gravityY * liquid) * dt;
-        u *= 1 / (1 + (0.25 + solid * 8) * dt);
-        v *= 1 / (1 + (0.25 + solid * 8) * dt);
-        this.nextU[k] = u * fluid;
-        this.nextV[k] = v * fluid;
+        u *= 1 / (1 + (0.25 + solid * porousDamping) * dt);
+        v *= 1 / (1 + (0.25 + solid * porousDamping) * dt);
+        this.nextU[k] = (u * fluid) * relaxation + this.u[k] * (1 - relaxation);
+        this.nextV[k] = (v * fluid) * relaxation + this.v[k] * (1 - relaxation);
       }
     }
 
@@ -322,7 +344,8 @@ export class CFDVOFSim {
 
     const rho = Math.max(0.1, settings.density);
     const scale = (rho * h * h) / Math.max(1e-6, dt);
-    for (let iter = 0; iter < 32; iter++) {
+    const iterations = clampInt(Math.round(settings.pressureIterations), 4, 96);
+    for (let iter = 0; iter < iterations; iter++) {
       for (let j = 1; j < this.rows - 1; j++) {
         for (let i = 1; i < this.cols - 1; i++) {
           const k = this.idx(i, j);
@@ -507,6 +530,16 @@ function clamp01(value: number) {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+}
+
+function dragCoefficient(law: CFDDragLaw, reynolds: number, voidage: number) {
+  if (law === 'linear') return 1;
+  const rep = Math.max(1e-6, reynolds);
+  const isolated = rep < 1000 ? (24 / rep) * (1 + 0.15 * rep ** 0.687) : 0.44;
+  if (law === 'schiller-naumann') return isolated;
+  if (law === 'wen-yu') return isolated * voidage ** -2.65;
+  const chi = 3.7 - 0.65 * Math.exp(-0.5 * (1.5 - Math.log10(rep)) ** 2);
+  return isolated * voidage ** -chi;
 }
 
 function clampInt(value: number, min: number, max: number) {

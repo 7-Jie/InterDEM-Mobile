@@ -22,11 +22,11 @@
     #top-controls,
     #controls {
       position: fixed;
-      left: 12px;
+      left: var(--panel-left, 12px);
+      top: var(--panel-top, 10px);
     }
 
     #top-controls {
-      top: 10px;
       width: fit-content;
       max-width: calc(100vw - 12px);
       display: inline-flex;
@@ -62,7 +62,7 @@
     }
 
     #controls {
-      top: 114px;
+      --panel-top: 114px;
       z-index: 10;
       max-height: calc(100vh - 90px);
       overflow: auto;
@@ -73,8 +73,8 @@
 
     #panel-toggle {
       position: fixed;
-      top: 120px;
-      left: calc(min(340px, calc(100vw - 24px)) + 18px);
+      top: var(--toggle-top, 120px);
+      left: var(--toggle-left, calc(min(340px, calc(100vw - 24px)) + 18px));
       z-index: 11;
       width: 22px;
       min-height: 52px;
@@ -98,18 +98,39 @@
       line-height: 1;
     }
 
+    .panel-drag-handle {
+      appearance: none;
+      align-self: flex-start;
+      min-width: 28px;
+      min-height: 22px;
+      padding: 0 7px;
+      border: 1px solid rgba(66, 92, 112, 0.9);
+      border-radius: 8px;
+      background: rgba(15, 24, 31, 0.86);
+      color: #8fb4d2;
+      cursor: grab;
+      font-size: 12px;
+      font-weight: 900;
+      line-height: 1;
+      touch-action: none;
+    }
+
+    .panel-drag-handle:active {
+      cursor: grabbing;
+    }
+
     body.panel-hidden #controls {
-      transform: translateX(calc(-100% - 24px));
+      transform: var(--controls-hidden-transform, translateX(calc(-100% - 24px)));
       opacity: 0.2;
       pointer-events: none;
     }
 
     body.panel-hidden #panel-toggle {
-      left: 0;
+      left: var(--toggle-left, 0);
     }
 
     body.top-hidden #top-controls {
-      transform: translateX(var(--top-hide-shift, -240px));
+      transform: var(--top-hidden-transform, translateX(var(--top-hide-shift, -240px)));
       opacity: 1;
     }
 
@@ -439,7 +460,8 @@
     }
 
     input[type='number'],
-    input[type='text'] {
+    input[type='text'],
+    textarea {
       width: 100%;
       border-radius: 8px;
       border: 1px solid #355064;
@@ -448,6 +470,30 @@
       padding: 7px 9px;
       font-size: 12px;
       box-sizing: border-box;
+    }
+
+    textarea {
+      min-height: 132px;
+      resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      line-height: 1.35;
+    }
+
+    .analysis-canvas {
+      width: 100%;
+      height: auto;
+      margin-top: 10px;
+      border: 1px solid rgba(55, 75, 91, 0.75);
+      border-radius: 10px;
+      background: #0c141b;
+      box-sizing: border-box;
+    }
+
+    .ui-file-input {
+      width: 100%;
+      margin-top: 8px;
+      font-size: 12px;
+      color: #d7e6f3;
     }
 
     canvas {
@@ -532,6 +578,7 @@
 </head>
 <body>
   <div id="top-controls">
+    <button class="panel-drag-handle" id="top-drag-handle" type="button" aria-label="Move button panel">::</button>
     <div id="top-controls-main">
       <div id="topbar">
         <button class="btn secondary status-btn" id="btn-device-gravity" aria-live="polite">Tilt Off</button>
@@ -545,7 +592,14 @@
       </div>
 
       <div id="toolbar">
-        <button class="btn" data-tool="gen">Gen</button>
+        <details class="menu-group" id="menu-gen">
+          <summary class="btn" id="btn-gen-summary">Gen</summary>
+          <div class="menu-panel">
+            <button class="btn" data-gen-shape="sphere">Sphere</button>
+            <button class="btn" data-gen-shape="ellipse">Ellipse</button>
+            <button class="btn" data-gen-shape="superellipse">Superellipse</button>
+          </div>
+        </details>
         <details class="menu-group" id="menu-draw">
           <summary class="btn" id="btn-draw-summary">Draw</summary>
           <div class="menu-panel">

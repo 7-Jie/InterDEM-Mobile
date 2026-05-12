@@ -3,7 +3,7 @@ import { CFDVOFSim, type HydraulicBoundaryCondition, type GeometryHydraulicBound
 import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { RemoteSimController } from './remote-sim';
-import { mountUI, type UIDeviceGravityStatus, type UIState } from './ui';
+import { mountUI, type PostVariable, type UIDeviceGravityStatus, type UIState } from './ui';
 
 type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall' | 'del-particle';
 type WallMotionMode = 'idle' | 'running' | 'paused';
@@ -57,6 +57,7 @@ const deviceGravityBtn = document.getElementById('btn-device-gravity') as HTMLBu
 const dragSummaryBtn = document.getElementById('btn-drag-summary') as HTMLButtonElement;
 const drawSummaryBtn = document.getElementById('btn-draw-summary') as HTMLButtonElement;
 const delSummaryBtn = document.getElementById('btn-del-summary') as HTMLButtonElement;
+const genSummaryBtn = document.getElementById('btn-gen-summary') as HTMLButtonElement;
 const playBtn = document.getElementById('btn-play') as HTMLButtonElement;
 const stepBtn = document.getElementById('btn-step') as HTMLButtonElement;
 const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
@@ -66,6 +67,7 @@ const resetWallsBtn = document.getElementById('btn-reset-walls') as HTMLButtonEl
 const resetAllBtn = document.getElementById('btn-reset-all') as HTMLButtonElement;
 const topToggleBtn = document.getElementById('top-toggle') as HTMLButtonElement;
 const topControls = document.getElementById('top-controls') as HTMLDivElement;
+const topDragHandle = document.getElementById('top-drag-handle') as HTMLButtonElement;
 const panelToggleBtn = document.getElementById('panel-toggle') as HTMLButtonElement;
 const uiRoot = document.getElementById('controls') as HTMLDivElement;
 const octx = overlay.getContext('2d')!;
@@ -104,6 +106,7 @@ const sim = new DEMSim(
 
 const uiState: UIState = {
   particleShape: params.particleShape,
+  spawnParticleShape: 'ellipse',
   contactModel: params.contactModel,
   particleDensity: params.particleDensity,
   superellipsePower: params.superellipsePower,
@@ -118,6 +121,10 @@ const uiState: UIState = {
   cfdDrag: 0.55,
   cfdWaterLevel: 0.45,
   cfdSurfaceTension: 25,
+  cfdSolverMode: 'vof-projection',
+  cfdDragLaw: 'di-felice',
+  cfdPressureIterations: 36,
+  cfdCouplingStrength: 1,
   cfdHydraulicType: 'no-slip',
   cfdHydraulicValue: 120,
   cfdHydraulicDirX: 1,
@@ -178,6 +185,10 @@ const uiState: UIState = {
   fill: '#173f14',
   stroke: '#7cff5b',
   strokeW: 1.1,
+  postVariable: 'particle-speed',
+  postPlot: 'timeseries',
+  postWindow: 20,
+  pythonScript: "set_shape('ellipse')\nspawn(25)\nplot('particle-speed')",
 };
 
 const ui = mountUI(uiRoot, uiState, handleUIChange, {
@@ -196,6 +207,14 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
   },
   onApplyHydraulicBoundary: applyHydraulicBoundaryToSelected,
   onClearHydraulicBoundary: clearHydraulicBoundaryFromSelected,
+  onPostRefresh: () => updatePostProcessing(true),
+  onPostClear: clearPostHistory,
+  onPythonRun: runPythonControlScript,
+  onPythonClear: () => {
+    uiState.pythonScript = '';
+    ui.sync();
+  },
+  onExportSnapshot: exportAnalysisSnapshot,
 });
 const renderer = new Renderer(canvas);
 const cfd = new CFDVOFSim();
@@ -218,6 +237,8 @@ let lastFrameTime = performance.now();
 let paused = false;
 let panelHidden = false;
 let topControlsHidden = false;
+let panelHideEdge: Edge = 'left';
+let topHideEdge: Edge = 'left';
 let selectionMode: SelectionMode = 'none';
 let nextWallGroupId = 1;
 const wallMotions = new Map<number, WallMotionConfig>();
@@ -227,6 +248,8 @@ const particleFactories = new Map<number, ParticleFactoryConfig>();
 const particleSinks = new Map<number, ParticleSinkConfig>();
 const hydraulicBoundaries = new Map<number, HydraulicBoundaryConfig>();
 const deviceGravity = createDeviceGravityController();
+const postHistory: Array<{ time: number; variables: Record<PostVariable, number[]> }> = [];
+type Edge = 'left' | 'right' | 'top' | 'bottom';
 
 applyUIToParams();
 syncDeviceGravityUI();
@@ -234,6 +257,8 @@ seedParticles(180);
 setTool('gen');
 syncPanelToggle();
 syncTopControlsToggle();
+makeFloatingPanel(uiRoot, panelToggleBtn, 'controls');
+makeFloatingPanel(topControls, topToggleBtn, 'top');
 
 playBtn.onclick = () => {
   paused = !paused;
@@ -312,6 +337,19 @@ document.addEventListener('click', (event) => {
 for (const button of Array.from(document.querySelectorAll('[data-tool]')) as HTMLButtonElement[]) {
   button.onclick = () => {
     setTool((button.dataset.tool as Tool) || 'gen');
+    const menu = button.closest('details');
+    if (menu instanceof HTMLDetailsElement) menu.open = false;
+  };
+}
+
+for (const button of Array.from(document.querySelectorAll('[data-gen-shape]')) as HTMLButtonElement[]) {
+  button.onclick = () => {
+    const shape = button.dataset.genShape as UIState['particleShape'];
+    uiState.particleShape = shape;
+    uiState.spawnParticleShape = shape;
+    setTool('gen');
+    applyUIToParams();
+    ui.sync();
     const menu = button.closest('details');
     if (menu instanceof HTMLDetailsElement) menu.open = false;
   };
@@ -488,7 +526,8 @@ function applyUIToParams() {
   params.ew = uiState.ew;
   params.g = uiState.g;
   params.damp = uiState.damp;
-  params.dt = uiState.dt;
+  params.dt = clamp(uiState.dt, 0.0001, 0.05);
+  uiState.dt = params.dt;
   params.substeps = Math.max(1, Math.round(uiState.substeps));
   params.rollingDrag = uiState.rollingDrag;
   params.maxSpeed = uiState.maxSpeed;
@@ -513,6 +552,7 @@ function handleUIChange() {
   }
   applyUIToParams();
   syncDeviceGravityUI();
+  syncToolSummaries();
 }
 
 function createSimRunner(): SimRunner {
@@ -818,18 +858,18 @@ function seedParticles(count: number) {
   for (let i = 0; i < count; i++) {
     const x = Math.random() * canvas.width;
     const y = Math.random() * canvas.height * 0.35;
-    addParticle(x, y);
+    addParticle(x, y, uiState.spawnParticleShape);
   }
 }
 
-function addParticle(px: number, py: number) {
+function addParticle(px: number, py: number, shape = uiState.particleShape) {
   const before = sim.n;
   const base = uiState.radius;
   const jitter = uiState.radiusJitter;
-  if (uiState.particleShape === 'sphere') {
+  if (shape === 'sphere') {
     const scale = 1 + (Math.random() * 2 - 1) * jitter;
     const radius = Math.max(3, base * scale);
-    sim.add(px, py, radius, radius, uiState.particleShape, uiState.superellipsePower);
+    sim.add(px, py, radius, radius, shape, uiState.superellipsePower);
     return sim.n > before ? sim.n - 1 : -1;
   }
 
@@ -837,7 +877,7 @@ function addParticle(px: number, py: number) {
   const scaleB = 1 + (Math.random() * 2 - 1) * jitter;
   const aa = Math.max(3, base * scaleA);
   const bb = Math.max(3, base * 0.75 * scaleB);
-  sim.add(px, py, aa, bb, uiState.particleShape, uiState.superellipsePower);
+  sim.add(px, py, aa, bb, shape, uiState.superellipsePower);
   return sim.n > before ? sim.n - 1 : -1;
 }
 
@@ -1004,6 +1044,8 @@ function resize() {
 
   sim.resize(canvas.width, canvas.height);
   updateTopControlsHideOffset();
+  applyFloatingPanelState(uiRoot, panelToggleBtn, panelHideEdge, panelHidden, 'controls');
+  applyFloatingPanelState(topControls, topToggleBtn, topHideEdge, topControlsHidden, 'top');
 }
 
 function particlePickRadius(i: number) {
@@ -1187,6 +1229,7 @@ async function draw(now: number) {
     canSink: selectedWallCanSink(),
   });
   ui.setRemoteComputeStatus(remoteSimRunner.status);
+  updatePostProcessing(false);
 
   if (!paused) {
     accumulator = Math.min(accumulator + frameDt, params.dt * 12);
@@ -1226,6 +1269,10 @@ function cfdSettings() {
     drag: uiState.cfdDrag,
     waterLevel: uiState.cfdWaterLevel,
     surfaceTension: uiState.cfdSurfaceTension,
+    solverMode: uiState.cfdSolverMode,
+    dragLaw: uiState.cfdDragLaw,
+    pressureIterations: uiState.cfdPressureIterations,
+    couplingStrength: uiState.cfdCouplingStrength,
     gravityX: params.gx,
     gravityY: params.gy,
     domainBoundaries: {
@@ -1236,6 +1283,170 @@ function cfdSettings() {
     },
     geometryBoundaries: geometryHydraulicBoundaries(),
   };
+}
+
+function updatePostProcessing(force = false) {
+  if (!force && postHistory.length > 0 && simTime - postHistory[postHistory.length - 1].time < Math.max(params.dt, 0.08)) {
+    return;
+  }
+  const variables = collectPostVariables();
+  postHistory.push({ time: simTime, variables });
+  const oldest = simTime - Math.max(1, uiState.postWindow);
+  while (postHistory.length > 0 && postHistory[0].time < oldest) postHistory.shift();
+  const series = postHistory.map((sample) => {
+    const values = sample.variables[uiState.postVariable].filter(Number.isFinite);
+    if (values.length === 0) return { time: sample.time, mean: 0, min: 0, max: 0 };
+    return {
+      time: sample.time,
+      mean: mean(values),
+      min: Math.min(...values),
+      max: Math.max(...values),
+    };
+  });
+  ui.setPostProcessingData({
+    time: simTime,
+    variable: uiState.postVariable,
+    plot: uiState.postPlot,
+    values: variables[uiState.postVariable],
+    series,
+    ...postVariableLabel(uiState.postVariable),
+  });
+}
+
+function clearPostHistory() {
+  postHistory.length = 0;
+  updatePostProcessing(true);
+}
+
+function collectPostVariables(): Record<PostVariable, number[]> {
+  const speed: number[] = [];
+  const force: number[] = [];
+  const energy: number[] = [];
+  const contactForce: number[] = [];
+  const fluidInteraction: number[] = [];
+  const contactCount: number[] = [];
+  for (let i = 0; i < sim.n; i++) {
+    const vx = sim.vx[i];
+    const vy = sim.vy[i];
+    const v = Math.hypot(vx, vy);
+    const f = Math.hypot(sim.fx[i], sim.fy[i]);
+    speed.push(v);
+    force.push(f);
+    energy.push(0.5 * sim.m[i] * v * v + 0.5 * sim.I[i] * sim.w[i] * sim.w[i]);
+    contactForce.push(f);
+    contactCount.push(sim.contactCount / Math.max(1, sim.n));
+    const sample = cfd.cols > 0 ? cfd.sampleAt(sim.x[i], sim.y[i]) : { alpha: 0, u: 0, v: 0 };
+    fluidInteraction.push(sample.alpha * Math.hypot(sample.u - vx, sample.v - vy));
+  }
+  return {
+    'particle-speed': speed,
+    'particle-force': force,
+    'kinetic-energy': energy,
+    'contact-force': contactForce,
+    'fluid-interaction': fluidInteraction,
+    'contact-count': contactCount,
+  };
+}
+
+function postVariableLabel(variable: PostVariable) {
+  const labels: Record<PostVariable, { label: string; unit: string }> = {
+    'particle-speed': { label: 'Particle velocity magnitude', unit: 'px/s' },
+    'particle-force': { label: 'Particle resultant force', unit: 'model N' },
+    'kinetic-energy': { label: 'Particle kinetic energy', unit: 'model J' },
+    'contact-force': { label: 'Contact force proxy', unit: 'model N' },
+    'fluid-interaction': { label: 'Particle-fluid slip interaction', unit: 'px/s' },
+    'contact-count': { label: 'Mean contact count', unit: 'contacts/particle' },
+  };
+  return labels[variable];
+}
+
+function mean(values: number[]) {
+  if (values.length === 0) return 0;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function runPythonControlScript(script: string) {
+  const lines = script.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/#.*/, '').trim();
+    if (!line) continue;
+    let match = line.match(/^spawn\((\d+)\)$/);
+    if (match) {
+      seedParticles(clamp(parseInt(match[1], 10), 1, 1000));
+      continue;
+    }
+    match = line.match(/^set_dt\(([-+0-9.eE]+)\)$/);
+    if (match) {
+      uiState.dt = clamp(Number(match[1]), 0.0001, 0.05);
+      applyUIToParams();
+      continue;
+    }
+    match = line.match(/^set_shape\(['"]?(sphere|ellipse|superellipse)['"]?\)$/);
+    if (match) {
+      uiState.particleShape = match[1] as UIState['particleShape'];
+      uiState.spawnParticleShape = uiState.particleShape;
+      applyUIToParams();
+      continue;
+    }
+    match = line.match(/^plot\(['"]?([a-z-]+)['"]?\)$/);
+    if (match && isPostVariable(match[1])) {
+      uiState.postVariable = match[1];
+      updatePostProcessing(true);
+      continue;
+    }
+    if (line === 'pause()') {
+      paused = true;
+      syncPlaybackButtons();
+      continue;
+    }
+    if (line === 'run()') {
+      paused = false;
+      syncPlaybackButtons();
+    }
+  }
+  ui.sync();
+  updatePostProcessing(true);
+}
+
+function isPostVariable(value: string): value is PostVariable {
+  return (
+    value === 'particle-speed' ||
+    value === 'particle-force' ||
+    value === 'kinetic-energy' ||
+    value === 'contact-force' ||
+    value === 'fluid-interaction' ||
+    value === 'contact-count'
+  );
+}
+
+function exportAnalysisSnapshot() {
+  const snapshot = {
+    time: simTime,
+    params,
+    ui: uiState,
+    particles: Array.from({ length: sim.n }, (_, i) => ({
+      x: sim.x[i],
+      y: sim.y[i],
+      vx: sim.vx[i],
+      vy: sim.vy[i],
+      fx: sim.fx[i],
+      fy: sim.fy[i],
+      a: sim.a[i],
+      b: sim.b[i],
+      theta: sim.th[i],
+      omega: sim.w[i],
+      mass: sim.m[i],
+      shape: sim.shape[i],
+    })),
+    history: postHistory,
+  };
+  const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `interdem-snapshot-${Date.now()}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function boundaryFromUI(prefix: 'cfdLeft' | 'cfdRight' | 'cfdTop' | 'cfdBottom'): HydraulicBoundaryCondition {
@@ -1655,18 +1866,121 @@ function syncPlaybackButtons() {
 }
 
 function syncPanelToggle() {
+  if (panelHidden) panelHideEdge = nearestEdge(uiRoot.getBoundingClientRect());
   document.body.classList.toggle('panel-hidden', panelHidden);
-  panelToggleBtn.textContent = panelHidden ? '>' : '<';
+  applyFloatingPanelState(uiRoot, panelToggleBtn, panelHideEdge, panelHidden, 'controls');
   panelToggleBtn.setAttribute('aria-expanded', panelHidden ? 'false' : 'true');
   panelToggleBtn.title = panelHidden ? 'Show controls panel' : 'Hide controls panel';
 }
 
 function syncTopControlsToggle() {
-  updateTopControlsHideOffset();
+  if (topControlsHidden) topHideEdge = nearestEdge(topControls.getBoundingClientRect());
   document.body.classList.toggle('top-hidden', topControlsHidden);
-  topToggleBtn.textContent = topControlsHidden ? '>' : '<';
+  applyFloatingPanelState(topControls, topToggleBtn, topHideEdge, topControlsHidden, 'top');
   topToggleBtn.setAttribute('aria-expanded', topControlsHidden ? 'false' : 'true');
   topToggleBtn.title = topControlsHidden ? 'Show top controls' : 'Hide top controls';
+}
+
+function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 'controls' | 'top') {
+  const handle = kind === 'top' ? topDragHandle : (panel.querySelector('.ui-title') as HTMLElement | null);
+  if (!handle) return;
+  handle.classList.add('floating-drag-handle');
+  let pointerId = -1;
+  let startX = 0;
+  let startY = 0;
+  let startLeft = 0;
+  let startTop = 0;
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    pointerId = event.pointerId;
+    const rect = panel.getBoundingClientRect();
+    startX = event.clientX;
+    startY = event.clientY;
+    startLeft = rect.left;
+    startTop = rect.top;
+    if (kind === 'controls') panelHidden = false;
+    else topControlsHidden = false;
+    panel.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+
+  panel.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== pointerId) return;
+    const rect = panel.getBoundingClientRect();
+    const nextLeft = clamp(startLeft + event.clientX - startX, 0, Math.max(0, window.innerWidth - rect.width));
+    const nextTop = clamp(startTop + event.clientY - startY, 0, Math.max(0, window.innerHeight - rect.height));
+    panel.style.left = `${nextLeft}px`;
+    panel.style.top = `${nextTop}px`;
+    applyFloatingPanelState(panel, toggle, nearestEdge(panel.getBoundingClientRect()), false, kind);
+  });
+
+  const stopDrag = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return;
+    pointerId = -1;
+    if (panel.hasPointerCapture(event.pointerId)) panel.releasePointerCapture(event.pointerId);
+    if (kind === 'controls') syncPanelToggle();
+    else syncTopControlsToggle();
+  };
+  panel.addEventListener('pointerup', stopDrag);
+  panel.addEventListener('pointercancel', stopDrag);
+  applyFloatingPanelState(panel, toggle, nearestEdge(panel.getBoundingClientRect()), false, kind);
+}
+
+function nearestEdge(rect: DOMRect): Edge {
+  const distances: Record<Edge, number> = {
+    left: rect.left,
+    right: Math.max(0, window.innerWidth - rect.right),
+    top: rect.top,
+    bottom: Math.max(0, window.innerHeight - rect.bottom),
+  };
+  return (Object.keys(distances) as Edge[]).reduce((best, edge) => (distances[edge] < distances[best] ? edge : best), 'left');
+}
+
+function applyFloatingPanelState(panel: HTMLElement, toggle: HTMLButtonElement, edge: Edge, hidden: boolean, kind: 'controls' | 'top') {
+  const rect = panel.getBoundingClientRect();
+  const arrow = hidden ? arrowForEdge(edge, true) : arrowForEdge(edge, false);
+  toggle.textContent = arrow;
+  if (kind === 'controls') {
+    const visibleOffset = 6;
+    const toggleLeft =
+      edge === 'right'
+        ? window.innerWidth - toggle.offsetWidth
+        : edge === 'left'
+          ? Math.max(0, rect.left + rect.width + visibleOffset)
+          : clamp(rect.left + rect.width + visibleOffset, 0, window.innerWidth - toggle.offsetWidth);
+    const toggleTop =
+      edge === 'bottom'
+        ? window.innerHeight - toggle.offsetHeight
+        : edge === 'top'
+          ? 0
+          : clamp(rect.top + 6, 0, window.innerHeight - toggle.offsetHeight);
+    toggle.style.left = hidden && edge === 'left' ? '0px' : `${toggleLeft}px`;
+    toggle.style.top = `${toggleTop}px`;
+    panel.style.setProperty('--controls-hidden-transform', hiddenTransform(edge, rect));
+  } else {
+    panel.style.setProperty('--top-hidden-transform', hiddenTransform(edge, rect));
+  }
+}
+
+function hiddenTransform(edge: Edge, rect: DOMRect) {
+  if (edge === 'right') return `translateX(${window.innerWidth - rect.left - 24}px)`;
+  if (edge === 'top') return `translateY(${-rect.bottom + 24}px)`;
+  if (edge === 'bottom') return `translateY(${window.innerHeight - rect.top - 24}px)`;
+  return `translateX(${-rect.right + 24}px)`;
+}
+
+function arrowForEdge(edge: Edge, hidden: boolean) {
+  if (!hidden) {
+    if (edge === 'right') return '>';
+    if (edge === 'top') return '^';
+    if (edge === 'bottom') return 'v';
+    return '<';
+  }
+  if (edge === 'right') return '<';
+  if (edge === 'top') return 'v';
+  if (edge === 'bottom') return '^';
+  return '>';
 }
 
 async function toggleFullscreen() {
@@ -1748,6 +2062,9 @@ function toolHint(tool: Tool) {
 }
 
 function syncToolSummaries() {
+  genSummaryBtn.classList.toggle('active', currentTool === 'gen');
+  genSummaryBtn.textContent =
+    uiState.particleShape === 'sphere' ? 'Gen Sphere' : uiState.particleShape === 'ellipse' ? 'Gen Ellipse' : 'Gen Superellipse';
   dragSummaryBtn.classList.toggle('active', currentTool === 'drag-particle' || currentTool === 'drag-wall');
   drawSummaryBtn.classList.toggle(
     'active',
