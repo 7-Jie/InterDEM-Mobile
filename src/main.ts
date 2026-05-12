@@ -3,7 +3,7 @@ import { CFDVOFSim, type HydraulicBoundaryCondition, type GeometryHydraulicBound
 import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { RemoteSimController } from './remote-sim';
-import { mountUI, type PostVariable, type UIDeviceGravityStatus, type UIState } from './ui';
+import { mountUI, type PostVariable, type PythonPreset, type UIDeviceGravityStatus, type UIState } from './ui';
 
 type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall' | 'del-particle';
 type WallMotionMode = 'idle' | 'running' | 'paused';
@@ -64,10 +64,10 @@ const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
 const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement;
 const resetParticlesBtn = document.getElementById('btn-reset-particles') as HTMLButtonElement;
 const resetWallsBtn = document.getElementById('btn-reset-walls') as HTMLButtonElement;
+const resetCfdBtn = document.getElementById('btn-reset-cfd') as HTMLButtonElement;
 const resetAllBtn = document.getElementById('btn-reset-all') as HTMLButtonElement;
 const topToggleBtn = document.getElementById('top-toggle') as HTMLButtonElement;
 const topControls = document.getElementById('top-controls') as HTMLDivElement;
-const topDragHandle = document.getElementById('top-drag-handle') as HTMLButtonElement;
 const panelToggleBtn = document.getElementById('panel-toggle') as HTMLButtonElement;
 const uiRoot = document.getElementById('controls') as HTMLDivElement;
 const octx = overlay.getContext('2d')!;
@@ -188,7 +188,9 @@ const uiState: UIState = {
   postVariable: 'particle-speed',
   postPlot: 'timeseries',
   postWindow: 20,
+  postExpandedView: false,
   pythonScript: "set_shape('ellipse')\nspawn(25)\nplot('particle-speed')",
+  pythonPreset: 'custom',
 };
 
 const ui = mountUI(uiRoot, uiState, handleUIChange, {
@@ -215,6 +217,7 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
     ui.sync();
   },
   onExportSnapshot: exportAnalysisSnapshot,
+  onPythonPreset: loadPythonPreset,
 });
 const renderer = new Renderer(canvas);
 const cfd = new CFDVOFSim();
@@ -228,6 +231,7 @@ let lasty = 0;
 let idx = -1;
 let wallGroupIdx = -1;
 let selectedWallGroupId = -1;
+const selectedWallGroupIds = new Set<number>();
 let penStart: [number, number] | null = null;
 let currentTool: Tool = 'gen';
 let accumulator = 0;
@@ -249,7 +253,7 @@ const particleSinks = new Map<number, ParticleSinkConfig>();
 const hydraulicBoundaries = new Map<number, HydraulicBoundaryConfig>();
 const deviceGravity = createDeviceGravityController();
 const postHistory: Array<{ time: number; variables: Record<PostVariable, number[]> }> = [];
-type Edge = 'left' | 'right' | 'top' | 'bottom';
+type Edge = 'left' | 'right';
 
 applyUIToParams();
 syncDeviceGravityUI();
@@ -291,7 +295,13 @@ resetWallsBtn.onclick = () => {
   particleSinks.clear();
   hydraulicBoundaries.clear();
   selectedWallGroupId = -1;
+  selectedWallGroupIds.clear();
   selectionMode = 'none';
+  closeMenu('menu-reset');
+};
+
+resetCfdBtn.onclick = () => {
+  resetCfdState();
   closeMenu('menu-reset');
 };
 
@@ -305,7 +315,9 @@ resetAllBtn.onclick = () => {
   particleSinks.clear();
   hydraulicBoundaries.clear();
   selectedWallGroupId = -1;
+  selectedWallGroupIds.clear();
   selectionMode = 'none';
+  resetCfdState();
   closeMenu('menu-reset');
 };
 
@@ -391,9 +403,12 @@ canvas.addEventListener('pointerdown', (e) => {
     if (wallIndex >= 0) {
       wallGroupIdx = sim.getWallGroup(wallIndex);
       selectedWallGroupId = wallGroupIdx;
+      selectedWallGroupIds.clear();
+      if (wallGroupIdx >= 0) selectedWallGroupIds.add(wallGroupIdx);
     } else {
       wallGroupIdx = -1;
       selectedWallGroupId = -1;
+      selectedWallGroupIds.clear();
     }
     return;
   }
@@ -416,6 +431,7 @@ canvas.addEventListener('pointerdown', (e) => {
         particleSinks.delete(group);
         syncGhostWallGroups();
         if (selectedWallGroupId === group) selectedWallGroupId = -1;
+        selectedWallGroupIds.delete(group);
       }
     }
     dragging = false;
@@ -957,6 +973,8 @@ function finishPointer(px: number, py: number) {
     sim.addWallWithGroup(penStart[0], penStart[1], px, py, group);
     geometryGroups.set(group, makeLineGeometry(penStart[0], penStart[1], px, py));
     selectedWallGroupId = group;
+    selectedWallGroupIds.clear();
+    selectedWallGroupIds.add(group);
   }
   if (currentTool === 'pen-rect' && penStart) addRect(penStart[0], penStart[1], px, py);
   if (currentTool === 'pen-circle' && penStart) addCircle(penStart[0], penStart[1], px, py);
@@ -987,6 +1005,8 @@ function addRect(x0: number, y0: number, x1: number, y1: number) {
     { x: minx, y: maxy },
   ]));
   selectedWallGroupId = group;
+  selectedWallGroupIds.clear();
+  selectedWallGroupIds.add(group);
 }
 
 function addCircle(cx: number, cy: number, px: number, py: number) {
@@ -1006,6 +1026,8 @@ function addCircle(cx: number, cy: number, px: number, py: number) {
   }
   geometryGroups.set(group, { kind: 'circle', cx, cy, angle: 0, localPoints: [], radius });
   selectedWallGroupId = group;
+  selectedWallGroupIds.clear();
+  selectedWallGroupIds.add(group);
 }
 
 function triPreview(x0: number, y0: number, x1: number, y1: number) {
@@ -1028,6 +1050,8 @@ function addTri(x0: number, y0: number, x1: number, y1: number) {
   sim.addWallWithGroup(vertices[2].x, vertices[2].y, vertices[0].x, vertices[0].y, group);
   geometryGroups.set(group, makePolygonGeometry(vertices));
   selectedWallGroupId = group;
+  selectedWallGroupIds.clear();
+  selectedWallGroupIds.add(group);
 }
 
 function resize() {
@@ -1117,7 +1141,7 @@ function drawOverlay() {
 
   for (let i = 0; i < sim.nWalls; i++) {
     const group = sim.wallGroup[i];
-    const isSelected = group >= 0 && group === selectedWallGroupId;
+    const isSelected = group >= 0 && selectedWallGroupIds.has(group);
     const factory = group >= 0 ? particleFactories.get(group) : undefined;
     const sink = group >= 0 ? particleSinks.get(group) : undefined;
     let stroke = '#8fa7c1';
@@ -1215,7 +1239,7 @@ async function draw(now: number) {
     fps,
     simTime,
     tool: toolLabel(currentTool),
-    selectedWall: selectedWallGroupId >= 0 ? `Group ${selectedWallGroupId}` : 'None',
+    selectedWall: selectedWallGroupIds.size > 1 ? `${selectedWallGroupIds.size} groups` : selectedWallGroupId >= 0 ? `Group ${selectedWallGroupId}` : 'None',
     wallMotion: selectedWallMotionLabel(),
   });
   ui.setWallMotionStatus({
@@ -1227,6 +1251,7 @@ async function draw(now: number) {
     sinkMode: selectedWallSinkMode(),
     canFactory: selectedWallCanFactory(),
     canSink: selectedWallCanSink(),
+    selectedCount: selectedWallGroupIds.size,
   });
   ui.setRemoteComputeStatus(remoteSimRunner.status);
   updatePostProcessing(false);
@@ -1318,6 +1343,21 @@ function clearPostHistory() {
   updatePostProcessing(true);
 }
 
+function resetCfdState() {
+  uiState.cfdEnabled = false;
+  uiState.cfdView = 'vof';
+  uiState.cfdWaterLevel = 0.45;
+  cfd.resize(sim.width, sim.height, uiState.cfdGridSize, uiState.cfdWaterLevel);
+  cfd.u.fill(0);
+  cfd.v.fill(0);
+  cfd.pressure.fill(0);
+  cfd.solid.fill(0);
+  cfd.resetVOF(uiState.cfdWaterLevel);
+  hydraulicBoundaries.clear();
+  ui.sync();
+  updatePostProcessing(true);
+}
+
 function collectPostVariables(): Record<PostVariable, number[]> {
   const speed: number[] = [];
   const force: number[] = [];
@@ -1325,19 +1365,23 @@ function collectPostVariables(): Record<PostVariable, number[]> {
   const contactForce: number[] = [];
   const fluidInteraction: number[] = [];
   const contactCount: number[] = [];
+  let shearForce = 0;
   for (let i = 0; i < sim.n; i++) {
     const vx = sim.vx[i];
     const vy = sim.vy[i];
     const v = Math.hypot(vx, vy);
     const f = Math.hypot(sim.fx[i], sim.fy[i]);
+    const cf = Math.hypot(sim.contactFx[i], sim.contactFy[i]);
+    shearForce += Math.abs(sim.contactFx[i]);
     speed.push(v);
     force.push(f);
     energy.push(0.5 * sim.m[i] * v * v + 0.5 * sim.I[i] * sim.w[i] * sim.w[i]);
-    contactForce.push(f);
+    contactForce.push(cf);
     contactCount.push(sim.contactCount / Math.max(1, sim.n));
     const sample = cfd.cols > 0 ? cfd.sampleAt(sim.x[i], sim.y[i]) : { alpha: 0, u: 0, v: 0 };
     fluidInteraction.push(sample.alpha * Math.hypot(sample.u - vx, sample.v - vy));
   }
+  const shearStress = [shearForce / Math.max(1, sim.width)];
   return {
     'particle-speed': speed,
     'particle-force': force,
@@ -1345,6 +1389,7 @@ function collectPostVariables(): Record<PostVariable, number[]> {
     'contact-force': contactForce,
     'fluid-interaction': fluidInteraction,
     'contact-count': contactCount,
+    'shear-stress': shearStress,
   };
 }
 
@@ -1353,9 +1398,10 @@ function postVariableLabel(variable: PostVariable) {
     'particle-speed': { label: 'Particle velocity magnitude', unit: 'px/s' },
     'particle-force': { label: 'Particle resultant force', unit: 'model N' },
     'kinetic-energy': { label: 'Particle kinetic energy', unit: 'model J' },
-    'contact-force': { label: 'Contact force proxy', unit: 'model N' },
+    'contact-force': { label: 'Contact force magnitude', unit: 'model N' },
     'fluid-interaction': { label: 'Particle-fluid slip interaction', unit: 'px/s' },
     'contact-count': { label: 'Mean contact count', unit: 'contacts/particle' },
+    'shear-stress': { label: 'Bulk shear stress proxy', unit: 'model Pa' },
   };
   return labels[variable];
 }
@@ -1373,6 +1419,14 @@ function runPythonControlScript(script: string) {
     let match = line.match(/^spawn\((\d+)\)$/);
     if (match) {
       seedParticles(clamp(parseInt(match[1], 10), 1, 1000));
+      continue;
+    }
+    if (line === 'setup_shear_test()') {
+      setupShearTestCase();
+      continue;
+    }
+    if (line === 'setup_hopper()') {
+      setupHopperCase();
       continue;
     }
     match = line.match(/^set_dt\(([-+0-9.eE]+)\)$/);
@@ -1394,6 +1448,23 @@ function runPythonControlScript(script: string) {
       updatePostProcessing(true);
       continue;
     }
+    match = line.match(/^set_post\(['"]?([a-z-]+)['"]?\)$/);
+    if (match && isPostVariable(match[1])) {
+      uiState.postVariable = match[1];
+      continue;
+    }
+    match = line.match(/^set_contact\(['"]?(linear|hertz-mindlin)['"]?\)$/);
+    if (match) {
+      uiState.contactModel = match[1] as UIState['contactModel'];
+      applyUIToParams();
+      continue;
+    }
+    match = line.match(/^set_gravity\(([-+0-9.eE]+)\)$/);
+    if (match) {
+      uiState.g = Math.max(0, Number(match[1]));
+      applyUIToParams();
+      continue;
+    }
     if (line === 'pause()') {
       paused = true;
       syncPlaybackButtons();
@@ -1408,6 +1479,93 @@ function runPythonControlScript(script: string) {
   updatePostProcessing(true);
 }
 
+function setupShearTestCase() {
+  sim.clearAll();
+  wallMotions.clear();
+  wallRotations.clear();
+  geometryGroups.clear();
+  selectedWallGroupIds.clear();
+  particleFactories.clear();
+  particleSinks.clear();
+  hydraulicBoundaries.clear();
+  const w = sim.width;
+  const h = sim.height;
+  const left = w * 0.18;
+  const right = w * 0.82;
+  const top = h * 0.28;
+  const bottom = h * 0.72;
+  const bottomGroup = allocWallGroup();
+  sim.addWallWithGroup(left, bottom, right, bottom, bottomGroup);
+  geometryGroups.set(bottomGroup, makeLineGeometry(left, bottom, right, bottom));
+  const topGroup = allocWallGroup();
+  sim.addWallWithGroup(left, top, right, top, topGroup);
+  geometryGroups.set(topGroup, makeLineGeometry(left, top, right, top));
+  const sideGroup = allocWallGroup();
+  sim.addWallWithGroup(left, top, left, bottom, sideGroup);
+  sim.addWallWithGroup(right, top, right, bottom, sideGroup);
+  geometryGroups.set(sideGroup, makePolygonGeometry([{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]));
+  wallMotions.set(topGroup, { vx: 60 * (devicePixelRatio || 1), vy: 0, mode: 'running' });
+  selectedWallGroupId = topGroup;
+  selectedWallGroupIds.add(topGroup);
+  uiState.postVariable = 'shear-stress';
+  uiState.contactModel = 'hertz-mindlin';
+  uiState.g = 0;
+  applyUIToParams();
+}
+
+function setupHopperCase() {
+  sim.clearAll();
+  wallMotions.clear();
+  wallRotations.clear();
+  geometryGroups.clear();
+  selectedWallGroupIds.clear();
+  particleFactories.clear();
+  particleSinks.clear();
+  hydraulicBoundaries.clear();
+  const w = sim.width;
+  const h = sim.height;
+  const group = allocWallGroup();
+  sim.addWallWithGroup(w * 0.18, h * 0.2, w * 0.44, h * 0.78, group);
+  sim.addWallWithGroup(w * 0.82, h * 0.2, w * 0.56, h * 0.78, group);
+  geometryGroups.set(group, makePolygonGeometry([{ x: w * 0.18, y: h * 0.2 }, { x: w * 0.82, y: h * 0.2 }, { x: w * 0.56, y: h * 0.78 }, { x: w * 0.44, y: h * 0.78 }]));
+  selectedWallGroupId = group;
+  selectedWallGroupIds.add(group);
+  uiState.postVariable = 'particle-speed';
+  uiState.g = 1500;
+  applyUIToParams();
+}
+
+function loadPythonPreset(preset: PythonPreset) {
+  uiState.pythonPreset = preset;
+  if (preset === 'shear-test') {
+    uiState.pythonScript = [
+      "# Case 1: simple shear validation",
+      "pause()",
+      "set_shape('sphere')",
+      "set_contact('hertz-mindlin')",
+      "set_dt(0.001)",
+      "set_gravity(0)",
+      "set_post('particle-force')",
+      "setup_shear_test()",
+      "spawn(160)",
+      "plot('shear-stress')",
+    ].join('\n');
+  } else if (preset === 'hopper-discharge') {
+    uiState.pythonScript = [
+      "# Case 2: hopper discharge",
+      "pause()",
+      "set_shape('ellipse')",
+      "set_dt(0.002)",
+      "set_gravity(1500)",
+      "set_post('particle-speed')",
+      "setup_hopper()",
+      "spawn(220)",
+      "plot('particle-speed')",
+    ].join('\n');
+  }
+  ui.sync();
+}
+
 function isPostVariable(value: string): value is PostVariable {
   return (
     value === 'particle-speed' ||
@@ -1415,7 +1573,8 @@ function isPostVariable(value: string): value is PostVariable {
     value === 'kinetic-energy' ||
     value === 'contact-force' ||
     value === 'fluid-interaction' ||
-    value === 'contact-count'
+    value === 'contact-count' ||
+    value === 'shear-stress'
   );
 }
 
@@ -1481,11 +1640,14 @@ async function toggleRemoteCompute() {
 
 function toggleSelectedWallMotion() {
   pruneWallMotionState();
-  if (selectedWallGroupId < 0 || !wallGroupExists(selectedWallGroupId)) return;
+  const groups = selectedGroups();
+  if (groups.length === 0) return;
 
-  const existing = wallMotions.get(selectedWallGroupId);
-  if (existing?.mode === 'running') {
-    existing.mode = 'paused';
+  if (groups.some((group) => wallMotions.get(group)?.mode === 'running')) {
+    for (const group of groups) {
+      const existing = wallMotions.get(group);
+      if (existing?.mode === 'running') existing.mode = 'paused';
+    }
     return;
   }
 
@@ -1494,11 +1656,7 @@ function toggleSelectedWallMotion() {
 
   const nx = uiState.wallMotionDirX / dirLength;
   const ny = uiState.wallMotionDirY / dirLength;
-  wallMotions.set(selectedWallGroupId, {
-    vx: nx * uiState.wallMotionSpeed,
-    vy: ny * uiState.wallMotionSpeed,
-    mode: 'running',
-  });
+  for (const group of groups) wallMotions.set(group, { vx: nx * uiState.wallMotionSpeed, vy: ny * uiState.wallMotionSpeed, mode: 'running' });
 }
 
 function toggleSelectionMode(mode: Exclude<SelectionMode, 'none'>) {
@@ -1513,7 +1671,7 @@ function handleSelectionClick(px: number, py: number) {
 
   if (selectionMode === 'dynamic-wall') {
     selectedWallGroupId = group;
-    selectionMode = 'none';
+    toggleSelectedGroup(group);
     return;
   }
 
@@ -1521,34 +1679,41 @@ function handleSelectionClick(px: number, py: number) {
   if (!geometry || geometry.kind === 'line') return;
 
   selectedWallGroupId = group;
-  selectionMode = 'none';
+  toggleSelectedGroup(group);
 }
 
 function toggleSelectedWallRotation() {
   pruneWallMotionState();
-  if (selectedWallGroupId < 0 || !wallGroupExists(selectedWallGroupId)) return;
+  const groups = selectedGroups();
+  if (groups.length === 0) return;
 
-  const existing = wallRotations.get(selectedWallGroupId);
-  if (existing?.mode === 'running') {
-    existing.mode = 'paused';
+  if (groups.some((group) => wallRotations.get(group)?.mode === 'running')) {
+    for (const group of groups) {
+      const existing = wallRotations.get(group);
+      if (existing?.mode === 'running') existing.mode = 'paused';
+    }
     return;
   }
 
   if (uiState.wallRotationSpeed <= 0) return;
   const sign = uiState.wallRotationDir === 'cw' ? -1 : 1;
-  wallRotations.set(selectedWallGroupId, {
-    omega: sign * (uiState.wallRotationSpeed * Math.PI) / 180,
-    mode: 'running',
-  });
+  for (const group of groups) wallRotations.set(group, { omega: sign * (uiState.wallRotationSpeed * Math.PI) / 180, mode: 'running' });
 }
 
 function toggleSelectedFactory() {
   pruneWallMotionState();
   if (!selectedWallCanFactory()) return;
+  const groups = selectedGroups().filter((group) => {
+    const geometry = getGeometry(group);
+    return !!geometry && geometry.kind !== 'line';
+  });
+  if (groups.length === 0) return;
 
-  const existing = particleFactories.get(selectedWallGroupId);
-  if (existing?.mode === 'running') {
-    existing.mode = 'paused';
+  if (groups.some((group) => particleFactories.get(group)?.mode === 'running')) {
+    for (const group of groups) {
+      const existing = particleFactories.get(group);
+      if (existing?.mode === 'running') existing.mode = 'paused';
+    }
     return;
   }
 
@@ -1557,42 +1722,61 @@ function toggleSelectedFactory() {
 
   const nx = uiState.factoryDirX / dirLength;
   const ny = uiState.factoryDirY / dirLength;
-  particleFactories.set(selectedWallGroupId, {
-    rate: uiState.factoryRate,
-    vx: nx * uiState.factorySpeed,
-    vy: ny * uiState.factorySpeed,
-    carry: existing?.carry ?? 0,
-    mode: 'running',
-  });
+  for (const group of groups) {
+    const existing = particleFactories.get(group);
+    particleFactories.set(group, { rate: uiState.factoryRate, vx: nx * uiState.factorySpeed, vy: ny * uiState.factorySpeed, carry: existing?.carry ?? 0, mode: 'running' });
+  }
   syncGhostWallGroups();
 }
 
 function toggleSelectedSink() {
   pruneWallMotionState();
   if (!selectedWallCanSink()) return;
-  const existing = particleSinks.get(selectedWallGroupId);
-  if (existing?.mode === 'running') {
-    existing.mode = 'paused';
+  const groups = selectedGroups().filter((group) => {
+    const geometry = getGeometry(group);
+    return !!geometry && geometry.kind !== 'line';
+  });
+  if (groups.some((group) => particleSinks.get(group)?.mode === 'running')) {
+    for (const group of groups) {
+      const existing = particleSinks.get(group);
+      if (existing?.mode === 'running') existing.mode = 'paused';
+    }
     return;
   }
-  particleSinks.set(selectedWallGroupId, { mode: 'running' });
+  for (const group of groups) particleSinks.set(group, { mode: 'running' });
   syncGhostWallGroups();
 }
 
 function applyHydraulicBoundaryToSelected() {
-  if (selectedWallGroupId < 0 || !wallGroupExists(selectedWallGroupId)) return;
-  hydraulicBoundaries.set(selectedWallGroupId, {
-    type: uiState.cfdHydraulicType,
-    value: uiState.cfdHydraulicValue,
-    dirX: uiState.cfdHydraulicDirX,
-    dirY: uiState.cfdHydraulicDirY,
-    alpha: uiState.cfdHydraulicAlpha,
-  });
+  for (const group of selectedGroups()) {
+    hydraulicBoundaries.set(group, {
+      type: uiState.cfdHydraulicType,
+      value: uiState.cfdHydraulicValue,
+      dirX: uiState.cfdHydraulicDirX,
+      dirY: uiState.cfdHydraulicDirY,
+      alpha: uiState.cfdHydraulicAlpha,
+    });
+  }
 }
 
 function clearHydraulicBoundaryFromSelected() {
-  if (selectedWallGroupId < 0) return;
-  hydraulicBoundaries.delete(selectedWallGroupId);
+  for (const group of selectedGroups()) hydraulicBoundaries.delete(group);
+}
+
+function toggleSelectedGroup(group: number) {
+  if (selectedWallGroupIds.has(group)) {
+    selectedWallGroupIds.delete(group);
+    if (selectedWallGroupId === group) selectedWallGroupId = selectedWallGroupIds.values().next().value ?? -1;
+  } else {
+    selectedWallGroupIds.add(group);
+    selectedWallGroupId = group;
+  }
+}
+
+function selectedGroups() {
+  const groups = Array.from(selectedWallGroupIds).filter((group) => wallGroupExists(group));
+  if (groups.length === 0 && selectedWallGroupId >= 0 && wallGroupExists(selectedWallGroupId)) groups.push(selectedWallGroupId);
+  return groups;
 }
 
 function advanceWallMotions() {
@@ -1675,8 +1859,11 @@ function pruneWallMotionState() {
     }
   }
   syncGhostWallGroups();
+  for (const group of Array.from(selectedWallGroupIds)) {
+    if (!wallGroupExists(group)) selectedWallGroupIds.delete(group);
+  }
   if (selectedWallGroupId >= 0 && !wallGroupExists(selectedWallGroupId)) {
-    selectedWallGroupId = -1;
+    selectedWallGroupId = selectedWallGroupIds.values().next().value ?? -1;
   }
   if (selectionMode !== 'none' && selectedWallGroupId >= 0 && !wallGroupExists(selectedWallGroupId)) {
     selectionMode = 'none';
@@ -1728,15 +1915,14 @@ function getWallGroupSegments(group: number) {
 }
 
 function selectedWallCanFactory() {
-  if (selectedWallGroupId < 0) return false;
-  const geometry = getGeometry(selectedWallGroupId);
-  return !!geometry && geometry.kind !== 'line';
+  return selectedGroups().some((group) => {
+    const geometry = getGeometry(group);
+    return !!geometry && geometry.kind !== 'line';
+  });
 }
 
 function selectedWallCanSink() {
-  if (selectedWallGroupId < 0) return false;
-  const geometry = getGeometry(selectedWallGroupId);
-  return !!geometry && geometry.kind !== 'line';
+  return selectedWallCanFactory();
 }
 
 function selectedWallLinearMode(): WallMotionMode {
@@ -1825,7 +2011,9 @@ function pointInPolygon(px: number, py: number, points: Array<{ x: number; y: nu
 }
 
 function selectedWallMotionLabel() {
-  if (selectedWallGroupId < 0) return 'No wall selected';
+  const groups = selectedGroups();
+  if (groups.length === 0) return 'No wall selected';
+  if (groups.length > 1) return `${groups.length} wall groups selected`;
   const parts: string[] = [];
   const motion = wallMotions.get(selectedWallGroupId);
   if (motion && motion.mode !== 'idle') {
@@ -1882,18 +2070,19 @@ function syncTopControlsToggle() {
 }
 
 function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 'controls' | 'top') {
-  const handle = kind === 'top' ? topDragHandle : (panel.querySelector('.ui-title') as HTMLElement | null);
-  if (!handle) return;
-  handle.classList.add('floating-drag-handle');
+  const handle = toggle;
   let pointerId = -1;
   let startX = 0;
   let startY = 0;
   let startLeft = 0;
   let startTop = 0;
+  let moved = false;
+  let suppressClick = false;
 
   handle.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
     pointerId = event.pointerId;
+    moved = false;
     const rect = panel.getBoundingClientRect();
     startX = event.clientX;
     startY = event.clientY;
@@ -1901,12 +2090,13 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
     startTop = rect.top;
     if (kind === 'controls') panelHidden = false;
     else topControlsHidden = false;
-    panel.setPointerCapture(event.pointerId);
+    handle.setPointerCapture(event.pointerId);
     event.preventDefault();
   });
 
-  panel.addEventListener('pointermove', (event) => {
+  handle.addEventListener('pointermove', (event) => {
     if (event.pointerId !== pointerId) return;
+    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 3) moved = true;
     const rect = panel.getBoundingClientRect();
     const nextLeft = clamp(startLeft + event.clientX - startX, 0, Math.max(0, window.innerWidth - rect.width));
     const nextTop = clamp(startTop + event.clientY - startY, 0, Math.max(0, window.innerHeight - rect.height));
@@ -1918,23 +2108,32 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
   const stopDrag = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
     pointerId = -1;
-    if (panel.hasPointerCapture(event.pointerId)) panel.releasePointerCapture(event.pointerId);
+    if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
     if (kind === 'controls') syncPanelToggle();
     else syncTopControlsToggle();
+    if (moved) {
+      suppressClick = true;
+      event.preventDefault();
+      event.stopPropagation();
+    }
   };
-  panel.addEventListener('pointerup', stopDrag);
-  panel.addEventListener('pointercancel', stopDrag);
+  handle.addEventListener(
+    'click',
+    (event) => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  handle.addEventListener('pointerup', stopDrag);
+  handle.addEventListener('pointercancel', stopDrag);
   applyFloatingPanelState(panel, toggle, nearestEdge(panel.getBoundingClientRect()), false, kind);
 }
 
 function nearestEdge(rect: DOMRect): Edge {
-  const distances: Record<Edge, number> = {
-    left: rect.left,
-    right: Math.max(0, window.innerWidth - rect.right),
-    top: rect.top,
-    bottom: Math.max(0, window.innerHeight - rect.bottom),
-  };
-  return (Object.keys(distances) as Edge[]).reduce((best, edge) => (distances[edge] < distances[best] ? edge : best), 'left');
+  return rect.left + rect.width * 0.5 > window.innerWidth * 0.5 ? 'right' : 'left';
 }
 
 function applyFloatingPanelState(panel: HTMLElement, toggle: HTMLButtonElement, edge: Edge, hidden: boolean, kind: 'controls' | 'top') {
@@ -1946,40 +2145,28 @@ function applyFloatingPanelState(panel: HTMLElement, toggle: HTMLButtonElement, 
     const toggleLeft =
       edge === 'right'
         ? window.innerWidth - toggle.offsetWidth
-        : edge === 'left'
-          ? Math.max(0, rect.left + rect.width + visibleOffset)
-          : clamp(rect.left + rect.width + visibleOffset, 0, window.innerWidth - toggle.offsetWidth);
-    const toggleTop =
-      edge === 'bottom'
-        ? window.innerHeight - toggle.offsetHeight
-        : edge === 'top'
-          ? 0
-          : clamp(rect.top + 6, 0, window.innerHeight - toggle.offsetHeight);
+        : Math.max(0, rect.left + rect.width + visibleOffset);
+    const toggleTop = clamp(rect.top + 6, 0, window.innerHeight - toggle.offsetHeight);
     toggle.style.left = hidden && edge === 'left' ? '0px' : `${toggleLeft}px`;
     toggle.style.top = `${toggleTop}px`;
-    panel.style.setProperty('--controls-hidden-transform', hiddenTransform(edge, rect));
+    panel.style.setProperty('--controls-hidden-transform', hiddenTransform(edge, rect, kind, toggle.offsetWidth || 24));
   } else {
-    panel.style.setProperty('--top-hidden-transform', hiddenTransform(edge, rect));
+    panel.style.setProperty('--top-hidden-transform', hiddenTransform(edge, rect, kind, toggle.offsetWidth || 24));
   }
 }
 
-function hiddenTransform(edge: Edge, rect: DOMRect) {
-  if (edge === 'right') return `translateX(${window.innerWidth - rect.left - 24}px)`;
-  if (edge === 'top') return `translateY(${-rect.bottom + 24}px)`;
-  if (edge === 'bottom') return `translateY(${window.innerHeight - rect.top - 24}px)`;
-  return `translateX(${-rect.right + 24}px)`;
+function hiddenTransform(edge: Edge, rect: DOMRect, kind: 'controls' | 'top', toggleWidth: number) {
+  const remaining = kind === 'top' ? Math.max(24, toggleWidth + 4) : -8;
+  if (edge === 'right') return `translateX(${window.innerWidth - rect.left - remaining}px)`;
+  return `translateX(${-rect.right + remaining}px)`;
 }
 
 function arrowForEdge(edge: Edge, hidden: boolean) {
   if (!hidden) {
     if (edge === 'right') return '>';
-    if (edge === 'top') return '^';
-    if (edge === 'bottom') return 'v';
     return '<';
   }
   if (edge === 'right') return '<';
-  if (edge === 'top') return 'v';
-  if (edge === 'bottom') return '^';
   return '>';
 }
 

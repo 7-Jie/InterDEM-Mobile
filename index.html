@@ -98,30 +98,9 @@
       line-height: 1;
     }
 
-    .panel-drag-handle {
-      appearance: none;
-      align-self: flex-start;
-      min-width: 28px;
-      min-height: 22px;
-      padding: 0 7px;
-      border: 1px solid rgba(66, 92, 112, 0.9);
-      border-radius: 8px;
-      background: rgba(15, 24, 31, 0.86);
-      color: #8fb4d2;
-      cursor: grab;
-      font-size: 12px;
-      font-weight: 900;
-      line-height: 1;
-      touch-action: none;
-    }
-
-    .panel-drag-handle:active {
-      cursor: grabbing;
-    }
-
     body.panel-hidden #controls {
       transform: var(--controls-hidden-transform, translateX(calc(-100% - 24px)));
-      opacity: 0.2;
+      opacity: 0;
       pointer-events: none;
     }
 
@@ -132,6 +111,17 @@
     body.top-hidden #top-controls {
       transform: var(--top-hidden-transform, translateX(var(--top-hide-shift, -240px)));
       opacity: 1;
+    }
+
+    #panel-toggle,
+    #top-toggle {
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #panel-toggle:active,
+    #top-toggle:active {
+      cursor: grabbing;
     }
 
     .btn {
@@ -229,10 +219,47 @@
     }
 
     .ui-title {
-      font-size: 14px;
-      font-weight: 800;
+      display: flex;
+      gap: 6px;
+      align-items: center;
       margin-bottom: 10px;
-      letter-spacing: 0.02em;
+      overflow-x: auto;
+    }
+
+    .ui-tab {
+      appearance: none;
+      border: 1px solid rgba(55, 75, 91, 0.85);
+      border-radius: 8px;
+      background: rgba(15, 24, 31, 0.72);
+      color: #bed7eb;
+      padding: 7px 9px;
+      font-size: 11px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .ui-tab.active {
+      background: #2f7ef7;
+      border-color: #87b3ff;
+      color: #ffffff;
+    }
+
+    .ui-layer[hidden] {
+      display: none;
+    }
+
+    .ui-boundary-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .ui-boundary-card {
+      border: 1px solid rgba(55, 75, 91, 0.72);
+      border-radius: 8px;
+      padding: 8px;
+      background: rgba(12, 20, 27, 0.42);
     }
 
     .ui-section {
@@ -489,6 +516,16 @@
       box-sizing: border-box;
     }
 
+    .analysis-canvas.expanded {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      width: min(52vw, 760px);
+      height: auto;
+      z-index: 8;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.35);
+    }
+
     .ui-file-input {
       width: 100%;
       margin-top: 8px;
@@ -578,7 +615,6 @@
 </head>
 <body>
   <div id="top-controls">
-    <button class="panel-drag-handle" id="top-drag-handle" type="button" aria-label="Move button panel">::</button>
     <div id="top-controls-main">
       <div id="topbar">
         <button class="btn secondary status-btn" id="btn-device-gravity" aria-live="polite">Tilt Off</button>
@@ -621,6 +657,7 @@
           <div class="menu-panel">
             <button class="btn secondary" id="btn-reset-particles">Particles</button>
             <button class="btn secondary" id="btn-reset-walls">Walls</button>
+            <button class="btn secondary" id="btn-reset-cfd">CFD</button>
             <button class="btn secondary" id="btn-reset-all">All</button>
           </div>
         </details>

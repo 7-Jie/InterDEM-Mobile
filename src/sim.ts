@@ -102,6 +102,8 @@ export class DEMSim {
   m: Float32Array;
   fx: Float32Array;
   fy: Float32Array;
+  contactFx: Float32Array;
+  contactFy: Float32Array;
   T: Float32Array;
 
   n = 0;
@@ -141,6 +143,8 @@ export class DEMSim {
     this.m = mk(maxN);
     this.fx = mk(maxN);
     this.fy = mk(maxN);
+    this.contactFx = mk(maxN);
+    this.contactFy = mk(maxN);
     this.T = mk(maxN);
 
     this.grid = makeGrid(width, height, p.cell, maxN);
@@ -231,6 +235,8 @@ export class DEMSim {
       this.m[idx] = this.m[last];
       this.fx[idx] = this.fx[last];
       this.fy[idx] = this.fy[last];
+      this.contactFx[idx] = this.contactFx[last];
+      this.contactFy[idx] = this.contactFy[last];
       this.T[idx] = this.T[last];
     }
     this.n--;
@@ -355,7 +361,7 @@ export class DEMSim {
   }
 
   step() {
-    const { n, x, y, vx, vy, ax, ay, th, w, fx, fy, T, m, I } = this;
+    const { n, x, y, vx, vy, ax, ay, th, w, fx, fy, contactFx, contactFy, T, m, I } = this;
     if (n === 0) {
       this.contactCount = 0;
       return;
@@ -379,6 +385,8 @@ export class DEMSim {
     for (let s = 0; s < substeps; s++) {
       fx.fill(0, 0, n);
       fy.fill(0, 0, n);
+      contactFx.fill(0, 0, n);
+      contactFy.fill(0, 0, n);
       T.fill(0, 0, n);
 
       for (let i = 0; i < n; i++) {
@@ -442,6 +450,10 @@ export class DEMSim {
         fy[i] -= Fy;
         fx[j] += Fx;
         fy[j] += Fy;
+        contactFx[i] -= Fx;
+        contactFy[i] -= Fy;
+        contactFx[j] += Fx;
+        contactFy[j] += Fy;
 
         T[i] += this.cross2(rix, riy, -Fx, -Fy);
         T[j] += this.cross2(rjx, rjy, Fx, Fy);
@@ -514,6 +526,8 @@ export class DEMSim {
           const Fy = Fn * contact.ny + tangential.force * contact.ty;
           fx[i] += Fx;
           fy[i] += Fy;
+          contactFx[i] += Fx;
+          contactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
         }
       }
@@ -581,6 +595,8 @@ export class DEMSim {
           const Fy = Fn * contact.ny + tangential.force * contact.ty;
           fx[i] += Fx;
           fy[i] += Fy;
+          contactFx[i] += Fx;
+          contactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
         }
       }

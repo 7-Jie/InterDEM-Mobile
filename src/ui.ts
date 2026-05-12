@@ -87,7 +87,9 @@ export interface UIState {
   postVariable: PostVariable;
   postPlot: PostPlotMode;
   postWindow: number;
+  postExpandedView: boolean;
   pythonScript: string;
+  pythonPreset: PythonPreset;
 }
 
 export type PostVariable =
@@ -96,8 +98,10 @@ export type PostVariable =
   | 'kinetic-energy'
   | 'contact-force'
   | 'fluid-interaction'
-  | 'contact-count';
+  | 'contact-count'
+  | 'shear-stress';
 export type PostPlotMode = 'timeseries' | 'distribution';
+export type PythonPreset = 'custom' | 'shear-test' | 'hopper-discharge';
 
 export interface UIPostProcessingData {
   time: number;
@@ -132,6 +136,7 @@ export interface UIWallMotionStatus {
   sinkMode: MotionMode;
   canFactory: boolean;
   canSink: boolean;
+  selectedCount: number;
 }
 
 export interface UIActions {
@@ -151,6 +156,7 @@ export interface UIActions {
   onPythonRun(script: string): void;
   onPythonClear(): void;
   onExportSnapshot(): void;
+  onPythonPreset(preset: PythonPreset): void;
 }
 
 export interface UIDeviceGravityStatus {
@@ -194,6 +200,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     sinkMode: 'idle',
     canFactory: false,
     canSink: false,
+    selectedCount: 0,
   };
   let deviceGravityStatus: UIDeviceGravityStatus = {
     supported: false,
@@ -216,11 +223,18 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   const title = document.createElement('div');
   title.className = 'ui-title';
-  title.textContent = 'DEM Controls';
   panel.appendChild(title);
 
+  const demLayer = makeLayer('dem', 'DEM Controls');
+  const cfdLayer = makeLayer('cfd', 'CFD Controls');
+  const postLayer = makeLayer('post', 'Post Processing');
+  panel.appendChild(demLayer.body);
+  panel.appendChild(cfdLayer.body);
+  panel.appendChild(postLayer.body);
+  setActiveLayer('dem');
+
   const statsSection = makeSection('Status');
-  panel.appendChild(statsSection.wrap);
+  demLayer.body.appendChild(statsSection.wrap);
   const statsGrid = document.createElement('div');
   statsGrid.className = 'ui-stats-grid';
   statsSection.body.appendChild(statsGrid);
@@ -237,14 +251,14 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeStat(statsGrid, 'Wall motion', 'wallMotion');
 
   const steppingSection = makeSection('Stepping');
-  panel.appendChild(steppingSection.wrap);
+  demLayer.body.appendChild(steppingSection.wrap);
   mkRangeWithNumber(steppingSection.body, 'dt', 0.0001, 0.05, 0.0001, 'dt', formatMilliseconds);
   mkRange(steppingSection.body, 'Substeps', 1, 12, 1, 'substeps', formatInteger);
   mkRange(steppingSection.body, 'Cell size', 16, 96, 1, 'cell', formatInteger);
   mkRange(steppingSection.body, 'Max speed', 200, 4000, 50, 'maxSpeed', formatInteger);
 
   const generatorSection = makeSection('Generator / Spawn');
-  panel.appendChild(generatorSection.wrap);
+  demLayer.body.appendChild(generatorSection.wrap);
   mkSelect(generatorSection.body, 'Gen particle shape', 'particleShape', [
     { label: 'Sphere', value: 'sphere' },
     { label: 'Ellipse', value: 'ellipse' },
@@ -262,7 +276,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(generatorSection.body, 'Radius jitter', 0, 0.9, 0.01, 'radiusJitter', formatFixed2);
 
   const remoteSection = makeSection('Remote Compute');
-  panel.appendChild(remoteSection.wrap);
+  demLayer.body.appendChild(remoteSection.wrap);
   mkText(remoteSection.body, 'Remote address', 'remoteComputeUrl', 'blank = this app server');
   const remoteActionRow = document.createElement('div');
   remoteActionRow.className = 'ui-actions';
@@ -277,7 +291,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   remoteSection.body.appendChild(remoteNote);
 
   const contactSection = makeSection('Contact Model');
-  panel.appendChild(contactSection.wrap);
+  demLayer.body.appendChild(contactSection.wrap);
   mkSelect(contactSection.body, 'Model', 'contactModel', [
     { label: 'Linear spring', value: 'linear' },
     { label: 'Hertz-Mindlin', value: 'hertz-mindlin' },
@@ -295,7 +309,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(contactSection.body, 'Wall radius', 0, 12, 0.5, 'wallRadius', formatFixed1);
 
   const cfdSection = makeSection('CFD-DEM / VOF');
-  panel.appendChild(cfdSection.wrap);
+  cfdLayer.body.appendChild(cfdSection.wrap);
   mkCheck(cfdSection.body, 'Enable unresolved CFD-DEM', 'cfdEnabled');
   mkSelect(cfdSection.body, 'Fluid view', 'cfdView', [
     { label: 'None', value: 'none' },
@@ -326,7 +340,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(cfdSection.body, 'Pressure iterations', 4, 96, 1, 'cfdPressureIterations', formatInteger);
   mkRange(cfdSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
   mkRange(cfdSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
-  makeSubheading(cfdSection.body, 'Selected Geometry Boundary');
+  makeSubheading(cfdSection.body, 'Selected Geometry Boundaries');
   mkSelect(cfdSection.body, 'Geometry BC', 'cfdHydraulicType', hydraulicOptions());
   mkRange(cfdSection.body, 'BC value', -1000, 1000, 10, 'cfdHydraulicValue', formatInteger);
   mkRange(cfdSection.body, 'BC direction X', -1, 1, 0.05, 'cfdHydraulicDirX', formatFixed2);
@@ -338,23 +352,26 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   const applyHydraulicBtn = document.createElement('button');
   applyHydraulicBtn.type = 'button';
   applyHydraulicBtn.className = 'btn secondary';
-  applyHydraulicBtn.textContent = 'Apply to Selected Geometry';
+  applyHydraulicBtn.textContent = 'Apply to Selected Walls';
   applyHydraulicBtn.addEventListener('click', () => actions.onApplyHydraulicBoundary());
   hydraulicActionRow.appendChild(applyHydraulicBtn);
   const clearHydraulicBtn = document.createElement('button');
   clearHydraulicBtn.type = 'button';
   clearHydraulicBtn.className = 'btn secondary';
-  clearHydraulicBtn.textContent = 'Clear Geometry BC';
+  clearHydraulicBtn.textContent = 'Clear Selected BC';
   clearHydraulicBtn.addEventListener('click', () => actions.onClearHydraulicBoundary());
   hydraulicActionRow.appendChild(clearHydraulicBtn);
   makeSubheading(cfdSection.body, 'Window Boundaries');
-  mkBoundaryControls('Left', 'cfdLeft', cfdSection.body);
-  mkBoundaryControls('Right', 'cfdRight', cfdSection.body);
-  mkBoundaryControls('Top', 'cfdTop', cfdSection.body);
-  mkBoundaryControls('Bottom', 'cfdBottom', cfdSection.body);
+  const boundaryTabs = document.createElement('div');
+  boundaryTabs.className = 'ui-boundary-grid';
+  cfdSection.body.appendChild(boundaryTabs);
+  mkBoundaryControls('Left', 'cfdLeft', boundaryTabs);
+  mkBoundaryControls('Right', 'cfdRight', boundaryTabs);
+  mkBoundaryControls('Top', 'cfdTop', boundaryTabs);
+  mkBoundaryControls('Bottom', 'cfdBottom', boundaryTabs);
 
   const environmentSection = makeSection('Environment');
-  panel.appendChild(environmentSection.wrap);
+  demLayer.body.appendChild(environmentSection.wrap);
   mkRangeWithNumber(environmentSection.body, 'g', 0, 2000, 10, 'g', formatInteger);
   mkSelect(environmentSection.body, 'Gravity source', 'gravityControlMode', [
     { label: 'Manual', value: 'manual' },
@@ -383,7 +400,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   environmentSection.body.appendChild(deviceGravityNote);
 
   const wallMotionSection = makeSection('Wall Motion');
-  panel.appendChild(wallMotionSection.wrap);
+  demLayer.body.appendChild(wallMotionSection.wrap);
   makeSubheading(wallMotionSection.body, 'Wall Kinematics');
   mkRangeWithNumber(wallMotionSection.body, 'Move speed', 0, 2000, 5, 'wallMotionSpeed', formatInteger);
   mkVectorEditor(wallMotionSection.body, {
@@ -466,7 +483,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   sinkActionRow.appendChild(sinkBtn);
 
   const postSection = makeSection('Post Processing');
-  panel.appendChild(postSection.wrap);
+  postLayer.body.appendChild(postSection.wrap);
   mkSelect(postSection.body, 'Variable', 'postVariable', [
     { label: 'Particle velocity', value: 'particle-speed' },
     { label: 'Particle force', value: 'particle-force' },
@@ -474,12 +491,14 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Contact force', value: 'contact-force' },
     { label: 'Particle-fluid interaction', value: 'fluid-interaction' },
     { label: 'Contact count', value: 'contact-count' },
+    { label: 'Shear stress', value: 'shear-stress' },
   ]);
   mkSelect(postSection.body, 'Plot', 'postPlot', [
     { label: 'Time series', value: 'timeseries' },
     { label: 'Distribution', value: 'distribution' },
   ]);
   mkRangeWithNumber(postSection.body, 'History window', 1, 60, 1, 'postWindow', formatSeconds);
+  mkCheck(postSection.body, 'Show plot on right side', 'postExpandedView');
   postCanvas = document.createElement('canvas');
   postCanvas.className = 'analysis-canvas';
   postCanvas.width = 560;
@@ -505,7 +524,12 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   postSection.body.appendChild(postNote);
 
   const pythonSection = makeSection('Python Interface');
-  panel.appendChild(pythonSection.wrap);
+  postLayer.body.appendChild(pythonSection.wrap);
+  mkSelect(pythonSection.body, 'Preset', 'pythonPreset', [
+    { label: 'Custom script', value: 'custom' },
+    { label: 'Case 1: shear test', value: 'shear-test' },
+    { label: 'Case 2: hopper discharge', value: 'hopper-discharge' },
+  ]);
   mkTextArea(
     pythonSection.body,
     'Script',
@@ -532,6 +556,12 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   pythonRunBtn.textContent = 'Run Script';
   pythonRunBtn.addEventListener('click', () => actions.onPythonRun(state.pythonScript));
   pythonActionRow.appendChild(pythonRunBtn);
+  const presetRunBtn = document.createElement('button');
+  presetRunBtn.type = 'button';
+  presetRunBtn.className = 'btn secondary';
+  presetRunBtn.textContent = 'Load Preset';
+  presetRunBtn.addEventListener('click', () => actions.onPythonPreset(state.pythonPreset));
+  pythonActionRow.appendChild(presetRunBtn);
   const pythonClearBtn = document.createElement('button');
   pythonClearBtn.type = 'button';
   pythonClearBtn.className = 'btn secondary';
@@ -550,25 +580,26 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   pythonSection.body.appendChild(pythonNote);
 
   const renderSection = makeSection('Rendering');
-  panel.appendChild(renderSection.wrap);
+  demLayer.body.appendChild(renderSection.wrap);
   mkCheck(renderSection.body, 'Filled', 'filled');
   mkColor(renderSection.body, 'Fill', 'fill');
   mkColor(renderSection.body, 'Stroke', 'stroke');
   mkRange(renderSection.body, 'Stroke width', 0.0, 5.0, 0.1, 'strokeW', formatFixed1);
 
   const syncActionButtons = () => {
-    const hasSelection = wallMotionStatus.selectedGroup >= 0;
+    const hasSelection = wallMotionStatus.selectedGroup >= 0 || wallMotionStatus.selectedCount > 0;
     moveBtn.disabled = !hasSelection;
     rotateBtn.disabled = !hasSelection;
     factoryBtn.disabled = !hasSelection || !wallMotionStatus.canFactory;
     sinkBtn.disabled = !hasSelection || !wallMotionStatus.canSink;
 
+    const selectionSuffix = wallMotionStatus.selectedCount > 1 ? ` (${wallMotionStatus.selectedCount})` : '';
     selectWallBtn.textContent =
-      wallMotionStatus.selectionMode === 'dynamic-wall' ? 'Click Wall...' : 'Select Dynamic Wall';
+      wallMotionStatus.selectionMode === 'dynamic-wall' ? 'Click Walls...' : `Select Walls${selectionSuffix}`;
     selectFactoryBtn.textContent =
-      wallMotionStatus.selectionMode === 'factory' ? 'Click Geometry...' : 'Select Factory';
+      wallMotionStatus.selectionMode === 'factory' ? 'Click Geometry...' : `Select Factory${selectionSuffix}`;
     selectSinkBtn.textContent =
-      wallMotionStatus.selectionMode === 'sink' ? 'Click Geometry...' : 'Select Sink';
+      wallMotionStatus.selectionMode === 'sink' ? 'Click Geometry...' : `Select Sink${selectionSuffix}`;
 
     moveBtn.textContent =
       !hasSelection || wallMotionStatus.linearMode === 'idle'
@@ -667,6 +698,31 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   function updateStat(key: keyof UIStats, text: string) {
     statEls.get(key)!.textContent = text;
+  }
+
+  function makeLayer(id: 'dem' | 'cfd' | 'post', label: string) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-tab';
+    button.textContent = label;
+    button.addEventListener('click', () => setActiveLayer(id));
+    title.appendChild(button);
+
+    const body = document.createElement('div');
+    body.className = 'ui-layer';
+    body.dataset.layer = id;
+    return { button, body };
+  }
+
+  function setActiveLayer(id: 'dem' | 'cfd' | 'post') {
+    for (const tab of Array.from(title.querySelectorAll('.ui-tab')) as HTMLButtonElement[]) {
+      const index = Array.from(title.children).indexOf(tab);
+      const active = (index === 0 && id === 'dem') || (index === 1 && id === 'cfd') || (index === 2 && id === 'post');
+      tab.classList.toggle('active', active);
+    }
+    for (const layer of Array.from(panel.querySelectorAll('.ui-layer')) as HTMLDivElement[]) {
+      layer.hidden = layer.dataset.layer !== id;
+    }
   }
 
   function makeStat(parent: HTMLElement, label: string, key: keyof UIStats) {
@@ -1185,16 +1241,20 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   }
 
   function mkBoundaryControls(label: string, prefix: 'cfdLeft' | 'cfdRight' | 'cfdTop' | 'cfdBottom', parent: HTMLElement) {
-    makeSubheading(parent, label);
-    mkSelect(parent, `${label} type`, `${prefix}Type`, hydraulicOptions());
-    mkRange(parent, `${label} value`, -1000, 1000, 10, `${prefix}Value`, formatInteger);
-    mkRange(parent, `${label} direction X`, -1, 1, 0.05, `${prefix}DirX`, formatFixed2);
-    mkRange(parent, `${label} direction Y`, -1, 1, 0.05, `${prefix}DirY`, formatFixed2);
-    mkRange(parent, `${label} liquid`, 0, 1, 0.01, `${prefix}Alpha`, formatFixed2);
+    const card = document.createElement('div');
+    card.className = 'ui-boundary-card';
+    parent.appendChild(card);
+    makeSubheading(card, label);
+    mkSelect(card, 'Type', `${prefix}Type`, hydraulicOptions());
+    mkRange(card, 'Value', -1000, 1000, 10, `${prefix}Value`, formatInteger);
+    mkRange(card, 'Dir X', -1, 1, 0.05, `${prefix}DirX`, formatFixed2);
+    mkRange(card, 'Dir Y', -1, 1, 0.05, `${prefix}DirY`, formatFixed2);
+    mkRange(card, 'Liquid', 0, 1, 0.01, `${prefix}Alpha`, formatFixed2);
   }
 
   function drawPostProcessing(data: UIPostProcessingData) {
     if (!postCanvas) return;
+    postCanvas.classList.toggle('expanded', state.postExpandedView);
     const ctx = postCanvas.getContext('2d');
     if (!ctx) return;
     const w = postCanvas.width;
@@ -1377,9 +1437,10 @@ type SelectKey =
   | 'wallRotationDir'
   | 'gravityControlMode'
   | 'postVariable'
-  | 'postPlot';
+  | 'postPlot'
+  | 'pythonPreset';
 type SelectValue = UIState[SelectKey];
-type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdBuoyancy';
+type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdBuoyancy' | 'postExpandedView';
 type ColorKey = 'fill' | 'stroke';
 type TextKey = 'remoteComputeUrl';
 type TextAreaKey = 'pythonScript';
