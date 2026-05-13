@@ -46,19 +46,26 @@ interface ParticleSinkConfig {
 }
 
 type HydraulicBoundaryConfig = HydraulicBoundaryCondition;
+type RectLike = Pick<DOMRect, 'left' | 'right' | 'top' | 'width' | 'height'>;
 type PresetScenario =
   | {
       kind: 'shear';
       startTime: number;
-      stage: 'compact' | 'settle' | 'shear';
+      stage: 'grow' | 'compact' | 'settle' | 'shear';
       box: { left: number; right: number; top: number; bottom: number };
       topGroup: number;
       leftGroup: number;
       rightGroup: number;
+      gravity: number;
+      growTime: number;
       compactSpeed: number;
       compactTime: number;
       settleTime: number;
       shearSpeed: number;
+      initialA: Float32Array;
+      initialB: Float32Array;
+      targetA: Float32Array;
+      targetB: Float32Array;
     }
   | {
       kind: 'hopper';
@@ -67,13 +74,16 @@ type PresetScenario =
       outletGroup: number;
       fillRegion: Array<{ x: number; y: number }>;
       openTime: number;
+      particleClearance: number;
     };
 
 interface ShearPresetOptions {
   particles: number;
   radius: number;
+  initialRadius: number;
   gravity: number;
   dt: number;
+  growTime: number;
   compactSpeed: number;
   compactTime: number;
   settleTime: number;
@@ -945,11 +955,12 @@ function seedParticles(count: number) {
 function seedScenarioParticles(count: number) {
   if (presetScenario?.kind === 'shear') {
     const box = presetScenario.box;
-    fillParticlesInBox(box.left, box.top, box.right, box.bottom, count, 'ellipse', 1.45);
+    fillParticlesInBox(box.left, box.top, box.right, box.bottom, count, 'ellipse', 1.28);
     return;
   }
   if (presetScenario?.kind === 'hopper') {
-    fillParticlesInPolygon(presetScenario.fillRegion, count, 'sphere', 1.45);
+    fillParticlesInPolygon(presetScenario.fillRegion, count, 'sphere', 1.8);
+    removeParticlesOutsidePolygon(presetScenario.fillRegion, presetScenario.particleClearance);
     return;
   }
   seedParticles(count);
@@ -1535,6 +1546,8 @@ function collectPostVariables(): Record<PostVariable, number[]> {
     'contact-force': contactForce,
     'fluid-interaction': fluidInteraction,
     'contact-count': contactCount,
+    'particle-count': [sim.n],
+    'total-contacts': [sim.contactCount],
     'shear-stress': shearStress,
   };
 }
@@ -1547,6 +1560,8 @@ function postVariableLabel(variable: PostVariable) {
     'contact-force': { label: 'Contact force magnitude', unit: 'model N' },
     'fluid-interaction': { label: 'Particle-fluid slip interaction', unit: 'px/s' },
     'contact-count': { label: 'Mean contact count', unit: 'contacts/particle' },
+    'particle-count': { label: 'Particle number', unit: 'particles' },
+    'total-contacts': { label: 'Total contacts', unit: 'contacts' },
     'shear-stress': { label: 'Bulk shear stress proxy', unit: 'model Pa' },
   };
   return labels[variable];
@@ -1654,8 +1669,10 @@ function shearOptionsFromArgs(args: Map<string, string>): Partial<ShearPresetOpt
   return {
     particles: Math.round(numberArg(args, 'particles', NaN, 1, 10000)),
     radius: numberArg(args, 'radius', NaN, 3, 32),
+    initialRadius: numberArg(args, 'initial_radius', NaN, 2, 32),
     gravity: numberArg(args, 'gravity', NaN, 0, 3000),
     dt: numberArg(args, 'dt', NaN, 0.0001, 0.05),
+    growTime: numberArg(args, 'grow_time', NaN, 0, 20),
     compactSpeed: numberArg(args, 'compact_speed', NaN, 0, 200),
     compactTime: numberArg(args, 'compact_time', NaN, 0, 20),
     settleTime: numberArg(args, 'settle_time', NaN, 0, 20),
@@ -1716,16 +1733,19 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const right = w * finiteOr(options.chamberRight, 0.82);
   const top = h * finiteOr(options.chamberTop, 0.10);
   const bottom = h * finiteOr(options.chamberBottom, 0.84);
-  const radius = finiteOr(options.radius, 7);
+  const targetRadius = finiteOr(options.radius, 7);
+  const initialRadius = Math.min(targetRadius, finiteOr(options.initialRadius, targetRadius * 0.68));
+  const growTime = finiteOr(options.growTime, 2.0);
+  const gravity = finiteOr(options.gravity, 900);
   const compactSpeed = finiteOr(options.compactSpeed, 20) * (devicePixelRatio || 1);
   const shearSpeed = finiteOr(options.shearSpeed, 48) * (devicePixelRatio || 1);
   const compactTime = finiteOr(options.compactTime, 2.2);
   const settleTime = finiteOr(options.settleTime, 1.8);
-  const particleCount = Math.round(finiteOr(options.particles, 5000));
+  const particleCount = Math.round(finiteOr(options.particles, 5600));
   uiState.particleShape = 'ellipse';
   uiState.spawnParticleShape = 'ellipse';
-  uiState.radius = radius;
-  uiState.radiusJitter = 0.03;
+  uiState.radius = initialRadius;
+  uiState.radiusJitter = 0.02;
   uiState.dt = finiteOr(options.dt, 0.002);
   uiState.wallRotationPivotX = left;
   uiState.wallRotationPivotY = bottom;
@@ -1741,12 +1761,12 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const rightGroup = allocWallGroup();
   sim.addWallWithGroup(right, top, right, bottom, rightGroup);
   geometryGroups.set(rightGroup, makeLineGeometry(right, top, right, bottom));
-  wallMotions.set(topGroup, { vx: 0, vy: compactSpeed, mode: 'running' });
+  wallMotions.set(topGroup, { vx: 0, vy: 0, mode: 'paused' });
   selectedWallGroupId = topGroup;
   selectedWallGroupIds.add(topGroup);
   uiState.postVariable = 'shear-stress';
   uiState.contactModel = 'hertz-mindlin';
-  uiState.g = finiteOr(options.gravity, 900);
+  uiState.g = 0;
   uiState.gravityDirX = 0;
   uiState.gravityDirY = 1;
   uiState.damp = 0.85;
@@ -1754,19 +1774,35 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   uiState.kt = 8e5;
   uiState.knw = 1.2e6;
   uiState.ktw = 8e5;
-  fillParticlesInBox(left, top, right, bottom, particleCount, 'ellipse', finiteOr(options.marginScale, 1.28));
+  fillParticlesInBox(left, top, right, bottom, particleCount, 'ellipse', finiteOr(options.marginScale, 1.08));
+  const initialA = sim.a.slice(0, sim.n);
+  const initialB = sim.b.slice(0, sim.n);
+  const scale = targetRadius / Math.max(1e-6, initialRadius);
+  const targetA = new Float32Array(initialA.length);
+  const targetB = new Float32Array(initialB.length);
+  for (let i = 0; i < initialA.length; i++) {
+    targetA[i] = initialA[i] * scale;
+    targetB[i] = initialB[i] * scale;
+  }
+  uiState.radius = targetRadius;
   presetScenario = {
     kind: 'shear',
     startTime: simTime,
-    stage: 'compact',
+    stage: 'grow',
     box: { left, right, top, bottom },
     topGroup,
     leftGroup,
     rightGroup,
+    gravity,
+    growTime,
     compactSpeed,
     compactTime,
     settleTime,
     shearSpeed,
+    initialA,
+    initialB,
+    targetA,
+    targetB,
   };
   applyUIToParams();
   alignShearSideWalls(presetScenario);
@@ -1833,7 +1869,9 @@ function setupHopperCase(options: Partial<HopperPresetOptions> = {}) {
   particleSinks.set(sinkGroup, { mode: 'running' });
   syncGhostWallGroups();
   const fillRegion = [topLeft, topRight, rightLower, outletRight, outletLeft, leftLower];
-  fillParticlesInPolygon(fillRegion, Math.round(finiteOr(options.particles, 1800)), 'sphere', finiteOr(options.marginScale, 1.8), outletY - radius * 2.4);
+  const initialFillRegion = [topLeft, topRight, rightLower, leftLower];
+  const hopperClearance = radius * Math.max(1.05, finiteOr(options.marginScale, 1.8));
+  fillParticlesInPolygon(initialFillRegion, Math.round(finiteOr(options.particles, 1800)), 'sphere', finiteOr(options.marginScale, 1.8), rightLower.y - radius * 1.6);
   selectedWallGroupId = hopperGroup;
   selectedWallGroupIds.add(hopperGroup);
   uiState.postVariable = 'particle-speed';
@@ -1841,7 +1879,7 @@ function setupHopperCase(options: Partial<HopperPresetOptions> = {}) {
   uiState.gravityDirX = 0;
   uiState.gravityDirY = 1;
   uiState.damp = 0.55;
-  presetScenario = { kind: 'hopper', startTime: simTime, opened: false, outletGroup, fillRegion, openTime: finiteOr(options.settleTime, 5.5) };
+  presetScenario = { kind: 'hopper', startTime: simTime, opened: false, outletGroup, fillRegion, openTime: finiteOr(options.settleTime, 5.5), particleClearance: hopperClearance };
   applyUIToParams();
 }
 
@@ -1850,12 +1888,12 @@ function loadPythonPreset(preset: PythonPreset) {
   if (preset === 'shear-test') {
     uiState.pythonScript = [
       "# Case 1: simple shear validation",
-      "# Stage order follows common DEM practice: gravity deposition, top-wall compaction, stabilization, then constant-velocity shear.",
+      "# Stage order follows common DEM practice: no-gravity particle growth, gravity top-wall compaction, stabilization, then constant-velocity shear.",
       "set_shape('ellipse')",
       "set_contact('hertz-mindlin')",
       "set_contact_params(kn=1200000, kt=800000, knw=1200000, ktw=800000, mu=0.55, muw=0.35, damping=0.85, rolling_drag=0.12)",
       "set_post('shear-stress')",
-      "setup_shear_test(particles=5000, radius=7, gravity=900, dt=0.002, compact_speed=20, compact_time=2.2, settle_time=1.8, shear_speed=48, chamber_left=0.18, chamber_right=0.82, chamber_top=0.10, chamber_bottom=0.84, margin_scale=1.28)",
+      "setup_shear_test(particles=5600, initial_radius=4.8, radius=7, grow_time=2.0, gravity=900, dt=0.002, compact_speed=20, compact_time=2.2, settle_time=1.8, shear_speed=48, chamber_left=0.18, chamber_right=0.82, chamber_top=0.10, chamber_bottom=0.84, margin_scale=1.04)",
       "plot('shear-stress')",
       "run()",
     ].join('\n');
@@ -1883,6 +1921,8 @@ function isPostVariable(value: string): value is PostVariable {
     value === 'contact-force' ||
     value === 'fluid-interaction' ||
     value === 'contact-count' ||
+    value === 'particle-count' ||
+    value === 'total-contacts' ||
     value === 'shear-stress'
   );
 }
@@ -2113,10 +2153,19 @@ function advancePresetScenario() {
   if (!presetScenario) return;
   const elapsed = simTime - presetScenario.startTime;
   if (presetScenario.kind === 'shear') {
-    if (presetScenario.stage === 'compact' && elapsed >= presetScenario.compactTime) {
+    if (presetScenario.stage === 'grow') {
+      const progress = presetScenario.growTime <= 1e-9 ? 1 : clamp(elapsed / presetScenario.growTime, 0, 1);
+      applyShearParticleGrowth(presetScenario, progress);
+      if (progress >= 1) {
+        presetScenario.stage = 'compact';
+        uiState.g = presetScenario.gravity;
+        applyUIToParams();
+        wallMotions.set(presetScenario.topGroup, { vx: 0, vy: presetScenario.compactSpeed, mode: 'running' });
+      }
+    } else if (presetScenario.stage === 'compact' && elapsed >= presetScenario.growTime + presetScenario.compactTime) {
       presetScenario.stage = 'settle';
       wallMotions.set(presetScenario.topGroup, { vx: 0, vy: 0, mode: 'paused' });
-    } else if (presetScenario.stage === 'settle' && elapsed >= presetScenario.compactTime + presetScenario.settleTime) {
+    } else if (presetScenario.stage === 'settle' && elapsed >= presetScenario.growTime + presetScenario.compactTime + presetScenario.settleTime) {
       presetScenario.stage = 'shear';
       wallMotions.set(presetScenario.topGroup, { vx: presetScenario.shearSpeed, vy: 0, mode: 'running' });
     }
@@ -2128,6 +2177,16 @@ function advancePresetScenario() {
     removeWallGroup(presetScenario.outletGroup);
     presetScenario.opened = true;
   }
+}
+
+function applyShearParticleGrowth(scenario: Extract<PresetScenario, { kind: 'shear' }>, progress: number) {
+  const eased = progress * progress * (3 - 2 * progress);
+  const count = Math.min(sim.n, scenario.initialA.length);
+  for (let i = 0; i < count; i++) {
+    sim.a[i] = scenario.initialA[i] + (scenario.targetA[i] - scenario.initialA[i]) * eased;
+    sim.b[i] = scenario.initialB[i] + (scenario.targetB[i] - scenario.initialB[i]) * eased;
+  }
+  sim.setParticleDensity(params.particleDensity);
 }
 
 function alignShearSideWalls(scenario: Extract<PresetScenario, { kind: 'shear' }>) {
@@ -2402,6 +2461,12 @@ function pointInPolygonWithMargin(px: number, py: number, points: Array<{ x: num
   return true;
 }
 
+function removeParticlesOutsidePolygon(points: Array<{ x: number; y: number }>, margin: number) {
+  for (let i = sim.n - 1; i >= 0; i--) {
+    if (!pointInPolygonWithMargin(sim.x[i], sim.y[i], points, margin)) sim.removeParticleAt(i);
+  }
+}
+
 function selectedWallMotionLabel() {
   const groups = selectedGroups();
   if (groups.length === 0) return 'No wall selected';
@@ -2449,6 +2514,7 @@ function syncPanelToggle() {
   if (panelHidden) panelHideEdge = nearestEdge(uiRoot.getBoundingClientRect());
   document.body.classList.toggle('panel-hidden', panelHidden);
   applyFloatingPanelState(uiRoot, panelToggleBtn, panelHideEdge, panelHidden, 'controls');
+  if (!panelHidden) window.setTimeout(() => applyFloatingPanelState(uiRoot, panelToggleBtn, panelHideEdge, false, 'controls'), 190);
   panelToggleBtn.setAttribute('aria-expanded', panelHidden ? 'false' : 'true');
   panelToggleBtn.title = panelHidden ? 'Show controls panel' : 'Hide controls panel';
 }
@@ -2481,7 +2547,7 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
     }
     panel.style.transition = 'none';
     toggle.style.transition = 'none';
-    const rect = panel.getBoundingClientRect();
+    const rect = panelLayoutRect(panel);
     startX = event.clientX;
     startY = event.clientY;
     startLeft = rect.left;
@@ -2528,12 +2594,12 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
   applyFloatingPanelState(panel, toggle, nearestEdge(panel.getBoundingClientRect()), false, kind);
 }
 
-function nearestEdge(rect: DOMRect): Edge {
+function nearestEdge(rect: RectLike): Edge {
   return rect.left + rect.width * 0.5 > window.innerWidth * 0.5 ? 'right' : 'left';
 }
 
 function applyFloatingPanelState(panel: HTMLElement, toggle: HTMLButtonElement, edge: Edge, hidden: boolean, kind: 'controls' | 'top') {
-  const rect = panel.getBoundingClientRect();
+  const rect = kind === 'controls' ? panelLayoutRect(panel) : panel.getBoundingClientRect();
   const arrow = hidden ? arrowForEdge(edge, true) : arrowForEdge(edge, false);
   toggle.textContent = arrow;
   if (kind === 'controls') {
@@ -2553,7 +2619,15 @@ function applyFloatingPanelState(panel: HTMLElement, toggle: HTMLButtonElement, 
   }
 }
 
-function hiddenTransform(edge: Edge, rect: DOMRect, kind: 'controls' | 'top', toggleWidth: number) {
+function panelLayoutRect(panel: HTMLElement): RectLike {
+  const left = panel.offsetLeft;
+  const top = panel.offsetTop;
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
+  return { left, top, width, height, right: left + width };
+}
+
+function hiddenTransform(edge: Edge, rect: RectLike, kind: 'controls' | 'top', toggleWidth: number) {
   const remaining = kind === 'top' ? Math.max(24, toggleWidth + 4) : -8;
   if (edge === 'right') return `translateX(${window.innerWidth - rect.left - remaining}px)`;
   return `translateX(${-rect.right + remaining}px)`;

@@ -105,6 +105,8 @@ export type PostVariable =
   | 'contact-force'
   | 'fluid-interaction'
   | 'contact-count'
+  | 'particle-count'
+  | 'total-contacts'
   | 'shear-stress';
 export type PostPlotMode = 'timeseries' | 'distribution';
 export type PythonPreset = 'custom' | 'shear-test' | 'hopper-discharge';
@@ -521,6 +523,8 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Contact force', value: 'contact-force' },
     { label: 'Particle-fluid interaction', value: 'fluid-interaction' },
     { label: 'Contact count', value: 'contact-count' },
+    { label: 'Particle number', value: 'particle-count' },
+    { label: 'Total contacts', value: 'total-contacts' },
     { label: 'Shear stress', value: 'shear-stress' },
   ]);
   mkSelect(postSection.body, 'Plot', 'postPlot', [
@@ -1424,6 +1428,8 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       { label: 'Contact force', value: 'contact-force' },
       { label: 'Particle-fluid interaction', value: 'fluid-interaction' },
       { label: 'Contact count', value: 'contact-count' },
+      { label: 'Particle number', value: 'particle-count' },
+      { label: 'Total contacts', value: 'total-contacts' },
       { label: 'Shear stress', value: 'shear-stress' },
     ]);
     mkSelect(controls, 'Plot', 'postPlot', [
