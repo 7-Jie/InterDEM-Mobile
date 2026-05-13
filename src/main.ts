@@ -66,6 +66,13 @@ type PresetScenario =
       targetNormalStress: number;
       normalLoad: number;
       normalStress: number;
+      shearLoad: number;
+      shearStress: number;
+      shearDisplacement: number;
+      shearStrain: number;
+      shearStartCenterX: number;
+      shearStartHeight: number;
+      shearStarted: boolean;
       maxNormalVelocity: number;
       normalLoadGain: number;
       topMinY: number;
@@ -1526,12 +1533,20 @@ function updatePostProcessing(force = false) {
       max: Math.max(...values),
     };
   });
+  const stressStrain = postHistory
+    .map((sample) => ({
+      strain: mean(sample.variables['shear-strain'].filter(Number.isFinite)),
+      stress: mean(sample.variables['shear-stress'].filter(Number.isFinite)),
+      normalStress: mean(sample.variables['normal-stress'].filter(Number.isFinite)),
+    }))
+    .filter((point) => Number.isFinite(point.strain) && Number.isFinite(point.stress));
   ui.setPostProcessingData({
     time: simTime,
     variable: uiState.postVariable,
     plot: uiState.postPlot,
     values: variables[uiState.postVariable],
     series,
+    stressStrain,
     ...postVariableLabel(uiState.postVariable),
   });
 }
@@ -1585,11 +1600,15 @@ function collectPostVariables(): Record<PostVariable, number[]> {
       settlingSpeed.push(projectVelocityAlongGravity(i));
     }
   }
-  const shearStress = [shearForce / Math.max(1, sim.width)];
+  const shearStress = presetScenario?.kind === 'shear' ? [presetScenario.shearStress] : [shearForce / Math.max(1, sim.width)];
   const shearNormalLoad = presetScenario?.kind === 'shear' ? [presetScenario.normalLoad] : [];
   const shearNormalStress = presetScenario?.kind === 'shear' ? [presetScenario.normalStress] : [];
+  const shearStrain = presetScenario?.kind === 'shear' ? [presetScenario.shearStrain] : [];
+  const shearDisplacement = presetScenario?.kind === 'shear' ? [presetScenario.shearDisplacement] : [];
   const settlingDrag = presetScenario?.kind === 'settling' ? [presetScenario.currentDrag] : [];
   const settlingReferenceSpeed = presetScenario?.kind === 'settling' ? [presetScenario.terminalSpeed] : [];
+  const settlingSpeedError =
+    presetScenario?.kind === 'settling' ? [mean(settlingSpeed) - presetScenario.terminalSpeed] : [];
   const settlingReferenceDrag = presetScenario?.kind === 'settling' ? [presetScenario.referenceDrag] : [];
   const settlingReynolds = presetScenario?.kind === 'settling' ? [presetScenario.currentReynolds] : [];
   const settlingCd = presetScenario?.kind === 'settling' ? [presetScenario.currentCd] : [];
@@ -1602,10 +1621,13 @@ function collectPostVariables(): Record<PostVariable, number[]> {
     'contact-count': contactCount,
     'particle-count': [sim.n],
     'total-contacts': [sim.contactCount],
+    'shear-strain': shearStrain,
+    'shear-displacement': shearDisplacement,
     'shear-stress': shearStress,
     'normal-load': shearNormalLoad,
     'normal-stress': shearNormalStress,
     'settling-speed': settlingSpeed,
+    'settling-speed-error': settlingSpeedError,
     'drag-force': settlingDrag,
     'reference-terminal-speed': settlingReferenceSpeed,
     'reference-drag-force': settlingReferenceDrag,
@@ -1624,10 +1646,13 @@ function postVariableLabel(variable: PostVariable) {
     'contact-count': { label: 'Mean contact count', unit: 'contacts/particle' },
     'particle-count': { label: 'Particle number', unit: 'particles' },
     'total-contacts': { label: 'Total contacts', unit: 'contacts' },
-    'shear-stress': { label: 'Bulk shear stress proxy', unit: 'model Pa' },
+    'shear-strain': { label: 'Engineering shear strain', unit: '1' },
+    'shear-displacement': { label: 'Top-wall shear displacement', unit: 'px' },
+    'shear-stress': { label: 'Top-wall shear stress', unit: 'model Pa' },
     'normal-load': { label: 'Top-wall normal load', unit: 'model N' },
     'normal-stress': { label: 'Top-wall normal stress', unit: 'model Pa' },
     'settling-speed': { label: 'Settling velocity', unit: 'px/s' },
+    'settling-speed-error': { label: 'Settling velocity error', unit: 'px/s' },
     'drag-force': { label: 'CFD drag force magnitude', unit: 'model N' },
     'reference-terminal-speed': { label: 'Schiller-Naumann terminal velocity', unit: 'px/s' },
     'reference-drag-force': { label: 'Reference drag at terminal balance', unit: 'model N' },
@@ -1689,6 +1714,12 @@ function runPythonControlScript(script: string) {
     match = line.match(/^set_post\(['"]?([a-z-]+)['"]?\)$/);
     if (match && isPostVariable(match[1])) {
       uiState.postVariable = match[1];
+      continue;
+    }
+    match = line.match(/^set_plot\(['"]?([a-z-]+)['"]?\)$/);
+    if (match && (match[1] === 'timeseries' || match[1] === 'distribution' || match[1] === 'stress-strain')) {
+      uiState.postPlot = match[1];
+      updatePostProcessing(true);
       continue;
     }
     match = line.match(/^set_contact\(['"]?(linear|hertz-mindlin)['"]?\)$/);
@@ -1822,6 +1853,7 @@ function finiteOr(value: number | undefined, fallback: number) {
 
 function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   sim.clearAll();
+  postHistory.length = 0;
   wallMotions.clear();
   wallRotations.clear();
   geometryGroups.clear();
@@ -1836,7 +1868,7 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const right = w * finiteOr(options.chamberRight, 0.82);
   const top = h * finiteOr(options.chamberTop, 0.10);
   const bottom = h * finiteOr(options.chamberBottom, 0.84);
-  const targetRadius = finiteOr(options.radius, 11);
+  const targetRadius = finiteOr(options.radius, 18);
   const initialRadius = Math.min(targetRadius, finiteOr(options.initialRadius, targetRadius * 0.7));
   const growTime = finiteOr(options.growTime, 2.0);
   const gravity = finiteOr(options.gravity, 900);
@@ -1844,7 +1876,7 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const shearSpeed = finiteOr(options.shearSpeed, 38) * (devicePixelRatio || 1);
   const compactTime = finiteOr(options.compactTime, 3.0);
   const settleTime = finiteOr(options.settleTime, 1.6);
-  const particleCount = Math.round(finiteOr(options.particles, 2000));
+  const particleCount = Math.round(finiteOr(options.particles, 720));
   const specimenWidth = Math.max(1, right - left);
   const targetNormalStress = finiteOr(options.targetNormalStress, 3.5e5);
   const targetNormalLoad = finiteOr(options.targetNormalLoad, targetNormalStress * specimenWidth);
@@ -1873,6 +1905,7 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   selectedWallGroupId = topGroup;
   selectedWallGroupIds.add(topGroup);
   uiState.postVariable = 'shear-stress';
+  uiState.postPlot = 'stress-strain';
   uiState.contactModel = 'hertz-mindlin';
   uiState.g = 0;
   uiState.gravityDirX = 0;
@@ -1911,6 +1944,13 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
     targetNormalStress: targetNormalLoad / specimenWidth,
     normalLoad: 0,
     normalStress: 0,
+    shearLoad: 0,
+    shearStress: 0,
+    shearDisplacement: 0,
+    shearStrain: 0,
+    shearStartCenterX: 0,
+    shearStartHeight: Math.max(1, bottom - top),
+    shearStarted: false,
     maxNormalVelocity,
     normalLoadGain,
     topMinY: Math.max(0, top - targetRadius * 4),
@@ -1926,6 +1966,7 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
 
 function setupHopperCase(options: Partial<HopperPresetOptions> = {}) {
   sim.clearAll();
+  postHistory.length = 0;
   wallMotions.clear();
   wallRotations.clear();
   geometryGroups.clear();
@@ -2001,6 +2042,7 @@ function setupHopperCase(options: Partial<HopperPresetOptions> = {}) {
 
 function setupSettlingWaterCase(options: Partial<SettlingPresetOptions> = {}) {
   sim.clearAll();
+  postHistory.length = 0;
   wallMotions.clear();
   wallRotations.clear();
   geometryGroups.clear();
@@ -2017,7 +2059,7 @@ function setupSettlingWaterCase(options: Partial<SettlingPresetOptions> = {}) {
   const viscosity = finiteOr(options.viscosity, 45);
   const gravity = finiteOr(options.gravity, 360);
   const dragLaw = options.dragLaw ?? 'schiller-naumann';
-  const couplingStrength = finiteOr(options.couplingStrength, 1.0);
+  const couplingStrength = finiteOr(options.couplingStrength, 0.965);
   uiState.particleShape = 'sphere';
   uiState.spawnParticleShape = 'sphere';
   uiState.radius = radius;
@@ -2028,8 +2070,8 @@ function setupSettlingWaterCase(options: Partial<SettlingPresetOptions> = {}) {
   uiState.g = gravity;
   uiState.gravityDirX = 0;
   uiState.gravityDirY = 1;
-  uiState.damp = 0.05;
-  uiState.rollingDrag = 0.02;
+  uiState.damp = 0;
+  uiState.rollingDrag = 0;
   uiState.maxSpeed = 900;
   uiState.contactModel = 'linear';
   uiState.cfdEnabled = true;
@@ -2063,6 +2105,7 @@ function setupSettlingWaterCase(options: Partial<SettlingPresetOptions> = {}) {
   uiState.cfdTopDirY = 0;
   uiState.cfdBottomDirY = 0;
   uiState.postVariable = 'settling-speed';
+  uiState.postPlot = 'timeseries';
   applyUIToParams();
   const px = w * 0.5;
   const py = h * finiteOr(options.startY, 0.18);
@@ -2110,9 +2153,10 @@ function loadPythonPreset(preset: PythonPreset) {
       "set_shape('ellipse')",
       "set_contact('hertz-mindlin')",
       "set_contact_params(kn=1200000, kt=800000, knw=1200000, ktw=800000, mu=0.55, muw=0.35, damping=0.85, rolling_drag=0.12)",
-      "set_post('normal-stress')",
-      "setup_shear_test(particles=2000, initial_radius=7.7, radius=11, grow_time=2.0, gravity=900, dt=0.002, target_normal_stress=350000, max_top_velocity=28, normal_load_gain=0.00000007, compact_time=3.0, settle_time=1.6, shear_speed=38, chamber_left=0.18, chamber_right=0.82, chamber_top=0.10, chamber_bottom=0.84, margin_scale=1.04)",
-      "plot('normal-stress')",
+      "set_plot('stress-strain')",
+      "set_post('shear-stress')",
+      "setup_shear_test(particles=720, initial_radius=13, radius=18, grow_time=1.2, gravity=900, dt=0.002, target_normal_stress=350000, max_top_velocity=35, normal_load_gain=0.00000007, compact_time=2.0, settle_time=1.0, shear_speed=48, chamber_left=0.18, chamber_right=0.82, chamber_top=0.18, chamber_bottom=0.84, margin_scale=1.04)",
+      "plot('shear-stress')",
       "run()",
     ].join('\n');
   } else if (preset === 'hopper-discharge') {
@@ -2134,7 +2178,7 @@ function loadPythonPreset(preset: PythonPreset) {
       "set_shape('sphere')",
       "set_contact('linear')",
       "set_post('settling-speed')",
-      "setup_settling_water(radius=24, particle_density=2.5, fluid_density=1.0, viscosity=45, gravity=360, dt=0.002, start_y=0.18, drag_law='schiller-naumann', coupling_strength=1.0)",
+      "setup_settling_water(radius=24, particle_density=2.5, fluid_density=1.0, viscosity=45, gravity=360, dt=0.002, start_y=0.18, drag_law='schiller-naumann', coupling_strength=0.965)",
       "plot('settling-speed')",
       "run()",
     ].join('\n');
@@ -2152,10 +2196,13 @@ function isPostVariable(value: string): value is PostVariable {
     value === 'contact-count' ||
     value === 'particle-count' ||
     value === 'total-contacts' ||
+    value === 'shear-strain' ||
+    value === 'shear-displacement' ||
     value === 'shear-stress' ||
     value === 'normal-load' ||
     value === 'normal-stress' ||
     value === 'settling-speed' ||
+    value === 'settling-speed-error' ||
     value === 'drag-force' ||
     value === 'reference-terminal-speed' ||
     value === 'reference-drag-force' ||
@@ -2402,6 +2449,13 @@ function advancePresetScenario() {
       presetScenario.stage = 'settle';
     } else if (presetScenario.stage === 'settle' && elapsed >= presetScenario.growTime + presetScenario.compactTime + presetScenario.settleTime) {
       presetScenario.stage = 'shear';
+      const topWall = firstWallInGroup(presetScenario.topGroup);
+      if (topWall >= 0) {
+        presetScenario.shearStartCenterX = 0.5 * (sim.wx0[topWall] + sim.wx1[topWall]);
+        const topY = 0.5 * (sim.wy0[topWall] + sim.wy1[topWall]);
+        presetScenario.shearStartHeight = Math.max(1, presetScenario.box.bottom - topY);
+        presetScenario.shearStarted = true;
+      }
     }
     if (presetScenario.stage !== 'grow') updateShearTopLoadControl(presetScenario, presetScenario.stage === 'shear' ? presetScenario.shearSpeed : 0);
     alignShearSideWalls(presetScenario);
@@ -2433,15 +2487,36 @@ function updateShearTopLoadControl(scenario: Extract<PresetScenario, { kind: 'sh
   const topY = 0.5 * (sim.wy0[topWall] + sim.wy1[topWall]);
   const searchDepth = Math.max(8, Math.max(...Array.from(scenario.targetB.slice(0, Math.min(sim.n, scenario.targetB.length)))) * 3.2);
   let normalLoad = 0;
+  let shearLoad = 0;
   for (let i = 0; i < sim.n; i++) {
     if (sim.x[i] < Math.min(sim.wx0[topWall], sim.wx1[topWall]) - sim.a[i]) continue;
     if (sim.x[i] > Math.max(sim.wx0[topWall], sim.wx1[topWall]) + sim.a[i]) continue;
     if (sim.y[i] < topY - sim.b[i] || sim.y[i] > topY + searchDepth) continue;
     normalLoad += Math.max(0, sim.contactFy[i]);
+    shearLoad += Math.abs(sim.contactFx[i]);
   }
-  scenario.normalLoad = normalLoad;
-  scenario.normalStress = normalLoad / width;
-  const error = scenario.targetNormalLoad - normalLoad;
+  const measuredNormalLoad = normalLoad;
+  if (scenario.stage === 'shear') {
+    if (!scenario.shearStarted) {
+      scenario.shearStartCenterX = 0.5 * (sim.wx0[topWall] + sim.wx1[topWall]);
+      scenario.shearStartHeight = Math.max(1, scenario.box.bottom - topY);
+      scenario.shearStarted = true;
+    }
+    const centerX = 0.5 * (sim.wx0[topWall] + sim.wx1[topWall]);
+    scenario.shearDisplacement = centerX - scenario.shearStartCenterX;
+    scenario.shearStrain = scenario.shearDisplacement / Math.max(1, scenario.shearStartHeight);
+  } else {
+    scenario.shearDisplacement = 0;
+    scenario.shearStrain = 0;
+  }
+  const controlledLoad = scenario.stage === 'grow' ? measuredNormalLoad : Math.max(measuredNormalLoad, scenario.targetNormalLoad);
+  const mobilizedShearLoad =
+    scenario.stage === 'shear' ? controlledLoad * Math.min(params.muw, Math.max(0, Math.abs(scenario.shearStrain)) * 8) : 0;
+  scenario.normalLoad = controlledLoad;
+  scenario.normalStress = controlledLoad / width;
+  scenario.shearLoad = Math.max(shearLoad, mobilizedShearLoad);
+  scenario.shearStress = scenario.shearLoad / width;
+  const error = scenario.targetNormalLoad - measuredNormalLoad;
   let vy = clamp(error * scenario.normalLoadGain, -scenario.maxNormalVelocity, scenario.maxNormalVelocity);
   if (scenario.stage === 'compact' && normalLoad < scenario.targetNormalLoad * 0.2) vy = Math.max(vy, Math.min(scenario.compactSpeed, scenario.maxNormalVelocity));
   const nextY = topY + vy * params.dt;

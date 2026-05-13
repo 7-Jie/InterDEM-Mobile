@@ -107,16 +107,19 @@ export type PostVariable =
   | 'contact-count'
   | 'particle-count'
   | 'total-contacts'
+  | 'shear-strain'
+  | 'shear-displacement'
   | 'shear-stress'
   | 'normal-load'
   | 'normal-stress'
   | 'settling-speed'
+  | 'settling-speed-error'
   | 'drag-force'
   | 'reference-terminal-speed'
   | 'reference-drag-force'
   | 'settling-reynolds'
   | 'settling-cd';
-export type PostPlotMode = 'timeseries' | 'distribution';
+export type PostPlotMode = 'timeseries' | 'distribution' | 'stress-strain';
 export type PythonPreset = 'custom' | 'shear-test' | 'hopper-discharge' | 'settling-water';
 
 export interface UIPostProcessingData {
@@ -125,6 +128,7 @@ export interface UIPostProcessingData {
   plot: PostPlotMode;
   values: number[];
   series: Array<{ time: number; mean: number; min: number; max: number }>;
+  stressStrain: Array<{ strain: number; stress: number; normalStress: number }>;
   label: string;
   unit: string;
 }
@@ -533,10 +537,13 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Contact count', value: 'contact-count' },
     { label: 'Particle number', value: 'particle-count' },
     { label: 'Total contacts', value: 'total-contacts' },
+    { label: 'Shear strain', value: 'shear-strain' },
+    { label: 'Shear displacement', value: 'shear-displacement' },
     { label: 'Shear stress', value: 'shear-stress' },
     { label: 'Normal load', value: 'normal-load' },
     { label: 'Normal stress', value: 'normal-stress' },
     { label: 'Settling speed', value: 'settling-speed' },
+    { label: 'Settling speed error', value: 'settling-speed-error' },
     { label: 'Drag force', value: 'drag-force' },
     { label: 'Reference terminal speed', value: 'reference-terminal-speed' },
     { label: 'Reference drag force', value: 'reference-drag-force' },
@@ -546,6 +553,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkSelect(postSection.body, 'Plot', 'postPlot', [
     { label: 'Time series', value: 'timeseries' },
     { label: 'Distribution', value: 'distribution' },
+    { label: 'Stress-strain', value: 'stress-strain' },
   ]);
   mkRangeWithNumber(postSection.body, 'History window', 1, 60, 1, 'postWindow', formatSeconds);
   mkCheck(postSection.body, 'Show plot on right side', 'postExpandedView');
@@ -1331,6 +1339,52 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     ctx.font = '18px system-ui, sans-serif';
     ctx.fillText(`${data.label}${data.unit ? ` (${data.unit})` : ''}`, padL, 20);
 
+    if (data.plot === 'stress-strain') {
+      const points = data.stressStrain.filter((point) => Number.isFinite(point.strain) && Number.isFinite(point.stress));
+      if (points.length < 2) {
+        drawEmptyPlot(ctx, w, h);
+        return;
+      }
+      const minX = Math.min(...points.map((point) => point.strain), 0);
+      const maxX = Math.max(...points.map((point) => point.strain), 0.01);
+      const minY = Math.min(...points.map((point) => point.stress), 0);
+      const maxY = Math.max(...points.map((point) => point.stress), 1);
+      const spanX = Math.max(1e-9, maxX - minX);
+      const spanY = Math.max(1e-9, maxY - minY);
+      ctx.strokeStyle = '#7de5ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      points.forEach((point, index) => {
+        const x = padL + ((point.strain - minX) / spanX) * plotW;
+        const y = padT + plotH - ((point.stress - minY) / spanY) * plotH;
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      const latest = points[points.length - 1];
+      ctx.fillStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.arc(
+        padL + ((latest.strain - minX) / spanX) * plotW,
+        padT + plotH - ((latest.stress - minY) / spanY) * plotH,
+        4,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      drawAxisLabels(ctx, padL, padT, plotW, plotH, minY, maxY);
+      ctx.fillStyle = '#8fb4d2';
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText(`strain ${minX.toFixed(3)}`, padL, h - 10);
+      ctx.textAlign = 'right';
+      ctx.fillText(`${maxX.toFixed(3)}`, padL + plotW, h - 10);
+      ctx.textAlign = 'left';
+      if (updateNote && postNote) {
+        postNote.textContent = `Stress-strain: gamma=${latest.strain.toFixed(4)}, tau=${latest.stress.toFixed(2)}, sigma_n=${latest.normalStress.toFixed(2)}.`;
+      }
+      return;
+    }
+
     if (data.plot === 'distribution') {
       const values = data.values.filter(Number.isFinite);
       if (values.length === 0) {
@@ -1390,7 +1444,10 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     });
     ctx.stroke();
     drawAxisLabels(ctx, padL, padT, plotW, plotH, minY, maxY);
-    if (updateNote && postNote) postNote.textContent = `${series.length} history points, latest t=${data.time.toFixed(2)} s.`;
+    if (updateNote && postNote) {
+      const latest = series[series.length - 1];
+      postNote.textContent = `${series.length} history points, latest t=${data.time.toFixed(2)} s, mean=${latest.mean.toFixed(3)}, min=${latest.min.toFixed(3)}, max=${latest.max.toFixed(3)}.`;
+    }
   }
 
   function drawEmptyPlot(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -1447,10 +1504,13 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       { label: 'Contact count', value: 'contact-count' },
       { label: 'Particle number', value: 'particle-count' },
       { label: 'Total contacts', value: 'total-contacts' },
+      { label: 'Shear strain', value: 'shear-strain' },
+      { label: 'Shear displacement', value: 'shear-displacement' },
       { label: 'Shear stress', value: 'shear-stress' },
       { label: 'Normal load', value: 'normal-load' },
       { label: 'Normal stress', value: 'normal-stress' },
       { label: 'Settling speed', value: 'settling-speed' },
+      { label: 'Settling speed error', value: 'settling-speed-error' },
       { label: 'Drag force', value: 'drag-force' },
       { label: 'Reference terminal speed', value: 'reference-terminal-speed' },
       { label: 'Reference drag force', value: 'reference-drag-force' },
@@ -1460,6 +1520,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     mkSelect(controls, 'Plot', 'postPlot', [
       { label: 'Time series', value: 'timeseries' },
       { label: 'Distribution', value: 'distribution' },
+      { label: 'Stress-strain', value: 'stress-strain' },
     ]);
 
     postWindowCanvas = document.createElement('canvas');

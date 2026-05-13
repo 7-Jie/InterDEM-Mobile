@@ -6,12 +6,30 @@
   <link rel="manifest" href="/manifest.json" />
   <title>InterDEM Mobile</title>
   <style>
+    :root {
+      --bg: #071014;
+      --panel: rgba(9, 17, 22, 0.88);
+      --panel-2: rgba(13, 25, 32, 0.82);
+      --stroke: rgba(86, 125, 148, 0.76);
+      --stroke-soft: rgba(64, 92, 110, 0.58);
+      --text: #eef6fb;
+      --muted: #a9c0d1;
+      --cyan: #65d6ff;
+      --blue: #2f7ef7;
+      --green: #74f5a1;
+      --amber: #ffd166;
+    }
+
     html, body {
       margin: 0;
       height: 100%;
       overflow: hidden;
-      background: #0b0f12;
-      color: #e8f0f7;
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(135deg, rgba(20, 51, 60, 0.42), rgba(7, 16, 20, 0.72) 46%, rgba(18, 22, 28, 0.88)),
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.028) 0, rgba(255, 255, 255, 0.028) 1px, transparent 1px, transparent 34px),
+        repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0, rgba(255, 255, 255, 0.02) 1px, transparent 1px, transparent 34px);
+      color: var(--text);
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
     }
 
@@ -130,24 +148,26 @@
       align-items: center;
       justify-content: center;
       box-sizing: border-box;
-      border: 1px solid #24465f;
-      background: #173247;
+      border: 1px solid rgba(70, 117, 148, 0.82);
+      background: linear-gradient(180deg, rgba(31, 70, 91, 0.98), rgba(18, 45, 61, 0.98));
       color: #f3f8fb;
       min-height: 34px;
       padding: 7px 10px;
-      border-radius: 10px;
+      border-radius: 8px;
       font-size: 12px;
       line-height: 1.15;
       font-weight: 700;
       cursor: pointer;
       text-decoration: none;
-      transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 18px rgba(0, 0, 0, 0.14);
+      transition: background 120ms ease, border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
       -webkit-tap-highlight-color: transparent;
     }
 
     .btn:hover {
-      background: #1d4460;
-      border-color: #3d6d8f;
+      background: linear-gradient(180deg, rgba(38, 87, 113, 1), rgba(22, 55, 75, 1));
+      border-color: rgba(110, 184, 222, 0.92);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 22px rgba(0, 0, 0, 0.18);
     }
 
     .btn:active {
@@ -155,13 +175,13 @@
     }
 
     .btn.active {
-      background: #2f7ef7;
-      border-color: #87b3ff;
+      background: linear-gradient(180deg, var(--blue), #1e60c8);
+      border-color: #9dc1ff;
     }
 
     .btn.secondary {
-      background: #22313d;
-      border-color: #425362;
+      background: linear-gradient(180deg, rgba(42, 54, 62, 0.98), rgba(24, 35, 43, 0.98));
+      border-color: rgba(85, 103, 116, 0.88);
     }
 
     .btn.secondary:hover {
@@ -205,17 +225,17 @@
       min-height: 20px;
       padding: 0 2px;
       font-size: 12px;
-      color: #afc5d8;
+      color: var(--muted);
       max-width: min(420px, calc(100vw - 40px));
     }
 
     .ui-panel {
-      background: rgba(11, 16, 21, 0.84);
-      border: 1px solid rgba(66, 92, 112, 0.9);
-      border-radius: 14px;
-      padding: 10px;
-      backdrop-filter: blur(10px);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+      background: linear-gradient(180deg, rgba(16, 31, 40, 0.92), var(--panel));
+      border: 1px solid var(--stroke);
+      border-radius: 10px;
+      padding: 11px;
+      backdrop-filter: blur(14px) saturate(1.1);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.05);
     }
 
     .ui-title {
@@ -229,10 +249,10 @@
     .ui-tab {
       flex: 1 1 0;
       appearance: none;
-      border: 1px solid rgba(55, 75, 91, 0.85);
+      border: 1px solid var(--stroke-soft);
       border-radius: 8px;
-      background: rgba(15, 24, 31, 0.72);
-      color: #bed7eb;
+      background: rgba(10, 18, 24, 0.72);
+      color: #c4d8e8;
       padding: 7px 9px;
       font-size: 11px;
       font-weight: 800;
@@ -240,9 +260,10 @@
     }
 
     .ui-tab.active {
-      background: #2f7ef7;
-      border-color: #87b3ff;
+      background: linear-gradient(180deg, rgba(47, 126, 247, 0.98), rgba(23, 85, 178, 0.98));
+      border-color: #9dc1ff;
       color: #ffffff;
+      box-shadow: 0 8px 18px rgba(47, 126, 247, 0.22);
     }
 
     .ui-layer[hidden] {
@@ -257,17 +278,18 @@
     }
 
     .ui-boundary-card {
-      border: 1px solid rgba(55, 75, 91, 0.72);
+      border: 1px solid var(--stroke-soft);
       border-radius: 8px;
       padding: 8px;
-      background: rgba(12, 20, 27, 0.42);
+      background: rgba(8, 17, 23, 0.46);
     }
 
     .ui-section {
-      border: 1px solid rgba(55, 75, 91, 0.85);
-      border-radius: 12px;
-      background: rgba(15, 24, 31, 0.72);
+      border: 1px solid var(--stroke-soft);
+      border-radius: 8px;
+      background: var(--panel-2);
       margin-bottom: 8px;
+      overflow: hidden;
     }
 
     .ui-section summary {
@@ -278,7 +300,8 @@
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      color: #bed7eb;
+      color: #c5dcea;
+      background: linear-gradient(90deg, rgba(101, 214, 255, 0.08), transparent 72%);
     }
 
     .ui-section summary::-webkit-details-marker {
@@ -322,9 +345,9 @@
       margin-top: 0;
       gap: 4px;
       padding: 6px 8px;
-      border: 1px solid rgba(55, 75, 91, 0.65);
+      border: 1px solid rgba(70, 104, 124, 0.58);
       border-radius: 8px;
-      background: rgba(12, 20, 27, 0.55);
+      background: rgba(7, 16, 21, 0.64);
       font-size: 11px;
     }
 
@@ -347,14 +370,14 @@
       font-weight: 800;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #8fb4d2;
+      color: var(--cyan);
     }
 
     .ui-note {
       margin-top: 8px;
       font-size: 11px;
       line-height: 1.45;
-      color: #afc5d8;
+      color: var(--muted);
     }
 
     .ui-actions .btn {
@@ -392,9 +415,9 @@
 
     .ui-arrow-box {
       margin-top: 8px;
-      border: 1px solid rgba(55, 75, 91, 0.75);
-      border-radius: 10px;
-      background: rgba(12, 20, 27, 0.55);
+      border: 1px solid var(--stroke-soft);
+      border-radius: 8px;
+      background: rgba(7, 16, 21, 0.64);
       padding: 8px;
       display: flex;
       justify-content: center;
@@ -454,8 +477,8 @@
       gap: 6px;
       padding: 8px;
       border-radius: 12px;
-      border: 1px solid rgba(55, 75, 91, 0.88);
-      background: rgba(13, 20, 27, 0.96);
+      border: 1px solid var(--stroke);
+      background: rgba(9, 18, 24, 0.97);
       box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
       z-index: 60;
     }
@@ -480,8 +503,8 @@
     select {
       width: 100%;
       border-radius: 8px;
-      border: 1px solid #355064;
-      background: #13212b;
+      border: 1px solid rgba(66, 99, 120, 0.88);
+      background: rgba(10, 20, 27, 0.94);
       color: #eef5fb;
       padding: 7px 9px;
       font-size: 12px;
@@ -492,8 +515,8 @@
     textarea {
       width: 100%;
       border-radius: 8px;
-      border: 1px solid #355064;
-      background: #13212b;
+      border: 1px solid rgba(66, 99, 120, 0.88);
+      background: rgba(10, 20, 27, 0.94);
       color: #eef5fb;
       padding: 7px 9px;
       font-size: 12px;
@@ -511,8 +534,8 @@
       width: 100%;
       height: auto;
       margin-top: 10px;
-      border: 1px solid rgba(55, 75, 91, 0.75);
-      border-radius: 10px;
+      border: 1px solid var(--stroke-soft);
+      border-radius: 8px;
       background: #0c141b;
       box-sizing: border-box;
     }
@@ -524,11 +547,11 @@
       z-index: 9;
       width: min(560px, calc(100vw - 32px));
       padding: 10px;
-      border: 1px solid rgba(77, 111, 135, 0.85);
-      border-radius: 10px;
-      background: rgba(12, 20, 27, 0.94);
-      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.35);
-      backdrop-filter: blur(10px);
+      border: 1px solid var(--stroke);
+      border-radius: 8px;
+      background: linear-gradient(180deg, rgba(16, 31, 40, 0.96), rgba(8, 16, 21, 0.96));
+      box-shadow: 0 24px 54px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(14px);
     }
 
     .post-window[hidden] {

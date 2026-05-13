@@ -414,6 +414,7 @@
         <article class="card">
           <h3>Status</h3>
           <p>Shows particle count, wall count, contacts, worker count, compute mode, FPS, current tool, selected wall, and wall-motion status. The same section also contains particle shape, spawn, size, and remote-compute controls.</p>
+          <p>The main panel is organized as <code>DEM</code>, <code>ENV</code>, <code>CFD</code>, and <code>Post</code> layers so setup, environment, fluid coupling, and analysis stay separate.</p>
         </article>
         <article class="card">
           <h3>Contact Model</h3>
@@ -421,7 +422,7 @@
         </article>
         <article class="card">
           <h3>CFD-DEM / VOF</h3>
-          <p>Enable unresolved fluid-particle coupling, choose a fluid contour view, tune material values, assign hydraulic boundary conditions to selected geometry, and configure all four window boundaries.</p>
+          <p>Enable unresolved fluid-particle coupling, choose whether VOF is active, pick a fluid contour view, tune material values, assign hydraulic boundary conditions to selected geometry, and configure all four window boundaries.</p>
         </article>
         <article class="card">
           <h3>Stepping</h3>
@@ -544,6 +545,37 @@
         <li><code>Grid size</code> controls the CFD resolution. Smaller cells reveal more detail but cost more CPU time.</li>
         <li>This is intentionally prepared as an unresolved first stage. A fully resolved CFD-DEM path can be added later behind the same panel without replacing the DEM workflow.</li>
       </ul>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>Preset Validation Cases</h2>
+        <span class="section-note">Shear, hopper, and settling workflows with post-processing</span>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>Simple Shear</h3>
+          <p>Open <code>Post</code>, choose the <code>Shear test</code> Python preset, then run it. The script inserts ellipse particles without gravity, grows them to fill the box, applies gravity, compacts with a load-controlled top platen, holds the specimen, then shears under constant normal load.</p>
+          <p>The default plot mode is <code>Stress-strain</code>. The x-axis is engineering shear strain from top-platen displacement divided by specimen height, and the y-axis is the top-wall shear stress from contact reaction.</p>
+        </article>
+        <article class="card">
+          <h3>Hopper Discharge</h3>
+          <p>The hopper preset fills only the polygonal hopper interior, waits with the outlet gate closed, then removes the gate and deletes discharged particles in the sink region below the outlet.</p>
+          <p>Useful post variables include <code>Particle velocity magnitude</code>, <code>Particle number</code>, <code>Total contacts</code>, and <code>Mean contact count</code>.</p>
+        </article>
+        <article class="card">
+          <h3>Single-Particle Settling</h3>
+          <p>The settling preset creates one sphere in still water with VOF disabled, zero background velocity, buoyancy, and an isolated-sphere drag force. The reference terminal velocity is solved from the same Schiller-Naumann drag balance used by the model.</p>
+          <p>Use <code>Settling velocity</code>, <code>Schiller-Naumann terminal velocity</code>, <code>Settling velocity error</code>, <code>Particle Reynolds</code>, and <code>Drag coefficient</code> to check convergence.</p>
+        </article>
+        <article class="card">
+          <h3>Post Window</h3>
+          <p><code>Show plot on right side</code> opens an independent plot window. It has its own variable and plot selectors, can be dragged, and is useful for keeping the stress-strain or settling benchmark visible while tuning the controls.</p>
+        </article>
+      </div>
+      <div class="tip-box">
+        <strong>Tip:</strong> after changing preset parameters in the Python box, run the script again so the scene, time step, contact law, post variable, and plot mode are rebuilt together.
+      </div>
     </section>
 
     <section class="section">
