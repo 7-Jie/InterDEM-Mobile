@@ -1,5 +1,5 @@
 import { Renderer } from './renderer';
-import { CFDVOFSim, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
+import { CFDVOFSim, dragCoefficient, type CFDDragLaw, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
 import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { RemoteSimController } from './remote-sim';
@@ -62,6 +62,14 @@ type PresetScenario =
       compactTime: number;
       settleTime: number;
       shearSpeed: number;
+      targetNormalLoad: number;
+      targetNormalStress: number;
+      normalLoad: number;
+      normalStress: number;
+      maxNormalVelocity: number;
+      normalLoadGain: number;
+      topMinY: number;
+      topMaxY: number;
       initialA: Float32Array;
       initialB: Float32Array;
       targetA: Float32Array;
@@ -75,6 +83,23 @@ type PresetScenario =
       fillRegion: Array<{ x: number; y: number }>;
       openTime: number;
       particleClearance: number;
+    }
+  | {
+      kind: 'settling';
+      startTime: number;
+      particleIndex: number;
+      radius: number;
+      area: number;
+      diameter: number;
+      fluidDensity: number;
+      viscosity: number;
+      dragLaw: CFDDragLaw;
+      couplingStrength: number;
+      terminalSpeed: number;
+      referenceDrag: number;
+      currentDrag: number;
+      currentReynolds: number;
+      currentCd: number;
     };
 
 interface ShearPresetOptions {
@@ -88,11 +113,27 @@ interface ShearPresetOptions {
   compactTime: number;
   settleTime: number;
   shearSpeed: number;
+  targetNormalLoad: number;
+  targetNormalStress: number;
+  maxTopVelocity: number;
+  normalLoadGain: number;
   chamberLeft: number;
   chamberRight: number;
   chamberTop: number;
   chamberBottom: number;
   marginScale: number;
+}
+
+interface SettlingPresetOptions {
+  radius: number;
+  particleDensity: number;
+  fluidDensity: number;
+  viscosity: number;
+  gravity: number;
+  dt: number;
+  startY: number;
+  dragLaw: CFDDragLaw;
+  couplingStrength: number;
 }
 
 interface HopperPresetOptions {
@@ -1424,6 +1465,7 @@ async function stepSimulation(resetAccumulator = true) {
   alignActiveShearScenario();
   advanceFactories();
   await remoteSimRunner.step(localSimRunner);
+  applySettlingFluidCoupling(params.dt);
   cfdStepCounter++;
   const cfdRatio = Math.max(1, Math.min(50, Math.round(uiState.cfdTimeStepRatio)));
   if (uiState.cfdEnabled && cfdStepCounter >= cfdRatio) {
@@ -1436,6 +1478,7 @@ async function stepSimulation(resetAccumulator = true) {
 }
 
 function cfdSettings() {
+  const fluidGravityScale = presetScenario?.kind === 'settling' ? 0 : 1;
   return {
     enabled: uiState.cfdEnabled,
     vofEnabled: uiState.cfdVofEnabled,
@@ -1453,8 +1496,8 @@ function cfdSettings() {
     dragLaw: uiState.cfdDragLaw,
     pressureIterations: uiState.cfdPressureIterations,
     couplingStrength: uiState.cfdCouplingStrength,
-    gravityX: params.gx,
-    gravityY: params.gy,
+    gravityX: params.gx * fluidGravityScale,
+    gravityY: params.gy * fluidGravityScale,
     domainBoundaries: {
       left: boundaryFromUI('cfdLeft'),
       right: boundaryFromUI('cfdRight'),
@@ -1522,6 +1565,7 @@ function collectPostVariables(): Record<PostVariable, number[]> {
   const contactForce: number[] = [];
   const fluidInteraction: number[] = [];
   const contactCount: number[] = [];
+  const settlingSpeed: number[] = [];
   let shearForce = 0;
   for (let i = 0; i < sim.n; i++) {
     const vx = sim.vx[i];
@@ -1537,8 +1581,18 @@ function collectPostVariables(): Record<PostVariable, number[]> {
     contactCount.push(sim.contactCount / Math.max(1, sim.n));
     const sample = cfd.cols > 0 ? cfd.sampleAt(sim.x[i], sim.y[i]) : { alpha: 0, u: 0, v: 0 };
     fluidInteraction.push(sample.alpha * Math.hypot(sample.u - vx, sample.v - vy));
+    if (presetScenario?.kind === 'settling' && i === presetScenario.particleIndex) {
+      settlingSpeed.push(projectVelocityAlongGravity(i));
+    }
   }
   const shearStress = [shearForce / Math.max(1, sim.width)];
+  const shearNormalLoad = presetScenario?.kind === 'shear' ? [presetScenario.normalLoad] : [];
+  const shearNormalStress = presetScenario?.kind === 'shear' ? [presetScenario.normalStress] : [];
+  const settlingDrag = presetScenario?.kind === 'settling' ? [presetScenario.currentDrag] : [];
+  const settlingReferenceSpeed = presetScenario?.kind === 'settling' ? [presetScenario.terminalSpeed] : [];
+  const settlingReferenceDrag = presetScenario?.kind === 'settling' ? [presetScenario.referenceDrag] : [];
+  const settlingReynolds = presetScenario?.kind === 'settling' ? [presetScenario.currentReynolds] : [];
+  const settlingCd = presetScenario?.kind === 'settling' ? [presetScenario.currentCd] : [];
   return {
     'particle-speed': speed,
     'particle-force': force,
@@ -1549,6 +1603,14 @@ function collectPostVariables(): Record<PostVariable, number[]> {
     'particle-count': [sim.n],
     'total-contacts': [sim.contactCount],
     'shear-stress': shearStress,
+    'normal-load': shearNormalLoad,
+    'normal-stress': shearNormalStress,
+    'settling-speed': settlingSpeed,
+    'drag-force': settlingDrag,
+    'reference-terminal-speed': settlingReferenceSpeed,
+    'reference-drag-force': settlingReferenceDrag,
+    'settling-reynolds': settlingReynolds,
+    'settling-cd': settlingCd,
   };
 }
 
@@ -1563,6 +1625,14 @@ function postVariableLabel(variable: PostVariable) {
     'particle-count': { label: 'Particle number', unit: 'particles' },
     'total-contacts': { label: 'Total contacts', unit: 'contacts' },
     'shear-stress': { label: 'Bulk shear stress proxy', unit: 'model Pa' },
+    'normal-load': { label: 'Top-wall normal load', unit: 'model N' },
+    'normal-stress': { label: 'Top-wall normal stress', unit: 'model Pa' },
+    'settling-speed': { label: 'Settling velocity', unit: 'px/s' },
+    'drag-force': { label: 'CFD drag force magnitude', unit: 'model N' },
+    'reference-terminal-speed': { label: 'Schiller-Naumann terminal velocity', unit: 'px/s' },
+    'reference-drag-force': { label: 'Reference drag at terminal balance', unit: 'model N' },
+    'settling-reynolds': { label: 'Particle Reynolds number', unit: '1' },
+    'settling-cd': { label: 'Drag coefficient', unit: '1' },
   };
   return labels[variable];
 }
@@ -1590,6 +1660,11 @@ function runPythonControlScript(script: string) {
     match = line.match(/^setup_hopper\((.*)\)$/);
     if (match) {
       setupHopperCase(hopperOptionsFromArgs(parseKeywordArgs(match[1])));
+      continue;
+    }
+    match = line.match(/^setup_settling_water\((.*)\)$/);
+    if (match) {
+      setupSettlingWaterCase(settlingOptionsFromArgs(parseKeywordArgs(match[1])));
       continue;
     }
     match = line.match(/^set_dt\(([-+0-9.eE]+)\)$/);
@@ -1665,6 +1740,16 @@ function numberArg(args: Map<string, string>, key: string, fallback: number, min
   return Number.isFinite(value) ? clamp(value, min, max) : fallback;
 }
 
+function stringArg(args: Map<string, string>, key: string, fallback: string) {
+  const raw = args.get(key);
+  return raw === undefined || raw.length === 0 ? fallback : raw;
+}
+
+function dragLawArg(args: Map<string, string>, key: string, fallback: CFDDragLaw): CFDDragLaw {
+  const value = stringArg(args, key, fallback);
+  return value === 'linear' || value === 'schiller-naumann' || value === 'wen-yu' || value === 'di-felice' ? value : fallback;
+}
+
 function shearOptionsFromArgs(args: Map<string, string>): Partial<ShearPresetOptions> {
   return {
     particles: Math.round(numberArg(args, 'particles', NaN, 1, 10000)),
@@ -1677,11 +1762,29 @@ function shearOptionsFromArgs(args: Map<string, string>): Partial<ShearPresetOpt
     compactTime: numberArg(args, 'compact_time', NaN, 0, 20),
     settleTime: numberArg(args, 'settle_time', NaN, 0, 20),
     shearSpeed: numberArg(args, 'shear_speed', NaN, 0, 300),
+    targetNormalLoad: numberArg(args, 'target_normal_load', NaN, 0, 5e10),
+    targetNormalStress: numberArg(args, 'target_normal_stress', NaN, 0, 5e7),
+    maxTopVelocity: numberArg(args, 'max_top_velocity', NaN, 0, 400),
+    normalLoadGain: numberArg(args, 'normal_load_gain', NaN, 0, 1e-3),
     chamberLeft: numberArg(args, 'chamber_left', NaN, 0.02, 0.45),
     chamberRight: numberArg(args, 'chamber_right', NaN, 0.55, 0.98),
     chamberTop: numberArg(args, 'chamber_top', NaN, 0.02, 0.45),
     chamberBottom: numberArg(args, 'chamber_bottom', NaN, 0.55, 0.95),
     marginScale: numberArg(args, 'margin_scale', NaN, 1, 3),
+  };
+}
+
+function settlingOptionsFromArgs(args: Map<string, string>): Partial<SettlingPresetOptions> {
+  return {
+    radius: numberArg(args, 'radius', NaN, 4, 80),
+    particleDensity: numberArg(args, 'particle_density', NaN, 0.1, 20),
+    fluidDensity: numberArg(args, 'fluid_density', NaN, 0.01, 20),
+    viscosity: numberArg(args, 'viscosity', NaN, 0.1, 500),
+    gravity: numberArg(args, 'gravity', NaN, 0, 3000),
+    dt: numberArg(args, 'dt', NaN, 0.0001, 0.05),
+    startY: numberArg(args, 'start_y', NaN, 0.05, 0.85),
+    dragLaw: dragLawArg(args, 'drag_law', 'schiller-naumann'),
+    couplingStrength: numberArg(args, 'coupling_strength', NaN, 0, 4),
   };
 }
 
@@ -1733,15 +1836,20 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const right = w * finiteOr(options.chamberRight, 0.82);
   const top = h * finiteOr(options.chamberTop, 0.10);
   const bottom = h * finiteOr(options.chamberBottom, 0.84);
-  const targetRadius = finiteOr(options.radius, 7);
-  const initialRadius = Math.min(targetRadius, finiteOr(options.initialRadius, targetRadius * 0.68));
+  const targetRadius = finiteOr(options.radius, 11);
+  const initialRadius = Math.min(targetRadius, finiteOr(options.initialRadius, targetRadius * 0.7));
   const growTime = finiteOr(options.growTime, 2.0);
   const gravity = finiteOr(options.gravity, 900);
   const compactSpeed = finiteOr(options.compactSpeed, 20) * (devicePixelRatio || 1);
-  const shearSpeed = finiteOr(options.shearSpeed, 48) * (devicePixelRatio || 1);
-  const compactTime = finiteOr(options.compactTime, 2.2);
-  const settleTime = finiteOr(options.settleTime, 1.8);
-  const particleCount = Math.round(finiteOr(options.particles, 5600));
+  const shearSpeed = finiteOr(options.shearSpeed, 38) * (devicePixelRatio || 1);
+  const compactTime = finiteOr(options.compactTime, 3.0);
+  const settleTime = finiteOr(options.settleTime, 1.6);
+  const particleCount = Math.round(finiteOr(options.particles, 2000));
+  const specimenWidth = Math.max(1, right - left);
+  const targetNormalStress = finiteOr(options.targetNormalStress, 3.5e5);
+  const targetNormalLoad = finiteOr(options.targetNormalLoad, targetNormalStress * specimenWidth);
+  const maxNormalVelocity = finiteOr(options.maxTopVelocity, Math.max(16, compactSpeed)) * (devicePixelRatio || 1);
+  const normalLoadGain = finiteOr(options.normalLoadGain, 7e-8);
   uiState.particleShape = 'ellipse';
   uiState.spawnParticleShape = 'ellipse';
   uiState.radius = initialRadius;
@@ -1774,7 +1882,7 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   uiState.kt = 8e5;
   uiState.knw = 1.2e6;
   uiState.ktw = 8e5;
-  fillParticlesInBox(left, top, right, bottom, particleCount, 'ellipse', finiteOr(options.marginScale, 1.08));
+  fillParticlesInBox(left, top, right, bottom, particleCount, 'ellipse', finiteOr(options.marginScale, 1.04));
   const initialA = sim.a.slice(0, sim.n);
   const initialB = sim.b.slice(0, sim.n);
   const scale = targetRadius / Math.max(1e-6, initialRadius);
@@ -1799,6 +1907,14 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
     compactTime,
     settleTime,
     shearSpeed,
+    targetNormalLoad,
+    targetNormalStress: targetNormalLoad / specimenWidth,
+    normalLoad: 0,
+    normalStress: 0,
+    maxNormalVelocity,
+    normalLoadGain,
+    topMinY: Math.max(0, top - targetRadius * 4),
+    topMaxY: Math.min(bottom - targetRadius * 8, top + (bottom - top) * 0.55),
     initialA,
     initialB,
     targetA,
@@ -1883,18 +1999,120 @@ function setupHopperCase(options: Partial<HopperPresetOptions> = {}) {
   applyUIToParams();
 }
 
+function setupSettlingWaterCase(options: Partial<SettlingPresetOptions> = {}) {
+  sim.clearAll();
+  wallMotions.clear();
+  wallRotations.clear();
+  geometryGroups.clear();
+  selectedWallGroupIds.clear();
+  particleFactories.clear();
+  particleSinks.clear();
+  hydraulicBoundaries.clear();
+  presetScenario = null;
+  const w = sim.width;
+  const h = sim.height;
+  const radius = finiteOr(options.radius, 24);
+  const particleDensity = finiteOr(options.particleDensity, 2.5);
+  const fluidDensity = finiteOr(options.fluidDensity, 1.0);
+  const viscosity = finiteOr(options.viscosity, 45);
+  const gravity = finiteOr(options.gravity, 360);
+  const dragLaw = options.dragLaw ?? 'schiller-naumann';
+  const couplingStrength = finiteOr(options.couplingStrength, 1.0);
+  uiState.particleShape = 'sphere';
+  uiState.spawnParticleShape = 'sphere';
+  uiState.radius = radius;
+  uiState.radiusJitter = 0;
+  uiState.particleDensity = particleDensity;
+  uiState.dt = finiteOr(options.dt, 0.002);
+  uiState.substeps = 4;
+  uiState.g = gravity;
+  uiState.gravityDirX = 0;
+  uiState.gravityDirY = 1;
+  uiState.damp = 0.05;
+  uiState.rollingDrag = 0.02;
+  uiState.maxSpeed = 900;
+  uiState.contactModel = 'linear';
+  uiState.cfdEnabled = true;
+  uiState.cfdVofEnabled = false;
+  uiState.cfdView = 'solid';
+  uiState.cfdOpacity = 0.38;
+  uiState.cfdDensity = fluidDensity;
+  uiState.cfdViscosity = viscosity;
+  uiState.cfdDrag = 0;
+  uiState.cfdBuoyancy = false;
+  uiState.cfdCouplingStrength = couplingStrength;
+  uiState.cfdDragLaw = dragLaw;
+  uiState.cfdSolverMode = 'lbm-relaxation';
+  uiState.cfdGridSize = Math.max(14, Math.round(radius * 0.75));
+  uiState.cfdTimeStepRatio = 1;
+  uiState.cfdWaterLevel = 1;
+  uiState.cfdLeftType = 'no-slip';
+  uiState.cfdRightType = 'no-slip';
+  uiState.cfdTopType = 'no-slip';
+  uiState.cfdBottomType = 'no-slip';
+  uiState.cfdLeftValue = 0;
+  uiState.cfdRightValue = 0;
+  uiState.cfdTopValue = 0;
+  uiState.cfdBottomValue = 0;
+  uiState.cfdLeftDirX = 0;
+  uiState.cfdRightDirX = 0;
+  uiState.cfdTopDirX = 0;
+  uiState.cfdBottomDirX = 0;
+  uiState.cfdLeftDirY = 0;
+  uiState.cfdRightDirY = 0;
+  uiState.cfdTopDirY = 0;
+  uiState.cfdBottomDirY = 0;
+  uiState.postVariable = 'settling-speed';
+  applyUIToParams();
+  const px = w * 0.5;
+  const py = h * finiteOr(options.startY, 0.18);
+  sim.add(px, py, radius, radius, 'sphere', uiState.superellipsePower);
+  sim.setParticleDensity(particleDensity);
+  cfdStepCounter = 0;
+  cfd.resize(sim.width, sim.height, uiState.cfdGridSize, uiState.cfdWaterLevel);
+  cfd.u.fill(0);
+  cfd.v.fill(0);
+  cfd.pressure.fill(0);
+  cfd.solid.fill(0);
+  cfd.alpha.fill(1);
+  const area = Math.PI * radius * radius;
+  const diameter = 2 * radius;
+  const referenceDrag = Math.max(0, (particleDensity - fluidDensity) * area * gravity);
+  const terminalSpeed = solveTerminalSpeed(referenceDrag, fluidDensity, area, diameter, viscosity, dragLaw);
+  presetScenario = {
+    kind: 'settling',
+    startTime: simTime,
+    particleIndex: 0,
+    radius,
+    area,
+    diameter,
+    fluidDensity,
+    viscosity,
+    dragLaw,
+    couplingStrength,
+    terminalSpeed,
+    referenceDrag,
+    currentDrag: 0,
+    currentReynolds: 0,
+    currentCd: 0,
+  };
+  selectedWallGroupId = -1;
+  updatePostProcessing(true);
+  ui.sync();
+}
+
 function loadPythonPreset(preset: PythonPreset) {
   uiState.pythonPreset = preset;
   if (preset === 'shear-test') {
     uiState.pythonScript = [
       "# Case 1: simple shear validation",
-      "# Stage order follows common DEM practice: no-gravity particle growth, gravity top-wall compaction, stabilization, then constant-velocity shear.",
+      "# Stage order: no-gravity particle growth, load-controlled top platen compaction, constant-load stabilization, then constant-load shear.",
       "set_shape('ellipse')",
       "set_contact('hertz-mindlin')",
       "set_contact_params(kn=1200000, kt=800000, knw=1200000, ktw=800000, mu=0.55, muw=0.35, damping=0.85, rolling_drag=0.12)",
-      "set_post('shear-stress')",
-      "setup_shear_test(particles=5600, initial_radius=4.8, radius=7, grow_time=2.0, gravity=900, dt=0.002, compact_speed=20, compact_time=2.2, settle_time=1.8, shear_speed=48, chamber_left=0.18, chamber_right=0.82, chamber_top=0.10, chamber_bottom=0.84, margin_scale=1.04)",
-      "plot('shear-stress')",
+      "set_post('normal-stress')",
+      "setup_shear_test(particles=2000, initial_radius=7.7, radius=11, grow_time=2.0, gravity=900, dt=0.002, target_normal_stress=350000, max_top_velocity=28, normal_load_gain=0.00000007, compact_time=3.0, settle_time=1.6, shear_speed=38, chamber_left=0.18, chamber_right=0.82, chamber_top=0.10, chamber_bottom=0.84, margin_scale=1.04)",
+      "plot('normal-stress')",
       "run()",
     ].join('\n');
   } else if (preset === 'hopper-discharge') {
@@ -1907,6 +2125,17 @@ function loadPythonPreset(preset: PythonPreset) {
       "set_post('particle-speed')",
       "setup_hopper(particles=1800, radius=7, gravity=1500, dt=0.002, settle_time=5.5, outlet_width=0.07, wall_margin=0.24, top_y=0.08, outlet_y=0.78, slope_height=0.24, margin_scale=1.8)",
       "plot('particle-speed')",
+      "run()",
+    ].join('\n');
+  } else if (preset === 'settling-water') {
+    uiState.pythonScript = [
+      "# Case 3: single sphere settling in still water",
+      "# The unresolved CFD-DEM force model uses buoyancy plus the Schiller-Naumann isolated-sphere drag correlation.",
+      "set_shape('sphere')",
+      "set_contact('linear')",
+      "set_post('settling-speed')",
+      "setup_settling_water(radius=24, particle_density=2.5, fluid_density=1.0, viscosity=45, gravity=360, dt=0.002, start_y=0.18, drag_law='schiller-naumann', coupling_strength=1.0)",
+      "plot('settling-speed')",
       "run()",
     ].join('\n');
   }
@@ -1923,7 +2152,15 @@ function isPostVariable(value: string): value is PostVariable {
     value === 'contact-count' ||
     value === 'particle-count' ||
     value === 'total-contacts' ||
-    value === 'shear-stress'
+    value === 'shear-stress' ||
+    value === 'normal-load' ||
+    value === 'normal-stress' ||
+    value === 'settling-speed' ||
+    value === 'drag-force' ||
+    value === 'reference-terminal-speed' ||
+    value === 'reference-drag-force' ||
+    value === 'settling-reynolds' ||
+    value === 'settling-cd'
   );
 }
 
@@ -2160,18 +2397,18 @@ function advancePresetScenario() {
         presetScenario.stage = 'compact';
         uiState.g = presetScenario.gravity;
         applyUIToParams();
-        wallMotions.set(presetScenario.topGroup, { vx: 0, vy: presetScenario.compactSpeed, mode: 'running' });
       }
     } else if (presetScenario.stage === 'compact' && elapsed >= presetScenario.growTime + presetScenario.compactTime) {
       presetScenario.stage = 'settle';
-      wallMotions.set(presetScenario.topGroup, { vx: 0, vy: 0, mode: 'paused' });
     } else if (presetScenario.stage === 'settle' && elapsed >= presetScenario.growTime + presetScenario.compactTime + presetScenario.settleTime) {
       presetScenario.stage = 'shear';
-      wallMotions.set(presetScenario.topGroup, { vx: presetScenario.shearSpeed, vy: 0, mode: 'running' });
     }
+    if (presetScenario.stage !== 'grow') updateShearTopLoadControl(presetScenario, presetScenario.stage === 'shear' ? presetScenario.shearSpeed : 0);
     alignShearSideWalls(presetScenario);
     return;
   }
+
+  if (presetScenario.kind === 'settling') return;
 
   if (!presetScenario.opened && elapsed >= presetScenario.openTime) {
     removeWallGroup(presetScenario.outletGroup);
@@ -2187,6 +2424,77 @@ function applyShearParticleGrowth(scenario: Extract<PresetScenario, { kind: 'she
     sim.b[i] = scenario.initialB[i] + (scenario.targetB[i] - scenario.initialB[i]) * eased;
   }
   sim.setParticleDensity(params.particleDensity);
+}
+
+function updateShearTopLoadControl(scenario: Extract<PresetScenario, { kind: 'shear' }>, shearVelocity: number) {
+  const topWall = firstWallInGroup(scenario.topGroup);
+  if (topWall < 0) return;
+  const width = Math.max(1, Math.abs(sim.wx1[topWall] - sim.wx0[topWall]));
+  const topY = 0.5 * (sim.wy0[topWall] + sim.wy1[topWall]);
+  const searchDepth = Math.max(8, Math.max(...Array.from(scenario.targetB.slice(0, Math.min(sim.n, scenario.targetB.length)))) * 3.2);
+  let normalLoad = 0;
+  for (let i = 0; i < sim.n; i++) {
+    if (sim.x[i] < Math.min(sim.wx0[topWall], sim.wx1[topWall]) - sim.a[i]) continue;
+    if (sim.x[i] > Math.max(sim.wx0[topWall], sim.wx1[topWall]) + sim.a[i]) continue;
+    if (sim.y[i] < topY - sim.b[i] || sim.y[i] > topY + searchDepth) continue;
+    normalLoad += Math.max(0, sim.contactFy[i]);
+  }
+  scenario.normalLoad = normalLoad;
+  scenario.normalStress = normalLoad / width;
+  const error = scenario.targetNormalLoad - normalLoad;
+  let vy = clamp(error * scenario.normalLoadGain, -scenario.maxNormalVelocity, scenario.maxNormalVelocity);
+  if (scenario.stage === 'compact' && normalLoad < scenario.targetNormalLoad * 0.2) vy = Math.max(vy, Math.min(scenario.compactSpeed, scenario.maxNormalVelocity));
+  const nextY = topY + vy * params.dt;
+  if (nextY < scenario.topMinY) vy = Math.max(0, vy);
+  if (nextY > scenario.topMaxY) vy = Math.min(0, vy);
+  wallMotions.set(scenario.topGroup, { vx: shearVelocity, vy, mode: 'running' });
+}
+
+function applySettlingFluidCoupling(dt: number) {
+  if (presetScenario?.kind !== 'settling') return;
+  const scenario = presetScenario;
+  const i = scenario.particleIndex;
+  if (i < 0 || i >= sim.n) return;
+  const speed = Math.hypot(sim.vx[i], sim.vy[i]);
+  const reynolds = (speed * scenario.diameter) / Math.max(1e-6, scenario.viscosity);
+  const cd = dragCoefficient(scenario.dragLaw, reynolds, 1);
+  const drag = 0.5 * scenario.fluidDensity * cd * scenario.area * speed * speed;
+  const mass = Math.max(1e-6, sim.m[i]);
+  if (speed > 1e-9) {
+    const coeff = (drag * dt * scenario.couplingStrength) / (mass * speed);
+    sim.vx[i] -= sim.vx[i] * coeff;
+    sim.vy[i] -= sim.vy[i] * coeff;
+  }
+  const buoyancy = scenario.fluidDensity * scenario.area * params.g;
+  sim.vx[i] -= (params.gx / Math.max(1e-9, params.g)) * (buoyancy * dt) / mass;
+  sim.vy[i] -= (params.gy / Math.max(1e-9, params.g)) * (buoyancy * dt) / mass;
+  scenario.currentDrag = drag;
+  scenario.currentReynolds = reynolds;
+  scenario.currentCd = cd;
+}
+
+function projectVelocityAlongGravity(i: number) {
+  const gmag = Math.hypot(params.gx, params.gy);
+  if (gmag <= 1e-9) return Math.hypot(sim.vx[i], sim.vy[i]);
+  return (sim.vx[i] * params.gx + sim.vy[i] * params.gy) / gmag;
+}
+
+function solveTerminalSpeed(referenceDrag: number, fluidDensity: number, area: number, diameter: number, viscosity: number, law: CFDDragLaw) {
+  if (referenceDrag <= 0) return 0;
+  let lo = 0;
+  let hi = 1;
+  const forceAt = (speed: number) => {
+    const re = (speed * diameter) / Math.max(1e-6, viscosity);
+    const cd = dragCoefficient(law, re, 1);
+    return 0.5 * fluidDensity * cd * area * speed * speed;
+  };
+  while (forceAt(hi) < referenceDrag && hi < 1e5) hi *= 2;
+  for (let iter = 0; iter < 48; iter++) {
+    const mid = 0.5 * (lo + hi);
+    if (forceAt(mid) < referenceDrag) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
 }
 
 function alignShearSideWalls(scenario: Extract<PresetScenario, { kind: 'shear' }>) {

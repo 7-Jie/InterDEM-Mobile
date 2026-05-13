@@ -1,6 +1,6 @@
 import { DEMSim } from './sim';
 
-const DEFAULT_WORKER_CAP = 96;
+const DEFAULT_WORKER_CAP = 12;
 const ABSOLUTE_WORKER_CAP = 128;
 
 interface WorkerResult {

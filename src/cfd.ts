@@ -553,7 +553,7 @@ function smoothstep(value: number) {
   return value * value * (3 - 2 * value);
 }
 
-function dragCoefficient(law: CFDDragLaw, reynolds: number, voidage: number) {
+export function dragCoefficient(law: CFDDragLaw, reynolds: number, voidage: number) {
   if (law === 'linear') return 1;
   const rep = Math.max(1e-6, reynolds);
   const isolated = rep < 1000 ? (24 / rep) * (1 + 0.15 * rep ** 0.687) : 0.44;

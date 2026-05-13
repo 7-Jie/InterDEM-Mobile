@@ -107,9 +107,17 @@ export type PostVariable =
   | 'contact-count'
   | 'particle-count'
   | 'total-contacts'
-  | 'shear-stress';
+  | 'shear-stress'
+  | 'normal-load'
+  | 'normal-stress'
+  | 'settling-speed'
+  | 'drag-force'
+  | 'reference-terminal-speed'
+  | 'reference-drag-force'
+  | 'settling-reynolds'
+  | 'settling-cd';
 export type PostPlotMode = 'timeseries' | 'distribution';
-export type PythonPreset = 'custom' | 'shear-test' | 'hopper-discharge';
+export type PythonPreset = 'custom' | 'shear-test' | 'hopper-discharge' | 'settling-water';
 
 export interface UIPostProcessingData {
   time: number;
@@ -526,6 +534,14 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Particle number', value: 'particle-count' },
     { label: 'Total contacts', value: 'total-contacts' },
     { label: 'Shear stress', value: 'shear-stress' },
+    { label: 'Normal load', value: 'normal-load' },
+    { label: 'Normal stress', value: 'normal-stress' },
+    { label: 'Settling speed', value: 'settling-speed' },
+    { label: 'Drag force', value: 'drag-force' },
+    { label: 'Reference terminal speed', value: 'reference-terminal-speed' },
+    { label: 'Reference drag force', value: 'reference-drag-force' },
+    { label: 'Particle Reynolds', value: 'settling-reynolds' },
+    { label: 'Drag coefficient', value: 'settling-cd' },
   ]);
   mkSelect(postSection.body, 'Plot', 'postPlot', [
     { label: 'Time series', value: 'timeseries' },
@@ -564,6 +580,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Custom script', value: 'custom' },
     { label: 'Case 1: shear test', value: 'shear-test' },
     { label: 'Case 2: hopper discharge', value: 'hopper-discharge' },
+    { label: 'Case 3: particle settling', value: 'settling-water' },
   ]);
   mkTextArea(
     pythonSection.body,
@@ -1431,6 +1448,14 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       { label: 'Particle number', value: 'particle-count' },
       { label: 'Total contacts', value: 'total-contacts' },
       { label: 'Shear stress', value: 'shear-stress' },
+      { label: 'Normal load', value: 'normal-load' },
+      { label: 'Normal stress', value: 'normal-stress' },
+      { label: 'Settling speed', value: 'settling-speed' },
+      { label: 'Drag force', value: 'drag-force' },
+      { label: 'Reference terminal speed', value: 'reference-terminal-speed' },
+      { label: 'Reference drag force', value: 'reference-drag-force' },
+      { label: 'Particle Reynolds', value: 'settling-reynolds' },
+      { label: 'Drag coefficient', value: 'settling-cd' },
     ]);
     mkSelect(controls, 'Plot', 'postPlot', [
       { label: 'Time series', value: 'timeseries' },
