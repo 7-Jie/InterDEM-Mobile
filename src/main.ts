@@ -55,6 +55,8 @@ type PresetScenario =
       topGroup: number;
       leftGroup: number;
       rightGroup: number;
+      compactSpeed: number;
+      shearSpeed: number;
     }
   | {
       kind: 'hopper';
@@ -910,24 +912,32 @@ function seedParticles(count: number) {
 function seedScenarioParticles(count: number) {
   if (presetScenario?.kind === 'shear') {
     const box = presetScenario.box;
-    fillParticlesInBox(box.left + 28, box.top + 36, box.right - 28, box.bottom - 38, count, 'ellipse');
+    fillParticlesInBox(box.left, box.top, box.right, box.bottom, count, 'ellipse', 1.45);
     return;
   }
   if (presetScenario?.kind === 'hopper') {
-    fillParticlesInPolygon(presetScenario.fillRegion, count, 'sphere');
+    fillParticlesInPolygon(presetScenario.fillRegion, count, 'sphere', 1.45);
     return;
   }
   seedParticles(count);
 }
 
-function fillParticlesInBox(left: number, top: number, right: number, bottom: number, target: number, shape: UIState['particleShape']) {
-  const previousRadius = uiState.radius;
+function fillParticlesInBox(
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+  target: number,
+  shape: UIState['particleShape'],
+  marginScale = 1.25,
+) {
   const radius = Math.max(4, uiState.radius);
-  const spacing = radius * 2.35;
+  const margin = radius * marginScale;
+  const spacing = particleSeedSpacing(shape, radius);
   let added = 0;
-  for (let y = bottom - spacing; y >= top + spacing && added < target; y -= spacing) {
-    const rowOffset = Math.floor((bottom - y) / spacing) % 2 === 0 ? 0 : spacing * 0.45;
-    for (let x = left + spacing + rowOffset; x <= right - spacing && added < target; x += spacing) {
+  for (let y = bottom - margin; y >= top + margin && added < target; y -= spacing) {
+    const rowOffset = Math.floor((bottom - y) / spacing) % 2 === 0 ? 0 : spacing * 0.48;
+    for (let x = left + margin + rowOffset; x <= right - margin && added < target; x += spacing) {
       const p = addParticle(x, y, shape);
       if (p >= 0) {
         sim.th[p] = shape === 'ellipse' ? ((added % 5) - 2) * 0.16 : 0;
@@ -935,10 +945,15 @@ function fillParticlesInBox(left: number, top: number, right: number, bottom: nu
       }
     }
   }
-  uiState.radius = previousRadius;
 }
 
-function fillParticlesInPolygon(points: Array<{ x: number; y: number }>, target: number, shape: UIState['particleShape']) {
+function fillParticlesInPolygon(
+  points: Array<{ x: number; y: number }>,
+  target: number,
+  shape: UIState['particleShape'],
+  marginScale = 1.25,
+  maxFillY = Number.POSITIVE_INFINITY,
+) {
   let minx = Number.POSITIVE_INFINITY;
   let miny = Number.POSITIVE_INFINITY;
   let maxx = Number.NEGATIVE_INFINITY;
@@ -950,15 +965,20 @@ function fillParticlesInPolygon(points: Array<{ x: number; y: number }>, target:
     maxy = Math.max(maxy, point.y);
   }
   const radius = Math.max(4, uiState.radius);
-  const spacing = radius * 2.35;
+  const margin = radius * marginScale;
+  const spacing = particleSeedSpacing(shape, radius);
   let added = 0;
-  for (let y = maxy - spacing; y >= miny + spacing && added < target; y -= spacing) {
+  for (let y = Math.min(maxy - margin, maxFillY); y >= miny + margin && added < target; y -= spacing) {
     const rowOffset = Math.floor((maxy - y) / spacing) % 2 === 0 ? 0 : spacing * 0.48;
-    for (let x = minx + spacing + rowOffset; x <= maxx - spacing && added < target; x += spacing) {
-      if (!pointInPolygon(x, y, points)) continue;
+    for (let x = minx + margin + rowOffset; x <= maxx - margin && added < target; x += spacing) {
+      if (!pointInPolygonWithMargin(x, y, points, margin)) continue;
       if (addParticle(x, y, shape) >= 0) added++;
     }
   }
+}
+
+function particleSeedSpacing(shape: UIState['particleShape'], radius: number) {
+  return shape === 'ellipse' ? radius * 2.12 : radius * 2.18;
 }
 
 function addParticle(px: number, py: number, shape = uiState.particleShape) {
@@ -1357,6 +1377,7 @@ async function draw(now: number) {
 async function stepSimulation(resetAccumulator = true) {
   advancePresetScenario();
   advanceWallMotions();
+  alignActiveShearScenario();
   advanceFactories();
   await remoteSimRunner.step(localSimRunner);
   cfdStepCounter++;
@@ -1583,10 +1604,10 @@ function setupShearTestCase() {
   presetScenario = null;
   const w = sim.width;
   const h = sim.height;
-  const left = w * 0.18;
-  const right = w * 0.82;
-  const top = h * 0.28;
-  const bottom = h * 0.72;
+  const left = w * 0.20;
+  const right = w * 0.80;
+  const top = h * 0.22;
+  const bottom = h * 0.78;
   uiState.particleShape = 'ellipse';
   uiState.spawnParticleShape = 'ellipse';
   uiState.radius = 7;
@@ -1606,7 +1627,9 @@ function setupShearTestCase() {
   const rightGroup = allocWallGroup();
   sim.addWallWithGroup(right, top, right, bottom, rightGroup);
   geometryGroups.set(rightGroup, makeLineGeometry(right, top, right, bottom));
-  wallMotions.set(topGroup, { vx: 0, vy: 18 * (devicePixelRatio || 1), mode: 'running' });
+  const compactSpeed = 12 * (devicePixelRatio || 1);
+  const shearSpeed = 54 * (devicePixelRatio || 1);
+  wallMotions.set(topGroup, { vx: 0, vy: compactSpeed, mode: 'running' });
   selectedWallGroupId = topGroup;
   selectedWallGroupIds.add(topGroup);
   uiState.postVariable = 'shear-stress';
@@ -1617,7 +1640,7 @@ function setupShearTestCase() {
   uiState.kt = 8e5;
   uiState.knw = 1.2e6;
   uiState.ktw = 8e5;
-  fillParticlesInBox(left + 28, top + 36, right - 28, bottom - 38, 180, 'ellipse');
+  fillParticlesInBox(left, top, right, bottom, 1800, 'ellipse', 1.45);
   presetScenario = {
     kind: 'shear',
     startTime: simTime,
@@ -1626,8 +1649,11 @@ function setupShearTestCase() {
     topGroup,
     leftGroup,
     rightGroup,
+    compactSpeed,
+    shearSpeed,
   };
   applyUIToParams();
+  alignShearSideWalls(presetScenario);
 }
 
 function setupHopperCase() {
@@ -1647,12 +1673,12 @@ function setupHopperCase() {
   uiState.radius = 7;
   uiState.radiusJitter = 0.08;
   uiState.dt = 0.002;
-  const topLeft = { x: w * 0.28, y: h * 0.12 };
-  const topRight = { x: w * 0.72, y: h * 0.12 };
-  const leftLower = { x: w * 0.28, y: h * 0.58 };
-  const rightLower = { x: w * 0.72, y: h * 0.58 };
-  const outletLeft = { x: w * 0.47, y: h * 0.77 };
-  const outletRight = { x: w * 0.53, y: h * 0.77 };
+  const topLeft = { x: w * 0.27, y: h * 0.10 };
+  const topRight = { x: w * 0.73, y: h * 0.10 };
+  const leftLower = { x: w * 0.27, y: h * 0.56 };
+  const rightLower = { x: w * 0.73, y: h * 0.56 };
+  const outletLeft = { x: w * 0.47, y: h * 0.76 };
+  const outletRight = { x: w * 0.53, y: h * 0.76 };
   const hopperGroup = allocWallGroup();
   sim.addWallWithGroup(topLeft.x, topLeft.y, leftLower.x, leftLower.y, hopperGroup);
   sim.addWallWithGroup(topRight.x, topRight.y, rightLower.x, rightLower.y, hopperGroup);
@@ -1684,7 +1710,7 @@ function setupHopperCase() {
   particleSinks.set(sinkGroup, { mode: 'running' });
   syncGhostWallGroups();
   const fillRegion = [topLeft, topRight, rightLower, outletRight, outletLeft, leftLower];
-  fillParticlesInPolygon(fillRegion, 240, 'sphere');
+  fillParticlesInPolygon(fillRegion, 650, 'sphere', 1.55, h * 0.66);
   selectedWallGroupId = hopperGroup;
   selectedWallGroupIds.add(hopperGroup);
   uiState.postVariable = 'particle-speed';
@@ -1963,20 +1989,9 @@ function advancePresetScenario() {
   if (presetScenario.kind === 'shear') {
     if (presetScenario.stage === 'compact' && elapsed >= 0.85) {
       presetScenario.stage = 'shear';
-      wallMotions.set(presetScenario.topGroup, { vx: 58 * (devicePixelRatio || 1), vy: 0, mode: 'running' });
-      wallRotations.set(presetScenario.leftGroup, {
-        omega: -0.06,
-        mode: 'running',
-        pivotX: presetScenario.box.left,
-        pivotY: presetScenario.box.bottom,
-      });
-      wallRotations.set(presetScenario.rightGroup, {
-        omega: -0.06,
-        mode: 'running',
-        pivotX: presetScenario.box.right,
-        pivotY: presetScenario.box.bottom,
-      });
+      wallMotions.set(presetScenario.topGroup, { vx: presetScenario.shearSpeed, vy: 0, mode: 'running' });
     }
+    alignShearSideWalls(presetScenario);
     return;
   }
 
@@ -1984,6 +1999,36 @@ function advancePresetScenario() {
     removeWallGroup(presetScenario.outletGroup);
     presetScenario.opened = true;
   }
+}
+
+function alignShearSideWalls(scenario: Extract<PresetScenario, { kind: 'shear' }>) {
+  const topWall = firstWallInGroup(scenario.topGroup);
+  if (topWall < 0) return;
+  const box = scenario.box;
+  setLineWallGroup(scenario.leftGroup, sim.wx0[topWall], sim.wy0[topWall], box.left, box.bottom);
+  setLineWallGroup(scenario.rightGroup, sim.wx1[topWall], sim.wy1[topWall], box.right, box.bottom);
+}
+
+function alignActiveShearScenario() {
+  if (presetScenario?.kind === 'shear') alignShearSideWalls(presetScenario);
+}
+
+function firstWallInGroup(group: number) {
+  for (let i = 0; i < sim.nWalls; i++) {
+    if (sim.wallGroup[i] === group) return i;
+  }
+  return -1;
+}
+
+function setLineWallGroup(group: number, x0: number, y0: number, x1: number, y1: number) {
+  const idx = firstWallInGroup(group);
+  if (idx < 0) return;
+  sim.wx0[idx] = x0;
+  sim.wy0[idx] = y0;
+  sim.wx1[idx] = x1;
+  sim.wy1[idx] = y1;
+  geometryGroups.set(group, makeLineGeometry(x0, y0, x1, y1));
+  sim.invalidateContactHistory();
 }
 
 function advanceFactories() {
@@ -2218,6 +2263,16 @@ function pointInPolygon(px: number, py: number, points: Array<{ x: number; y: nu
   return inside;
 }
 
+function pointInPolygonWithMargin(px: number, py: number, points: Array<{ x: number; y: number }>, margin: number) {
+  if (!pointInPolygon(px, py, points)) return false;
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    best = Math.min(best, pointToSegmentDistance(px, py, points[j].x, points[j].y, points[i].x, points[i].y));
+    if (best < margin) return false;
+  }
+  return true;
+}
+
 function selectedWallMotionLabel() {
   const groups = selectedGroups();
   if (groups.length === 0) return 'No wall selected';
@@ -2284,33 +2339,36 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
   let startY = 0;
   let startLeft = 0;
   let startTop = 0;
-  let moved = false;
-  let suppressClick = false;
 
   handle.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 1) return;
     pointerId = event.pointerId;
-    moved = false;
     const rect = panel.getBoundingClientRect();
     startX = event.clientX;
     startY = event.clientY;
     startLeft = rect.left;
     startTop = rect.top;
-    if (kind === 'controls') panelHidden = false;
-    else topControlsHidden = false;
+    if (kind === 'controls') {
+      panelHidden = false;
+      document.body.classList.remove('panel-hidden');
+    } else {
+      topControlsHidden = false;
+      document.body.classList.remove('top-hidden');
+    }
     handle.setPointerCapture(event.pointerId);
+    applyFloatingPanelState(panel, toggle, nearestEdge(rect), false, kind);
     event.preventDefault();
   });
 
   handle.addEventListener('pointermove', (event) => {
     if (event.pointerId !== pointerId) return;
-    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 3) moved = true;
     const rect = panel.getBoundingClientRect();
     const nextLeft = clamp(startLeft + event.clientX - startX, 0, Math.max(0, window.innerWidth - rect.width));
     const nextTop = clamp(startTop + event.clientY - startY, 0, Math.max(0, window.innerHeight - rect.height));
     panel.style.left = `${nextLeft}px`;
     panel.style.top = `${nextTop}px`;
     applyFloatingPanelState(panel, toggle, nearestEdge(panel.getBoundingClientRect()), false, kind);
+    event.preventDefault();
   });
 
   const stopDrag = (event: PointerEvent) => {
@@ -2319,22 +2377,11 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
     if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
     if (kind === 'controls') syncPanelToggle();
     else syncTopControlsToggle();
-    if (moved) {
-      suppressClick = true;
-      event.preventDefault();
-      event.stopPropagation();
-    }
+    event.preventDefault();
   };
-  handle.addEventListener(
-    'click',
-    (event) => {
-      if (!suppressClick) return;
-      suppressClick = false;
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    true,
-  );
+  handle.addEventListener('auxclick', (event) => {
+    if (event.button === 1) event.preventDefault();
+  });
   handle.addEventListener('pointerup', stopDrag);
   handle.addEventListener('pointercancel', stopDrag);
   applyFloatingPanelState(panel, toggle, nearestEdge(panel.getBoundingClientRect()), false, kind);
