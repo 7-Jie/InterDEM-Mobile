@@ -2,6 +2,7 @@ import type { CFDDragLaw, CFDSolverMode, CFDView, HydraulicBoundaryType } from '
 import type { ContactModel, ParticleShape } from './sim';
 
 type MotionMode = 'idle' | 'running' | 'paused';
+type LayerId = 'dem' | 'env' | 'cfd' | 'post';
 
 export interface UIState {
   particleShape: ParticleShape;
@@ -233,9 +234,11 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   panel.appendChild(title);
 
   const demLayer = makeLayer('dem', 'DEM');
+  const envLayer = makeLayer('env', 'ENV');
   const cfdLayer = makeLayer('cfd', 'CFD');
   const postLayer = makeLayer('post', 'Post');
   panel.appendChild(demLayer.body);
+  panel.appendChild(envLayer.body);
   panel.appendChild(cfdLayer.body);
   panel.appendChild(postLayer.body);
   setActiveLayer('dem');
@@ -315,11 +318,10 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(contactSection.body, 'Rolling drag', 0.0, 2.0, 0.02, 'rollingDrag', formatFixed2);
   mkRange(contactSection.body, 'Wall radius', 0, 12, 0.5, 'wallRadius', formatFixed1);
 
-  const cfdSection = makeSection('CFD-DEM / VOF');
-  cfdLayer.body.appendChild(cfdSection.wrap);
-  mkCheck(cfdSection.body, 'Enable unresolved CFD-DEM', 'cfdEnabled');
-  mkCheck(cfdSection.body, 'Track VOF interface', 'cfdVofEnabled');
-  mkSelect(cfdSection.body, 'Fluid view', 'cfdView', [
+  const cfdDisplaySection = makeSection('Display');
+  cfdLayer.body.appendChild(cfdDisplaySection.wrap);
+  mkCheck(cfdDisplaySection.body, 'Enable unresolved CFD-DEM', 'cfdEnabled');
+  mkSelect(cfdDisplaySection.body, 'Fluid view', 'cfdView', [
     { label: 'None', value: 'none' },
     { label: 'VOF liquid fraction', value: 'vof' },
     { label: 'Fluid speed', value: 'speed' },
@@ -327,39 +329,53 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Solid fraction', value: 'solid' },
     { label: 'Velocity vectors', value: 'vectors' },
   ]);
-  mkRange(cfdSection.body, 'Overlay opacity', 0, 1, 0.01, 'cfdOpacity', formatFixed2);
-  mkRange(cfdSection.body, 'Grid size', 10, 80, 1, 'cfdGridSize', formatInteger);
-  mkRange(cfdSection.body, 'Fluid density', 0.1, 5, 0.1, 'cfdDensity', formatFixed1);
-  mkCheck(cfdSection.body, 'Buoyancy', 'cfdBuoyancy');
-  mkSelect(cfdSection.body, 'CFD solver', 'cfdSolverMode', [
+  mkRange(cfdDisplaySection.body, 'Overlay opacity', 0, 1, 0.01, 'cfdOpacity', formatFixed2);
+
+  const cfdSolverSection = makeSection('Solver');
+  cfdLayer.body.appendChild(cfdSolverSection.wrap);
+  mkSelect(cfdSolverSection.body, 'CFD solver', 'cfdSolverMode', [
     { label: 'VOF projection', value: 'vof-projection' },
     { label: 'Darcy porous flow', value: 'darcy-porous' },
     { label: 'LBM relaxation', value: 'lbm-relaxation' },
   ]);
-  mkSelect(cfdSection.body, 'Drag law', 'cfdDragLaw', [
+  mkRange(cfdSolverSection.body, 'Grid size', 10, 80, 1, 'cfdGridSize', formatInteger);
+  mkRange(cfdSolverSection.body, 'Fluid density', 0.1, 5, 0.1, 'cfdDensity', formatFixed1);
+  mkRange(cfdSolverSection.body, 'Viscosity', 0, 60, 1, 'cfdViscosity', formatInteger);
+  mkRange(cfdSolverSection.body, 'Pressure iterations', 4, 96, 1, 'cfdPressureIterations', formatInteger);
+
+  const cfdCouplingSection = makeSection('Particle Coupling');
+  cfdLayer.body.appendChild(cfdCouplingSection.wrap);
+  mkCheck(cfdCouplingSection.body, 'Buoyancy', 'cfdBuoyancy');
+  mkSelect(cfdCouplingSection.body, 'Drag law', 'cfdDragLaw', [
     { label: 'Linear coupling', value: 'linear' },
     { label: 'Schiller-Naumann', value: 'schiller-naumann' },
     { label: 'Wen-Yu', value: 'wen-yu' },
     { label: 'Di Felice', value: 'di-felice' },
   ]);
-  mkRange(cfdSection.body, 'Viscosity', 0, 60, 1, 'cfdViscosity', formatInteger);
-  mkRange(cfdSection.body, 'Particle drag', 0, 4, 0.02, 'cfdDrag', formatFixed2);
-  mkRange(cfdSection.body, 'Coupling strength', 0, 4, 0.05, 'cfdCouplingStrength', formatFixed2);
-  mkRange(cfdSection.body, 'Pressure iterations', 4, 96, 1, 'cfdPressureIterations', formatInteger);
-  mkRange(cfdSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
-  mkRange(cfdSection.body, 'Interface sharpening', 0, 1, 0.01, 'cfdInterfaceSharpness', formatFixed2);
-  mkRange(cfdSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
-  makeSubheading(cfdSection.body, 'Stepping');
-  mkRangeWithNumber(cfdSection.body, 'CFD step ratio', 1, 50, 1, 'cfdTimeStepRatio', (value) => `${Math.round(value)} x DEM dt`);
-  makeSubheading(cfdSection.body, 'Selected Geometry Boundaries');
-  mkSelect(cfdSection.body, 'Geometry BC', 'cfdHydraulicType', hydraulicOptions());
-  mkRange(cfdSection.body, 'BC value', -1000, 1000, 10, 'cfdHydraulicValue', formatInteger);
-  mkRange(cfdSection.body, 'BC direction X', -1, 1, 0.05, 'cfdHydraulicDirX', formatFixed2);
-  mkRange(cfdSection.body, 'BC direction Y', -1, 1, 0.05, 'cfdHydraulicDirY', formatFixed2);
-  mkRange(cfdSection.body, 'BC liquid fraction', 0, 1, 0.01, 'cfdHydraulicAlpha', formatFixed2);
+  mkRange(cfdCouplingSection.body, 'Particle drag', 0, 4, 0.02, 'cfdDrag', formatFixed2);
+  mkRange(cfdCouplingSection.body, 'Coupling strength', 0, 4, 0.05, 'cfdCouplingStrength', formatFixed2);
+
+  const cfdVofSection = makeSection('VOF Interface');
+  cfdLayer.body.appendChild(cfdVofSection.wrap);
+  mkCheck(cfdVofSection.body, 'Track VOF interface', 'cfdVofEnabled');
+  mkRange(cfdVofSection.body, 'Surface tension', 0, 200, 1, 'cfdSurfaceTension', formatInteger);
+  mkRange(cfdVofSection.body, 'Interface sharpening', 0, 1, 0.01, 'cfdInterfaceSharpness', formatFixed2);
+  mkRange(cfdVofSection.body, 'Initial liquid level', 0, 1, 0.01, 'cfdWaterLevel', formatFixed2);
+
+  const cfdSteppingSection = makeSection('Stepping');
+  cfdLayer.body.appendChild(cfdSteppingSection.wrap);
+  mkRangeWithNumber(cfdSteppingSection.body, 'CFD step ratio', 1, 50, 1, 'cfdTimeStepRatio', (value) => `${Math.round(value)} x DEM dt`);
+
+  const cfdGeometrySection = makeSection('Selected Geometry BC');
+  cfdLayer.body.appendChild(cfdGeometrySection.wrap);
+  mkSelect(cfdGeometrySection.body, 'Geometry BC', 'cfdHydraulicType', hydraulicOptions());
+  mkRange(cfdGeometrySection.body, 'BC value', -1000, 1000, 10, 'cfdHydraulicValue', formatInteger);
+  mkRange(cfdGeometrySection.body, 'BC direction X', -1, 1, 0.05, 'cfdHydraulicDirX', formatFixed2);
+  mkRange(cfdGeometrySection.body, 'BC direction Y', -1, 1, 0.05, 'cfdHydraulicDirY', formatFixed2);
+  mkRange(cfdGeometrySection.body, 'BC liquid fraction', 0, 1, 0.01, 'cfdHydraulicAlpha', formatFixed2);
   const hydraulicActionRow = document.createElement('div');
   hydraulicActionRow.className = 'ui-actions';
-  cfdSection.body.appendChild(hydraulicActionRow);
+  cfdGeometrySection.body.appendChild(hydraulicActionRow);
   const applyHydraulicBtn = document.createElement('button');
   applyHydraulicBtn.type = 'button';
   applyHydraulicBtn.className = 'btn secondary';
@@ -372,17 +388,18 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   clearHydraulicBtn.textContent = 'Clear Selected BC';
   clearHydraulicBtn.addEventListener('click', () => actions.onClearHydraulicBoundary());
   hydraulicActionRow.appendChild(clearHydraulicBtn);
-  makeSubheading(cfdSection.body, 'Window Boundaries');
+  const cfdWindowSection = makeSection('Window Boundaries');
+  cfdLayer.body.appendChild(cfdWindowSection.wrap);
   const boundaryTabs = document.createElement('div');
   boundaryTabs.className = 'ui-boundary-grid';
-  cfdSection.body.appendChild(boundaryTabs);
+  cfdWindowSection.body.appendChild(boundaryTabs);
   mkBoundaryControls('Left', 'cfdLeft', boundaryTabs);
   mkBoundaryControls('Right', 'cfdRight', boundaryTabs);
   mkBoundaryControls('Top', 'cfdTop', boundaryTabs);
   mkBoundaryControls('Bottom', 'cfdBottom', boundaryTabs);
 
-  const environmentSection = makeSection('Environment');
-  demLayer.body.appendChild(environmentSection.wrap);
+  const environmentSection = makeSection('Gravity');
+  envLayer.body.appendChild(environmentSection.wrap);
   mkRangeWithNumber(environmentSection.body, 'g', 0, 2000, 10, 'g', formatInteger);
   mkSelect(environmentSection.body, 'Gravity source', 'gravityControlMode', [
     { label: 'Manual', value: 'manual' },
@@ -411,7 +428,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   environmentSection.body.appendChild(deviceGravityNote);
 
   const wallMotionSection = makeSection('Wall Motion');
-  demLayer.body.appendChild(wallMotionSection.wrap);
+  envLayer.body.appendChild(wallMotionSection.wrap);
   makeSubheading(wallMotionSection.body, 'Wall Kinematics');
   mkRangeWithNumber(wallMotionSection.body, 'Move speed', 0, 2000, 5, 'wallMotionSpeed', formatInteger);
   mkVectorEditor(wallMotionSection.body, {
@@ -594,7 +611,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   pythonSection.body.appendChild(pythonNote);
 
   const renderSection = makeSection('Rendering');
-  demLayer.body.appendChild(renderSection.wrap);
+  envLayer.body.appendChild(renderSection.wrap);
   mkCheck(renderSection.body, 'Filled', 'filled');
   mkColor(renderSection.body, 'Fill', 'fill');
   mkColor(renderSection.body, 'Stroke', 'stroke');
@@ -714,10 +731,11 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     statEls.get(key)!.textContent = text;
   }
 
-  function makeLayer(id: 'dem' | 'cfd' | 'post', label: string) {
+  function makeLayer(id: LayerId, label: string) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'ui-tab';
+    button.dataset.layer = id;
     button.textContent = label;
     button.addEventListener('click', () => setActiveLayer(id));
     title.appendChild(button);
@@ -728,11 +746,9 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     return { button, body };
   }
 
-  function setActiveLayer(id: 'dem' | 'cfd' | 'post') {
+  function setActiveLayer(id: LayerId) {
     for (const tab of Array.from(title.querySelectorAll('.ui-tab')) as HTMLButtonElement[]) {
-      const index = Array.from(title.children).indexOf(tab);
-      const active = (index === 0 && id === 'dem') || (index === 1 && id === 'cfd') || (index === 2 && id === 'post');
-      tab.classList.toggle('active', active);
+      tab.classList.toggle('active', tab.dataset.layer === id);
     }
     for (const layer of Array.from(panel.querySelectorAll('.ui-layer')) as HTMLDivElement[]) {
       layer.hidden = layer.dataset.layer !== id;

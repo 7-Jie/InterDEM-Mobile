@@ -50,12 +50,14 @@ type PresetScenario =
   | {
       kind: 'shear';
       startTime: number;
-      stage: 'compact' | 'shear';
+      stage: 'compact' | 'settle' | 'shear';
       box: { left: number; right: number; top: number; bottom: number };
       topGroup: number;
       leftGroup: number;
       rightGroup: number;
       compactSpeed: number;
+      compactTime: number;
+      settleTime: number;
       shearSpeed: number;
     }
   | {
@@ -64,7 +66,38 @@ type PresetScenario =
       opened: boolean;
       outletGroup: number;
       fillRegion: Array<{ x: number; y: number }>;
+      openTime: number;
     };
+
+interface ShearPresetOptions {
+  particles: number;
+  radius: number;
+  gravity: number;
+  dt: number;
+  compactSpeed: number;
+  compactTime: number;
+  settleTime: number;
+  shearSpeed: number;
+  chamberLeft: number;
+  chamberRight: number;
+  chamberTop: number;
+  chamberBottom: number;
+  marginScale: number;
+}
+
+interface HopperPresetOptions {
+  particles: number;
+  radius: number;
+  gravity: number;
+  dt: number;
+  settleTime: number;
+  outletWidth: number;
+  wallMargin: number;
+  topY: number;
+  outletY: number;
+  slopeHeight: number;
+  marginScale: number;
+}
 
 interface SimRunner {
   activeWorkerCount: number;
@@ -1534,12 +1567,14 @@ function runPythonControlScript(script: string) {
       seedScenarioParticles(clamp(parseInt(match[1], 10), 1, 1000));
       continue;
     }
-    if (line === 'setup_shear_test()') {
-      setupShearTestCase();
+    match = line.match(/^setup_shear_test\((.*)\)$/);
+    if (match) {
+      setupShearTestCase(shearOptionsFromArgs(parseKeywordArgs(match[1])));
       continue;
     }
-    if (line === 'setup_hopper()') {
-      setupHopperCase();
+    match = line.match(/^setup_hopper\((.*)\)$/);
+    if (match) {
+      setupHopperCase(hopperOptionsFromArgs(parseKeywordArgs(match[1])));
       continue;
     }
     match = line.match(/^set_dt\(([-+0-9.eE]+)\)$/);
@@ -1572,6 +1607,11 @@ function runPythonControlScript(script: string) {
       applyUIToParams();
       continue;
     }
+    match = line.match(/^set_contact_params\((.*)\)$/);
+    if (match) {
+      applyContactParamArgs(parseKeywordArgs(match[1]));
+      continue;
+    }
     match = line.match(/^set_gravity\(([-+0-9.eE]+)\)$/);
     if (match) {
       uiState.g = Math.max(0, Number(match[1]));
@@ -1592,7 +1632,75 @@ function runPythonControlScript(script: string) {
   updatePostProcessing(true);
 }
 
-function setupShearTestCase() {
+function parseKeywordArgs(text: string) {
+  const args = new Map<string, string>();
+  for (const rawPart of text.split(',')) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const match = part.match(/^([a-zA-Z_][\w]*)\s*=\s*(['"]?)(.*?)\2$/);
+    if (match) args.set(match[1], match[3]);
+  }
+  return args;
+}
+
+function numberArg(args: Map<string, string>, key: string, fallback: number, min = Number.NEGATIVE_INFINITY, max = Number.POSITIVE_INFINITY) {
+  const raw = args.get(key);
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? clamp(value, min, max) : fallback;
+}
+
+function shearOptionsFromArgs(args: Map<string, string>): Partial<ShearPresetOptions> {
+  return {
+    particles: Math.round(numberArg(args, 'particles', NaN, 1, 10000)),
+    radius: numberArg(args, 'radius', NaN, 3, 32),
+    gravity: numberArg(args, 'gravity', NaN, 0, 3000),
+    dt: numberArg(args, 'dt', NaN, 0.0001, 0.05),
+    compactSpeed: numberArg(args, 'compact_speed', NaN, 0, 200),
+    compactTime: numberArg(args, 'compact_time', NaN, 0, 20),
+    settleTime: numberArg(args, 'settle_time', NaN, 0, 20),
+    shearSpeed: numberArg(args, 'shear_speed', NaN, 0, 300),
+    chamberLeft: numberArg(args, 'chamber_left', NaN, 0.02, 0.45),
+    chamberRight: numberArg(args, 'chamber_right', NaN, 0.55, 0.98),
+    chamberTop: numberArg(args, 'chamber_top', NaN, 0.02, 0.45),
+    chamberBottom: numberArg(args, 'chamber_bottom', NaN, 0.55, 0.95),
+    marginScale: numberArg(args, 'margin_scale', NaN, 1, 3),
+  };
+}
+
+function hopperOptionsFromArgs(args: Map<string, string>): Partial<HopperPresetOptions> {
+  return {
+    particles: Math.round(numberArg(args, 'particles', NaN, 1, 10000)),
+    radius: numberArg(args, 'radius', NaN, 3, 32),
+    gravity: numberArg(args, 'gravity', NaN, 0, 3000),
+    dt: numberArg(args, 'dt', NaN, 0.0001, 0.05),
+    settleTime: numberArg(args, 'settle_time', NaN, 0, 30),
+    outletWidth: numberArg(args, 'outlet_width', NaN, 0.02, 0.3),
+    wallMargin: numberArg(args, 'wall_margin', NaN, 0.05, 0.4),
+    topY: numberArg(args, 'top_y', NaN, 0.02, 0.4),
+    outletY: numberArg(args, 'outlet_y', NaN, 0.5, 0.95),
+    slopeHeight: numberArg(args, 'slope_height', NaN, 0.08, 0.45),
+    marginScale: numberArg(args, 'margin_scale', NaN, 1, 4),
+  };
+}
+
+function applyContactParamArgs(args: Map<string, string>) {
+  uiState.kn = numberArg(args, 'kn', uiState.kn, 1e4, 2e7);
+  uiState.kt = numberArg(args, 'kt', uiState.kt, 1e4, 2e7);
+  uiState.knw = numberArg(args, 'knw', uiState.knw, 1e4, 2e7);
+  uiState.ktw = numberArg(args, 'ktw', uiState.ktw, 1e4, 2e7);
+  uiState.mu = numberArg(args, 'mu', uiState.mu, 0, 1.2);
+  uiState.muw = numberArg(args, 'muw', uiState.muw, 0, 1.2);
+  uiState.damp = numberArg(args, 'damping', uiState.damp, 0, 4);
+  uiState.rollingDrag = numberArg(args, 'rolling_drag', uiState.rollingDrag, 0, 2);
+  applyUIToParams();
+}
+
+function finiteOr(value: number | undefined, fallback: number) {
+  return Number.isFinite(value) ? value! : fallback;
+}
+
+function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   sim.clearAll();
   wallMotions.clear();
   wallRotations.clear();
@@ -1604,15 +1712,21 @@ function setupShearTestCase() {
   presetScenario = null;
   const w = sim.width;
   const h = sim.height;
-  const left = w * 0.20;
-  const right = w * 0.80;
-  const top = h * 0.22;
-  const bottom = h * 0.78;
+  const left = w * finiteOr(options.chamberLeft, 0.18);
+  const right = w * finiteOr(options.chamberRight, 0.82);
+  const top = h * finiteOr(options.chamberTop, 0.10);
+  const bottom = h * finiteOr(options.chamberBottom, 0.84);
+  const radius = finiteOr(options.radius, 7);
+  const compactSpeed = finiteOr(options.compactSpeed, 20) * (devicePixelRatio || 1);
+  const shearSpeed = finiteOr(options.shearSpeed, 48) * (devicePixelRatio || 1);
+  const compactTime = finiteOr(options.compactTime, 2.2);
+  const settleTime = finiteOr(options.settleTime, 1.8);
+  const particleCount = Math.round(finiteOr(options.particles, 5000));
   uiState.particleShape = 'ellipse';
   uiState.spawnParticleShape = 'ellipse';
-  uiState.radius = 7;
-  uiState.radiusJitter = 0.04;
-  uiState.dt = 0.002;
+  uiState.radius = radius;
+  uiState.radiusJitter = 0.03;
+  uiState.dt = finiteOr(options.dt, 0.002);
   uiState.wallRotationPivotX = left;
   uiState.wallRotationPivotY = bottom;
   const bottomGroup = allocWallGroup();
@@ -1627,20 +1741,20 @@ function setupShearTestCase() {
   const rightGroup = allocWallGroup();
   sim.addWallWithGroup(right, top, right, bottom, rightGroup);
   geometryGroups.set(rightGroup, makeLineGeometry(right, top, right, bottom));
-  const compactSpeed = 12 * (devicePixelRatio || 1);
-  const shearSpeed = 54 * (devicePixelRatio || 1);
   wallMotions.set(topGroup, { vx: 0, vy: compactSpeed, mode: 'running' });
   selectedWallGroupId = topGroup;
   selectedWallGroupIds.add(topGroup);
   uiState.postVariable = 'shear-stress';
   uiState.contactModel = 'hertz-mindlin';
-  uiState.g = 0;
+  uiState.g = finiteOr(options.gravity, 900);
+  uiState.gravityDirX = 0;
+  uiState.gravityDirY = 1;
   uiState.damp = 0.85;
   uiState.kn = 1.2e6;
   uiState.kt = 8e5;
   uiState.knw = 1.2e6;
   uiState.ktw = 8e5;
-  fillParticlesInBox(left, top, right, bottom, 1800, 'ellipse', 1.45);
+  fillParticlesInBox(left, top, right, bottom, particleCount, 'ellipse', finiteOr(options.marginScale, 1.28));
   presetScenario = {
     kind: 'shear',
     startTime: simTime,
@@ -1650,13 +1764,15 @@ function setupShearTestCase() {
     leftGroup,
     rightGroup,
     compactSpeed,
+    compactTime,
+    settleTime,
     shearSpeed,
   };
   applyUIToParams();
   alignShearSideWalls(presetScenario);
 }
 
-function setupHopperCase() {
+function setupHopperCase(options: Partial<HopperPresetOptions> = {}) {
   sim.clearAll();
   wallMotions.clear();
   wallRotations.clear();
@@ -1668,17 +1784,24 @@ function setupHopperCase() {
   presetScenario = null;
   const w = sim.width;
   const h = sim.height;
+  const radius = finiteOr(options.radius, 7);
+  const topY = h * finiteOr(options.topY, 0.08);
+  const outletY = h * finiteOr(options.outletY, 0.78);
+  const slopeHeight = Math.min(h * finiteOr(options.slopeHeight, 0.24), outletY - topY - radius * 5);
+  const outletHalf = Math.max(radius * 3.5, w * finiteOr(options.outletWidth, 0.035) * 0.5);
+  const centerX = w * 0.5;
+  const wallMargin = w * finiteOr(options.wallMargin, 0.24);
   uiState.particleShape = 'sphere';
   uiState.spawnParticleShape = 'sphere';
-  uiState.radius = 7;
+  uiState.radius = radius;
   uiState.radiusJitter = 0.08;
-  uiState.dt = 0.002;
-  const topLeft = { x: w * 0.27, y: h * 0.10 };
-  const topRight = { x: w * 0.73, y: h * 0.10 };
-  const leftLower = { x: w * 0.27, y: h * 0.56 };
-  const rightLower = { x: w * 0.73, y: h * 0.56 };
-  const outletLeft = { x: w * 0.47, y: h * 0.76 };
-  const outletRight = { x: w * 0.53, y: h * 0.76 };
+  uiState.dt = finiteOr(options.dt, 0.002);
+  const outletLeft = { x: centerX - outletHalf, y: outletY };
+  const outletRight = { x: centerX + outletHalf, y: outletY };
+  const leftLower = { x: outletLeft.x - slopeHeight, y: outletY - slopeHeight };
+  const rightLower = { x: outletRight.x + slopeHeight, y: outletY - slopeHeight };
+  const topLeft = { x: Math.max(wallMargin, leftLower.x), y: topY };
+  const topRight = { x: Math.min(w - wallMargin, rightLower.x), y: topY };
   const hopperGroup = allocWallGroup();
   sim.addWallWithGroup(topLeft.x, topLeft.y, leftLower.x, leftLower.y, hopperGroup);
   sim.addWallWithGroup(topRight.x, topRight.y, rightLower.x, rightLower.y, hopperGroup);
@@ -1710,13 +1833,15 @@ function setupHopperCase() {
   particleSinks.set(sinkGroup, { mode: 'running' });
   syncGhostWallGroups();
   const fillRegion = [topLeft, topRight, rightLower, outletRight, outletLeft, leftLower];
-  fillParticlesInPolygon(fillRegion, 650, 'sphere', 1.55, h * 0.66);
+  fillParticlesInPolygon(fillRegion, Math.round(finiteOr(options.particles, 1800)), 'sphere', finiteOr(options.marginScale, 1.8), outletY - radius * 2.4);
   selectedWallGroupId = hopperGroup;
   selectedWallGroupIds.add(hopperGroup);
   uiState.postVariable = 'particle-speed';
-  uiState.g = 1500;
+  uiState.g = finiteOr(options.gravity, 1500);
+  uiState.gravityDirX = 0;
+  uiState.gravityDirY = 1;
   uiState.damp = 0.55;
-  presetScenario = { kind: 'hopper', startTime: simTime, opened: false, outletGroup, fillRegion };
+  presetScenario = { kind: 'hopper', startTime: simTime, opened: false, outletGroup, fillRegion, openTime: finiteOr(options.settleTime, 5.5) };
   applyUIToParams();
 }
 
@@ -1725,23 +1850,24 @@ function loadPythonPreset(preset: PythonPreset) {
   if (preset === 'shear-test') {
     uiState.pythonScript = [
       "# Case 1: simple shear validation",
+      "# Stage order follows common DEM practice: gravity deposition, top-wall compaction, stabilization, then constant-velocity shear.",
       "set_shape('ellipse')",
       "set_contact('hertz-mindlin')",
-      "set_dt(0.002)",
-      "set_gravity(0)",
+      "set_contact_params(kn=1200000, kt=800000, knw=1200000, ktw=800000, mu=0.55, muw=0.35, damping=0.85, rolling_drag=0.12)",
       "set_post('shear-stress')",
-      "setup_shear_test()",
+      "setup_shear_test(particles=5000, radius=7, gravity=900, dt=0.002, compact_speed=20, compact_time=2.2, settle_time=1.8, shear_speed=48, chamber_left=0.18, chamber_right=0.82, chamber_top=0.10, chamber_bottom=0.84, margin_scale=1.28)",
       "plot('shear-stress')",
       "run()",
     ].join('\n');
   } else if (preset === 'hopper-discharge') {
     uiState.pythonScript = [
       "# Case 2: hopper discharge",
+      "# Stage order follows typical 2D DEM hopper studies: fill under gravity, settle with outlet closed, then remove the outlet gate.",
       "set_shape('sphere')",
-      "set_dt(0.002)",
-      "set_gravity(1500)",
+      "set_contact('hertz-mindlin')",
+      "set_contact_params(kn=1000000, kt=700000, knw=1000000, ktw=700000, mu=0.45, muw=0.30, damping=0.55, rolling_drag=0.08)",
       "set_post('particle-speed')",
-      "setup_hopper()",
+      "setup_hopper(particles=1800, radius=7, gravity=1500, dt=0.002, settle_time=5.5, outlet_width=0.07, wall_margin=0.24, top_y=0.08, outlet_y=0.78, slope_height=0.24, margin_scale=1.8)",
       "plot('particle-speed')",
       "run()",
     ].join('\n');
@@ -1987,7 +2113,10 @@ function advancePresetScenario() {
   if (!presetScenario) return;
   const elapsed = simTime - presetScenario.startTime;
   if (presetScenario.kind === 'shear') {
-    if (presetScenario.stage === 'compact' && elapsed >= 0.85) {
+    if (presetScenario.stage === 'compact' && elapsed >= presetScenario.compactTime) {
+      presetScenario.stage = 'settle';
+      wallMotions.set(presetScenario.topGroup, { vx: 0, vy: 0, mode: 'paused' });
+    } else if (presetScenario.stage === 'settle' && elapsed >= presetScenario.compactTime + presetScenario.settleTime) {
       presetScenario.stage = 'shear';
       wallMotions.set(presetScenario.topGroup, { vx: presetScenario.shearSpeed, vy: 0, mode: 'running' });
     }
@@ -1995,7 +2124,7 @@ function advancePresetScenario() {
     return;
   }
 
-  if (!presetScenario.opened && elapsed >= 1.1) {
+  if (!presetScenario.opened && elapsed >= presetScenario.openTime) {
     removeWallGroup(presetScenario.outletGroup);
     presetScenario.opened = true;
   }
@@ -2343,11 +2472,6 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
   handle.addEventListener('pointerdown', (event) => {
     if (event.button !== 1) return;
     pointerId = event.pointerId;
-    const rect = panel.getBoundingClientRect();
-    startX = event.clientX;
-    startY = event.clientY;
-    startLeft = rect.left;
-    startTop = rect.top;
     if (kind === 'controls') {
       panelHidden = false;
       document.body.classList.remove('panel-hidden');
@@ -2355,7 +2479,18 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
       topControlsHidden = false;
       document.body.classList.remove('top-hidden');
     }
-    handle.setPointerCapture(event.pointerId);
+    panel.style.transition = 'none';
+    toggle.style.transition = 'none';
+    const rect = panel.getBoundingClientRect();
+    startX = event.clientX;
+    startY = event.clientY;
+    startLeft = rect.left;
+    startTop = rect.top;
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointer tests and a few browsers can miss capture for middle-button drags.
+    }
     applyFloatingPanelState(panel, toggle, nearestEdge(rect), false, kind);
     event.preventDefault();
   });
@@ -2374,7 +2509,13 @@ function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 
   const stopDrag = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
     pointerId = -1;
-    if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+    try {
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+    } catch {
+      // Capture may already be gone after synthetic or cancelled drags.
+    }
+    panel.style.transition = '';
+    toggle.style.transition = '';
     if (kind === 'controls') syncPanelToggle();
     else syncTopControlsToggle();
     event.preventDefault();
