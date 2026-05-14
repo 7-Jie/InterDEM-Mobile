@@ -207,7 +207,8 @@ function computeChunk(payload: StepPayload): StepResult {
     );
     const fnElastic = contactStiffness.fnElastic;
     const fnDamp = vn < 0 ? -dampingC(meff, contactStiffness.kn, params.e) * vn : 0;
-    const fn = Math.max(0, fnElastic + fnDamp);
+    const normalForce = normalContactForce(contactStiffness, fnDamp);
+    const fn = normalForce.fn;
 
     const tangential = resolveTangentialContact(
       prev,
@@ -218,7 +219,7 @@ function computeChunk(payload: StepPayload): StepResult {
       stepDt,
       contactStiffness.kt,
       tangentialDamping(meff, contactStiffness.kt, params.e),
-      mu * fn,
+      mu * normalForce.frictionNormal,
     );
     nextPairContacts.set(key, tangential.state);
 
@@ -282,18 +283,20 @@ function computeChunk(payload: StepPayload): StepResult {
       const vn = vcx * contact.nx + vcy * contact.ny;
       const vt = vcx * contact.tx + vcy * contact.ty;
 
-      const endpointScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.55 : 0.18;
-      const endpointKtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.18 : 0.04;
-      const endpointMuScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.12 : 0.02;
-      const endpointCtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.4 : 0.2;
+      const endpointScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.25 : 0.035;
+      const endpointKtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.05 : 0.005;
+      const endpointMuScale = 0;
+      const endpointCtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.35 : 0.15;
       const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
       const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
       const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
+      const effectiveOverlap =
+        contact.feature === 0 ? contact.overlap : Math.min(contact.overlap, Math.max(0.35, particleRadius(i, a, b) * 0.035));
       const contactStiffness = contactStiffnessFor(
         params,
         wallKn,
         wallKt,
-        contact.overlap,
+        effectiveOverlap,
         particleRadius(i, a, b),
         Number.POSITIVE_INFINITY,
       );
@@ -303,7 +306,8 @@ function computeChunk(payload: StepPayload): StepResult {
           : tangentialDamping(m[i], contactStiffness.kt, params.ew) * endpointCtScale;
       const fnElastic = contactStiffness.fnElastic;
       const fnDamp = vn < 0 ? -dampingC(m[i], contactStiffness.kn, params.ew) * vn : 0;
-      const fn = Math.max(0, fnElastic + fnDamp);
+      const normalForce = normalContactForce(contactStiffness, fnDamp);
+      const fn = normalForce.fn;
 
       const tangential = resolveTangentialContact(
         prev,
@@ -314,7 +318,7 @@ function computeChunk(payload: StepPayload): StepResult {
         stepDt,
         contactStiffness.kt,
         wallCt,
-        wallMu * fn,
+        wallMu * normalForce.frictionNormal,
       );
       nextWallContacts.set(key, tangential.state);
 
@@ -383,7 +387,8 @@ function computeChunk(payload: StepPayload): StepResult {
       );
       const fnElastic = contactStiffness.fnElastic;
       const fnDamp = vn < 0 ? -dampingC(m[i], contactStiffness.kn, params.ew) * vn : 0;
-      const fn = Math.max(0, fnElastic + fnDamp);
+      const normalForce = normalContactForce(contactStiffness, fnDamp);
+      const fn = normalForce.fn;
 
       const tangential = resolveTangentialContact(
         prev,
@@ -394,7 +399,7 @@ function computeChunk(payload: StepPayload): StepResult {
         stepDt,
         contactStiffness.kt,
         tangentialDamping(m[i], contactStiffness.kt, params.ew),
-        muw * fn,
+        muw * normalForce.frictionNormal,
       );
       nextBoundaryContacts.set(key, tangential.state);
 
@@ -442,17 +447,31 @@ function tangentialDamping(mEff: number, k: number, restitution: number) {
 }
 
 function contactStiffnessFor(params: Params, kn: number, kt: number, overlap: number, radiusA: number, radiusB: number) {
-  if (params.contactModel !== 'hertz-mindlin') {
-    return { fnElastic: kn * overlap, kn, kt };
+  if (params.contactModel === 'linear') {
+    return { fnElastic: kn * overlap, kn, kt, adhesion: 0 };
   }
   const delta = Math.max(1e-9, overlap);
   const reff = effectiveRadius(radiusA, radiusB);
   const root = Math.sqrt(Math.max(1e-9, reff * delta));
+  const adhesion =
+    params.contactModel === 'hertz-mindlin-jkr'
+      ? Math.max(0, 1.5 * Math.PI * Math.max(0, params.jkrSurfaceEnergy) * reff)
+      : 0;
   return {
-    fnElastic: kn * Math.sqrt(Math.max(1e-9, reff)) * delta * Math.sqrt(delta),
+    fnElastic: kn * Math.sqrt(Math.max(1e-9, reff)) * delta * Math.sqrt(delta) - adhesion,
     kn: Math.max(1, 1.5 * kn * root),
     kt: Math.max(1, kt * root),
+    adhesion,
   };
+}
+
+function normalContactForce(contact: { fnElastic: number; adhesion: number }, fnDamp: number) {
+  if (contact.adhesion > 0) {
+    const fn = Math.max(-contact.adhesion, contact.fnElastic + fnDamp);
+    return { fn, frictionNormal: Math.max(0, fn + contact.adhesion) };
+  }
+  const fn = Math.max(0, contact.fnElastic + fnDamp);
+  return { fn, frictionNormal: fn };
 }
 
 function effectiveRadius(radiusA: number, radiusB: number) {
@@ -769,6 +788,7 @@ function solveCoreSegmentContactSphere(
   if (segl <= 1e-12) return null;
 
   const c = closestPointOnSegment(x[i], y[i], ax, ay, bx, by);
+  const endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
   let nx = x[i] - c.x;
   let ny = y[i] - c.y;
   let nl = Math.hypot(nx, ny);
@@ -784,7 +804,7 @@ function solveCoreSegmentContactSphere(
   const radius = particleRadius(i, a, b);
   const overlap = radius + wallRadius - nl;
   if (overlap <= 0) return null;
-  return { nx, ny, tx: -ny, ty: nx, overlap, px: x[i] - nx * radius, py: y[i] - ny * radius, feature: 0 };
+  return { nx, ny, tx: -ny, ty: nx, overlap, px: x[i] - nx * radius, py: y[i] - ny * radius, feature: endpointFeature };
 }
 
 function solveCoreSegmentContactEllipse(
@@ -808,6 +828,7 @@ function solveCoreSegmentContactEllipse(
   if (segl <= 1e-12) return null;
 
   let c = closestPointOnSegment(x[i], y[i], ax, ay, bx, by);
+  let endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
   let nx = x[i] - c.x;
   let ny = y[i] - c.y;
   let nl = Math.hypot(nx, ny);
@@ -823,6 +844,7 @@ function solveCoreSegmentContactEllipse(
   for (let iter = 0; iter < 4; iter++) {
     p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
     c = closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
+    endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
     const gx = p.x - c.x;
     const gy = p.y - c.y;
     const gl = Math.hypot(gx, gy);
@@ -834,10 +856,11 @@ function solveCoreSegmentContactEllipse(
 
   p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
   c = closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
+  endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
   const gap = (p.x - c.x) * nx + (p.y - c.y) * ny;
   const overlap = wallRadius - gap;
   if (overlap <= 0) return null;
-  return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature: 0 };
+  return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature: endpointFeature };
 }
 
 function solvePointContactSphere(

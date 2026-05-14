@@ -44,7 +44,7 @@ const WALL_CONNECTION_EPS = 1e-3;
 const OPEN_WALL_END_FADE_PX = 3;
 
 export type ParticleShape = 'ellipse' | 'sphere' | 'superellipse';
-export type ContactModel = 'linear' | 'hertz-mindlin';
+export type ContactModel = 'linear' | 'hertz-mindlin' | 'hertz-mindlin-jkr';
 export const PARTICLE_SHAPE_SPHERE = 0;
 export const PARTICLE_SHAPE_ELLIPSE = 1;
 export const PARTICLE_SHAPE_SUPERELLIPSE = 2;
@@ -56,6 +56,7 @@ export interface Params {
   superellipsePower: number;
   kn: number;
   kt: number;
+  jkrSurfaceEnergy: number;
   e: number;
   knw: number;
   ktw: number;
@@ -428,7 +429,8 @@ export class DEMSim {
         const contactStiffness = this.contactStiffness(kn, kt, contact.overlap, this.particleRadius(i), this.particleRadius(j));
         const fnElastic = contactStiffness.fnElastic;
         const fnDamp = vn < 0 ? -this.dampingC(meff, contactStiffness.kn, this.p.e) * vn : 0;
-        const Fn = Math.max(0, fnElastic + fnDamp);
+        const normalForce = this.normalContactForce(contactStiffness, fnDamp);
+        const Fn = normalForce.fn;
 
         const tangential = this.resolveTangentialContact(
           prev,
@@ -439,7 +441,7 @@ export class DEMSim {
           stepDt,
           contactStiffness.kt,
           this.tangentialDamping(meff, contactStiffness.kt, this.p.e),
-          mu * Fn,
+          mu * normalForce.frictionNormal,
         );
 
         nextPairContacts.set(key, tangential.state);
@@ -491,22 +493,29 @@ export class DEMSim {
           const vn = vcx * contact.nx + vcy * contact.ny;
           const vt = vcx * contact.tx + vcy * contact.ty;
 
-          const endpointScale = this.isSphere(i) ? 0.55 : 0.18;
-          const endpointKtScale = this.isSphere(i) ? 0.18 : 0.04;
-          const endpointMuScale = this.isSphere(i) ? 0.12 : 0.02;
-          const endpointCtScale = this.isSphere(i) ? 0.4 : 0.2;
+          const endpointScale = this.isSphere(i) ? 0.25 : 0.035;
+          const endpointKtScale = this.isSphere(i) ? 0.05 : 0.005;
+          const endpointMuScale = 0;
+          const endpointCtScale = this.isSphere(i) ? 0.35 : 0.15;
           const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
           const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
           const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
+          const effectiveOverlap =
+            contact.feature === 0 ? contact.overlap : Math.min(contact.overlap, Math.max(0.35, this.particleRadius(i) * 0.035));
           const contactStiffness = this.contactStiffness(wallKn, wallKt, contact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
+          const endpointContactStiffness =
+            contact.feature === 0
+              ? contactStiffness
+              : this.contactStiffness(wallKn, wallKt, effectiveOverlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
           const wallCt =
             contact.feature === 0
-              ? this.tangentialDamping(m[i], contactStiffness.kt, this.p.ew)
-              : this.tangentialDamping(m[i], contactStiffness.kt, this.p.ew) * 0.4;
+              ? this.tangentialDamping(m[i], endpointContactStiffness.kt, this.p.ew)
+              : this.tangentialDamping(m[i], endpointContactStiffness.kt, this.p.ew) * 0.4;
           const contactCt = contact.feature === 0 ? wallCt : wallCt * endpointCtScale / 0.4;
-          const fnElastic = contactStiffness.fnElastic;
-          const fnDamp = vn < 0 ? -this.dampingC(m[i], contactStiffness.kn, this.p.ew) * vn : 0;
-          const Fn = Math.max(0, fnElastic + fnDamp);
+          const fnElastic = endpointContactStiffness.fnElastic;
+          const fnDamp = vn < 0 ? -this.dampingC(m[i], endpointContactStiffness.kn, this.p.ew) * vn : 0;
+          const normalForce = this.normalContactForce(endpointContactStiffness, fnDamp);
+          const Fn = normalForce.fn;
 
           const tangential = this.resolveTangentialContact(
             prev,
@@ -515,9 +524,9 @@ export class DEMSim {
             contact.ty,
             vt,
             stepDt,
-            contactStiffness.kt,
+            endpointContactStiffness.kt,
             contactCt,
-            wallMu * Fn,
+            wallMu * normalForce.frictionNormal,
           );
 
           nextWallContacts.set(key, tangential.state);
@@ -575,7 +584,8 @@ export class DEMSim {
           const contactStiffness = this.contactStiffness(knw, ktw, contact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
           const fnElastic = contactStiffness.fnElastic;
           const fnDamp = vn < 0 ? -this.dampingC(m[i], contactStiffness.kn, this.p.ew) * vn : 0;
-          const Fn = Math.max(0, fnElastic + fnDamp);
+          const normalForce = this.normalContactForce(contactStiffness, fnDamp);
+          const Fn = normalForce.fn;
 
           const tangential = this.resolveTangentialContact(
             prev,
@@ -586,7 +596,7 @@ export class DEMSim {
             stepDt,
             contactStiffness.kt,
             this.tangentialDamping(m[i], contactStiffness.kt, this.p.ew),
-            muw * Fn,
+            muw * normalForce.frictionNormal,
           );
 
           nextBoundaryContacts.set(key, tangential.state);
@@ -715,19 +725,33 @@ export class DEMSim {
   }
 
   private contactStiffness(kn: number, kt: number, overlap: number, radiusA: number, radiusB: number) {
-    if (this.p.contactModel !== 'hertz-mindlin') {
-      return { fnElastic: kn * overlap, kn, kt };
+    if (this.p.contactModel === 'linear') {
+      return { fnElastic: kn * overlap, kn, kt, adhesion: 0 };
     }
     const delta = Math.max(1e-9, overlap);
     const reff = this.effectiveRadius(radiusA, radiusB);
     const root = Math.sqrt(Math.max(1e-9, reff * delta));
     const normalK = Math.max(1, 1.5 * kn * root);
     const tangentialK = Math.max(1, kt * root);
+    const adhesion =
+      this.p.contactModel === 'hertz-mindlin-jkr'
+        ? Math.max(0, 1.5 * Math.PI * Math.max(0, this.p.jkrSurfaceEnergy) * reff)
+        : 0;
     return {
-      fnElastic: kn * Math.sqrt(Math.max(1e-9, reff)) * delta * Math.sqrt(delta),
+      fnElastic: kn * Math.sqrt(Math.max(1e-9, reff)) * delta * Math.sqrt(delta) - adhesion,
       kn: normalK,
       kt: tangentialK,
+      adhesion,
     };
+  }
+
+  private normalContactForce(contact: { fnElastic: number; adhesion: number }, fnDamp: number) {
+    if (contact.adhesion > 0) {
+      const fn = Math.max(-contact.adhesion, contact.fnElastic + fnDamp);
+      return { fn, frictionNormal: Math.max(0, fn + contact.adhesion) };
+    }
+    const fn = Math.max(0, contact.fnElastic + fnDamp);
+    return { fn, frictionNormal: fn };
   }
 
   private effectiveRadius(radiusA: number, radiusB: number) {
@@ -751,6 +775,7 @@ export class DEMSim {
 
   private centerSegmentDistance(i: number, ax: number, ay: number, bx: number, by: number) {
     const c = this.closestPointOnSegment(this.x[i], this.y[i], ax, ay, bx, by);
+    const endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
     return Math.hypot(this.x[i] - c.x, this.y[i] - c.y);
   }
 
@@ -884,7 +909,7 @@ export class DEMSim {
       overlap,
       px: this.x[i] - nx * radius,
       py: this.y[i] - ny * radius,
-      feature: 0,
+      feature: endpointFeature,
     };
   }
 
@@ -1045,6 +1070,7 @@ export class DEMSim {
     if (segl <= 1e-12) return null;
 
     let c = this.closestPointOnSegment(this.x[i], this.y[i], ax, ay, bx, by);
+    let endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
     let nx = this.x[i] - c.x;
     let ny = this.y[i] - c.y;
     let nl = Math.hypot(nx, ny);
@@ -1065,6 +1091,7 @@ export class DEMSim {
     for (let iter = 0; iter < 4; iter++) {
       p = this.supportPointWorld(i, -nx, -ny);
       c = this.closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
+      endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
       const gx = p.x - c.x;
       const gy = p.y - c.y;
       const gl = Math.hypot(gx, gy);
@@ -1076,6 +1103,7 @@ export class DEMSim {
 
     p = this.supportPointWorld(i, -nx, -ny);
     c = this.closestPointOnSegment(p.x, p.y, ax, ay, bx, by);
+    endpointFeature = c.t < 0.02 ? 1 : c.t > 0.98 ? 2 : 0;
     const gap = (p.x - c.x) * nx + (p.y - c.y) * ny;
     const overlap = wallRadius - gap;
     if (overlap <= 0) return null;
@@ -1088,7 +1116,7 @@ export class DEMSim {
       overlap,
       px: p.x,
       py: p.y,
-      feature: 0,
+      feature: endpointFeature,
     };
   }
 

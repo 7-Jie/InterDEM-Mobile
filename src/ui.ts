@@ -67,6 +67,7 @@ export interface UIState {
   factoryDirY: number;
   kn: number;
   kt: number;
+  jkrSurfaceEnergy: number;
   knw: number;
   ktw: number;
   mu: number;
@@ -280,6 +281,12 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(steppingSection.body, 'Substeps', 1, 12, 1, 'substeps', formatInteger);
   mkRange(steppingSection.body, 'Cell size', 16, 96, 1, 'cell', formatInteger);
   mkRange(steppingSection.body, 'Max speed', 200, 4000, 50, 'maxSpeed', formatInteger);
+  const steppingHealthNote = document.createElement('div');
+  steppingHealthNote.className = 'ui-note';
+  steppingSection.body.appendChild(steppingHealthNote);
+  syncers.push(() => {
+    steppingHealthNote.textContent = steppingHealthText(state);
+  });
 
   const generatorSection = makeSection('Generator / Spawn');
   demLayer.body.appendChild(generatorSection.wrap);
@@ -319,9 +326,11 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkSelect(contactSection.body, 'Model', 'contactModel', [
     { label: 'Linear spring', value: 'linear' },
     { label: 'Hertz-Mindlin', value: 'hertz-mindlin' },
+    { label: 'Hertz-Mindlin JKR', value: 'hertz-mindlin-jkr' },
   ]);
   mkRange(contactSection.body, 'kn', 1e4, 2e7, 1e4, 'kn', formatCompact);
   mkRange(contactSection.body, 'kt', 1e4, 2e7, 1e4, 'kt', formatCompact);
+  mkRange(contactSection.body, 'JKR surface energy', 0, 5000, 10, 'jkrSurfaceEnergy', formatCompact);
   mkRange(contactSection.body, 'kn wall', 1e4, 2e7, 1e4, 'knw', formatCompact);
   mkRange(contactSection.body, 'kt wall', 1e4, 2e7, 1e4, 'ktw', formatCompact);
   mkRange(contactSection.body, 'Restitution', 0.02, 0.95, 0.01, 'e', formatFixed2);
@@ -1594,6 +1603,7 @@ type NumericKey =
   | 'factorySpeed'
   | 'kn'
   | 'kt'
+  | 'jkrSurfaceEnergy'
   | 'knw'
   | 'ktw'
   | 'mu'
@@ -1692,6 +1702,25 @@ function formatInteger(value: number) {
 
 function formatMilliseconds(value: number) {
   return `${(value * 1000).toFixed(2)} ms`;
+}
+
+function steppingHealthText(state: UIState) {
+  const radius = Math.max(1, state.radius);
+  const density = Math.max(1e-6, state.particleDensity);
+  const mass = Math.PI * radius * radius * density;
+  const overlap = Math.max(0.02 * radius, 0.1);
+  const effectiveRadius = radius;
+  const hertzRoot = Math.sqrt(Math.max(1e-9, effectiveRadius * overlap));
+  const kParticle =
+    state.contactModel === 'linear' ? Math.max(1, state.kn) : Math.max(1, 1.5 * Math.max(1, state.kn) * hertzRoot);
+  const kWall =
+    state.contactModel === 'linear' ? Math.max(1, state.knw) : Math.max(1, 1.5 * Math.max(1, state.knw) * hertzRoot);
+  const kMax = Math.max(kParticle, kWall);
+  const criticalDt = 0.2 * Math.sqrt(mass / kMax);
+  const substepDt = state.dt / Math.max(1, Math.round(state.substeps));
+  const index = substepDt / Math.max(1e-9, criticalDt);
+  const status = index <= 0.7 ? 'Good' : index <= 1 ? 'Marginal' : 'Too large';
+  return `Rayleigh/contact health ${status}: substep ${formatMilliseconds(substepDt)}, advised <= ${formatMilliseconds(criticalDt)} (index ${index.toFixed(2)}).`;
 }
 
 function formatSeconds(value: number) {

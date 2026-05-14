@@ -191,6 +191,7 @@ const params: Params = {
   superellipsePower: 4.0,
   kn: 5e6,
   kt: 5e6,
+  jkrSurfaceEnergy: 0,
   e: 0.35,
   knw: 5e6,
   ktw: 5e6,
@@ -279,6 +280,7 @@ const uiState: UIState = {
   factoryDirY: 1,
   kn: params.kn,
   kt: params.kt,
+  jkrSurfaceEnergy: params.jkrSurfaceEnergy,
   knw: params.knw,
   ktw: params.ktw,
   mu: params.mu,
@@ -656,6 +658,7 @@ function applyUIToParams() {
   }
   params.kn = uiState.kn;
   params.kt = uiState.kt;
+  params.jkrSurfaceEnergy = uiState.jkrSurfaceEnergy;
   params.knw = uiState.knw;
   params.ktw = uiState.ktw;
   params.mu = uiState.mu;
@@ -1722,7 +1725,7 @@ function runPythonControlScript(script: string) {
       updatePostProcessing(true);
       continue;
     }
-    match = line.match(/^set_contact\(['"]?(linear|hertz-mindlin)['"]?\)$/);
+    match = line.match(/^set_contact\(['"]?(linear|hertz-mindlin|hertz-mindlin-jkr)['"]?\)$/);
     if (match) {
       uiState.contactModel = match[1] as UIState['contactModel'];
       applyUIToParams();
@@ -1838,6 +1841,7 @@ function hopperOptionsFromArgs(args: Map<string, string>): Partial<HopperPresetO
 function applyContactParamArgs(args: Map<string, string>) {
   uiState.kn = numberArg(args, 'kn', uiState.kn, 1e4, 2e7);
   uiState.kt = numberArg(args, 'kt', uiState.kt, 1e4, 2e7);
+  uiState.jkrSurfaceEnergy = numberArg(args, 'jkr_surface_energy', uiState.jkrSurfaceEnergy, 0, 5000);
   uiState.knw = numberArg(args, 'knw', uiState.knw, 1e4, 2e7);
   uiState.ktw = numberArg(args, 'ktw', uiState.ktw, 1e4, 2e7);
   uiState.mu = numberArg(args, 'mu', uiState.mu, 0, 1.2);
@@ -1906,15 +1910,11 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   selectedWallGroupIds.add(topGroup);
   uiState.postVariable = 'shear-stress';
   uiState.postPlot = 'stress-strain';
-  uiState.contactModel = 'hertz-mindlin';
+  if (uiState.contactModel === 'linear') uiState.contactModel = 'hertz-mindlin';
   uiState.g = 0;
   uiState.gravityDirX = 0;
   uiState.gravityDirY = 1;
   uiState.damp = 0.85;
-  uiState.kn = 1.2e6;
-  uiState.kt = 8e5;
-  uiState.knw = 1.2e6;
-  uiState.ktw = 8e5;
   fillParticlesInBox(left, top, right, bottom, particleCount, 'ellipse', finiteOr(options.marginScale, 1.04));
   const initialA = sim.a.slice(0, sim.n);
   const initialB = sim.b.slice(0, sim.n);
@@ -2152,10 +2152,10 @@ function loadPythonPreset(preset: PythonPreset) {
       "# Stage order: no-gravity particle growth, load-controlled top platen compaction, constant-load stabilization, then constant-load shear.",
       "set_shape('ellipse')",
       "set_contact('hertz-mindlin')",
-      "set_contact_params(kn=1200000, kt=800000, knw=1200000, ktw=800000, mu=0.55, muw=0.35, damping=0.85, rolling_drag=0.12)",
+      "set_contact_params(kn=12000000, kt=8000000, knw=12000000, ktw=8000000, mu=0.55, muw=0.35, damping=0.85, rolling_drag=0.12)",
       "set_plot('stress-strain')",
       "set_post('shear-stress')",
-      "setup_shear_test(particles=720, initial_radius=13, radius=18, grow_time=1.2, gravity=900, dt=0.002, target_normal_stress=350000, max_top_velocity=35, normal_load_gain=0.00000007, compact_time=2.0, settle_time=1.0, shear_speed=48, chamber_left=0.18, chamber_right=0.82, chamber_top=0.18, chamber_bottom=0.84, margin_scale=1.04)",
+      "setup_shear_test(particles=720, initial_radius=13, radius=20, grow_time=1.2, gravity=900, dt=0.0005, target_normal_stress=35000, max_top_velocity=35, normal_load_gain=0.00000007, compact_time=5.0, settle_time=3.0, shear_speed=20, chamber_left=0.18, chamber_right=0.82, chamber_top=0.18, chamber_bottom=0.84, margin_scale=1.04)",
       "plot('shear-stress')",
       "run()",
     ].join('\n');
@@ -3119,4 +3119,51 @@ function syncToolSummaries() {
 function closeMenu(id: string) {
   const menu = document.getElementById(id);
   if (menu instanceof HTMLDetailsElement) menu.open = false;
+}
+
+if (import.meta.env.DEV) {
+  (window as unknown as {
+    __interdemDebug?: {
+      runSteps(count: number): Promise<{
+        simTime: number;
+        particles: number;
+        contacts: number;
+        postVariable: string;
+        postPlot: string;
+      }>;
+    };
+  }).__interdemDebug = {
+    async runSteps(count: number) {
+      const steps = Math.max(0, Math.min(200000, Math.floor(count)));
+      const wasPaused = paused;
+      paused = true;
+      for (let i = 0; i < steps; i++) {
+        advancePresetScenario();
+        advanceWallMotions();
+        alignActiveShearScenario();
+        advanceFactories();
+        sim.step();
+        applySettlingFluidCoupling(params.dt);
+        cfdStepCounter++;
+        const cfdRatio = Math.max(1, Math.min(50, Math.round(uiState.cfdTimeStepRatio)));
+        if (uiState.cfdEnabled && cfdStepCounter >= cfdRatio) {
+          cfd.step(sim, cfdSettings(), params.dt * cfdStepCounter);
+          cfdStepCounter = 0;
+        }
+        applyParticleSinks();
+        simTime += params.dt;
+      }
+      paused = wasPaused;
+      accumulator = 0;
+      updatePostProcessing(true);
+      ui.sync();
+      return {
+        simTime,
+        particles: sim.n,
+        contacts: sim.contactCount,
+        postVariable: uiState.postVariable,
+        postPlot: uiState.postPlot,
+      };
+    },
+  };
 }
