@@ -1896,11 +1896,11 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const bottomGroup = allocWallGroup();
   sim.addWallWithGroup(left, bottom, right, bottom, bottomGroup);
   geometryGroups.set(bottomGroup, makeLineGeometry(left, bottom, right, bottom));
-  addShearPlatenTeeth(bottomGroup, left, right, bottom, -1, targetRadius);
+  addShearPlatenRoughness(bottomGroup, left, right, bottom, -1, targetRadius);
   const topGroup = allocWallGroup();
   sim.addWallWithGroup(left, top, right, top, topGroup);
   geometryGroups.set(topGroup, makeLineGeometry(left, top, right, top));
-  addShearPlatenTeeth(topGroup, left, right, top, 1, targetRadius);
+  addShearPlatenRoughness(topGroup, left, right, top, 1, targetRadius);
   const leftGroup = allocWallGroup();
   sim.addWallWithGroup(left, top, left, bottom, leftGroup);
   geometryGroups.set(leftGroup, makeLineGeometry(left, top, left, bottom));
@@ -1966,19 +1966,26 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   alignShearSideWalls(presetScenario);
 }
 
-function addShearPlatenTeeth(group: number, left: number, right: number, y: number, direction: -1 | 1, radius: number) {
+function addShearPlatenRoughness(group: number, left: number, right: number, y: number, direction: -1 | 1, radius: number) {
   const width = Math.max(1, right - left);
-  const spacing = Math.max(radius * 1.45, 8);
-  const height = Math.max(radius * 0.28, 4);
-  const half = spacing * 0.34;
+  const spacing = Math.max(radius * 2.25, 12);
+  const height = Math.max(radius * 0.22, 3.5);
   const count = Math.max(4, Math.floor(width / spacing));
+  const segments = 8;
   for (let i = 0; i < count; i++) {
     const cx = left + ((i + 0.5) / count) * width;
-    const x0 = Math.max(left, cx - half);
-    const x1 = Math.min(right, cx + half);
-    const tipY = y + direction * height;
-    sim.addWallWithGroup(x0, y, cx, tipY, group);
-    sim.addWallWithGroup(cx, tipY, x1, y, group);
+    const half = Math.min(spacing * 0.42, width / count * 0.42);
+    let prevX = Math.max(left, cx - half);
+    let prevY = y;
+    for (let j = 1; j <= segments; j++) {
+      const t = j / segments;
+      const x = Math.max(left, Math.min(right, cx - half + 2 * half * t));
+      const yOffset = direction * height * 0.5 * (1 - Math.cos(Math.PI * 2 * t));
+      const nextY = y + yOffset;
+      if (Math.hypot(x - prevX, nextY - prevY) > 1e-6) sim.addWallWithGroup(prevX, prevY, x, nextY, group);
+      prevX = x;
+      prevY = nextY;
+    }
   }
 }
 

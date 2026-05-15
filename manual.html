@@ -8,6 +8,7 @@
     :root {
       color-scheme: dark;
       --bg: #0b0f12;
+      --bg-top: #0d1217;
       --panel: rgba(14, 20, 26, 0.92);
       --panel-strong: rgba(18, 28, 36, 0.96);
       --border: rgba(67, 95, 116, 0.9);
@@ -20,6 +21,46 @@
       --shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
     }
 
+    body[data-theme='aurora'] {
+      --bg: #0b1014;
+      --bg-top: #101916;
+      --panel: rgba(14, 24, 25, 0.92);
+      --panel-strong: rgba(16, 34, 35, 0.96);
+      --border: rgba(93, 140, 129, 0.9);
+      --accent: #7cf2bf;
+      --accent-2: #1f604c;
+      --accent-3: #173d35;
+      --good: #ffdc7a;
+    }
+
+    body[data-theme='paper'] {
+      color-scheme: light;
+      --bg: #edf3f6;
+      --bg-top: #f8fbfd;
+      --panel: rgba(255, 255, 255, 0.94);
+      --panel-strong: rgba(247, 251, 253, 0.98);
+      --border: rgba(94, 119, 136, 0.62);
+      --text: #11212b;
+      --muted: #425b6d;
+      --accent: #1769aa;
+      --accent-2: #d8eaf8;
+      --accent-3: #eef7fd;
+      --good: #1e8751;
+      --shadow: 0 16px 38px rgba(45, 75, 95, 0.15);
+    }
+
+    body[data-lang='zh'] .en-only,
+    body[data-lang='en'] .zh-only {
+      display: none !important;
+    }
+
+    body[data-lang='zh'] .section > .steps,
+    body[data-lang='zh'] .section > .grid,
+    body[data-lang='zh'] .section > .list,
+    body[data-lang='zh'] .section > .tip-box {
+      display: none;
+    }
+
     * {
       box-sizing: border-box;
     }
@@ -30,7 +71,7 @@
       min-height: 100%;
       background:
         radial-gradient(circle at top, rgba(57, 104, 145, 0.18), transparent 30%),
-        linear-gradient(180deg, #0d1217 0%, var(--bg) 100%);
+        linear-gradient(180deg, var(--bg-top) 0%, var(--bg) 100%);
       color: var(--text);
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
     }
@@ -97,6 +138,122 @@
     .hero {
       padding: 28px;
       margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .manual-logo {
+      display: inline-grid;
+      grid-template-columns: 72px 1fr;
+      gap: 16px;
+      align-items: center;
+    }
+
+    .manual-mark {
+      position: relative;
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 48% 48%, #f8fcff 0 10%, #6ce8ff 11% 20%, transparent 21%),
+        radial-gradient(circle at center, rgba(120, 183, 255, 0.2), rgba(12, 27, 38, 0.95) 65%);
+      box-shadow: 0 0 26px rgba(120, 183, 255, 0.35);
+    }
+
+    .manual-mark::before,
+    .manual-mark::after {
+      content: '';
+      position: absolute;
+      inset: 16px -10px;
+      border: 2px solid var(--accent);
+      border-radius: 50%;
+      animation: manual-orbit 5.2s linear infinite;
+    }
+
+    .manual-mark::after {
+      inset: -8px 18px;
+      border-color: var(--good);
+      animation-duration: 7s;
+      animation-direction: reverse;
+    }
+
+    @keyframes manual-orbit {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .manual-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 18px;
+    }
+
+    .manual-controls button {
+      min-height: 34px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel-strong);
+      color: var(--text);
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .manual-controls button[aria-pressed='true'] {
+      border-color: var(--accent);
+      background: var(--accent-2);
+      color: var(--text);
+    }
+
+    .visual-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .visual-card {
+      min-height: 112px;
+      border-radius: 14px;
+      border: 1px solid rgba(80, 119, 146, 0.86);
+      background: var(--panel-strong);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .visual-card::before {
+      content: '';
+      position: absolute;
+      left: 10%;
+      right: 10%;
+      bottom: 28px;
+      height: 14px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--good));
+      animation: shear-wave 3s ease-in-out infinite alternate;
+    }
+
+    .visual-card::after {
+      content: '';
+      position: absolute;
+      width: 30px;
+      height: 20px;
+      border-radius: 50%;
+      left: 42%;
+      top: 32px;
+      border: 2px solid var(--accent);
+      transform: rotate(-22deg);
+      animation: particle-rock 2.6s ease-in-out infinite;
+    }
+
+    @keyframes shear-wave {
+      from { transform: translateX(-8px); }
+      to { transform: translateX(8px); }
+    }
+
+    @keyframes particle-rock {
+      0%, 100% { transform: rotate(-22deg) translateY(0); }
+      50% { transform: rotate(18deg) translateY(8px); }
     }
 
     .eyebrow {
@@ -133,7 +290,7 @@
     h3 {
       font-size: 17px;
       margin-bottom: 8px;
-      color: #d8e7f5;
+      color: var(--text);
     }
 
     p {
@@ -205,7 +362,7 @@
     }
 
     .section-note {
-      color: #b7cada;
+      color: var(--muted);
       font-size: 13px;
     }
 
@@ -229,6 +386,19 @@
 
     .list li + li {
       margin-top: 8px;
+    }
+
+    .zh-summary {
+      margin-top: 12px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(64, 86, 103, 0.82);
+      background: var(--panel-strong);
+      color: var(--muted);
+    }
+
+    .zh-summary p:first-child {
+      margin-top: 0;
     }
 
     .kbd {
@@ -384,6 +554,14 @@
       .schematic {
         grid-template-columns: 1fr;
       }
+
+      .visual-strip {
+        grid-template-columns: 1fr;
+      }
+
+      .manual-logo {
+        grid-template-columns: 1fr;
+      }
     }
 
     @media (min-width: 1260px) {
@@ -393,71 +571,94 @@
     }
   </style>
 </head>
-<body>
+<body data-theme="ocean" data-lang="en">
   <aside class="manual-nav">
-    <strong>Manual Framework</strong>
-    <a href="#overview">Overview</a>
-    <a href="#framework">Layered Framework</a>
-    <a href="#quick-start">Quick Start</a>
-    <a href="#controls">Control Panel</a>
-    <a href="#contact-models">Contact Models</a>
-    <a href="#validation">Validation Cases</a>
-    <a href="#cfd-dem">CFD-DEM and VOF</a>
-    <a href="#remote">Remote Compute</a>
-    <a href="#tips">Practical Tips</a>
+    <strong><span class="en-only">Manual Framework</span><span class="zh-only">手册框架</span></strong>
+    <a href="#overview"><span class="en-only">Overview</span><span class="zh-only">总览</span></a>
+    <a href="#framework"><span class="en-only">Layered Framework</span><span class="zh-only">分层框架</span></a>
+    <a href="#quick-start"><span class="en-only">Quick Start</span><span class="zh-only">快速开始</span></a>
+    <a href="#controls"><span class="en-only">Control Panel</span><span class="zh-only">控制面板</span></a>
+    <a href="#contact-models"><span class="en-only">Contact Models</span><span class="zh-only">接触模型</span></a>
+    <a href="#validation"><span class="en-only">Validation Cases</span><span class="zh-only">验证算例</span></a>
+    <a href="#cfd-dem">CFD-DEM / VOF</a>
+    <a href="#remote"><span class="en-only">Remote Compute</span><span class="zh-only">远程计算</span></a>
+    <a href="#tips"><span class="en-only">Practical Tips</span><span class="zh-only">使用建议</span></a>
   </aside>
   <main class="page">
     <section class="hero" id="overview">
-      <span class="eyebrow">InterDEM Mobile Manual</span>
-      <h1>InterDEM Mobile</h1>
-      <p>
-        InterDEM Mobile is the touch-first version of InterDEM for phones and tablets. It keeps the DEM sandbox,
-        geometric walls, moving boundaries, factories, and sinks, but organizes the controls for mobile use and
-        lets you steer gravity by tilting the device.
+      <div class="manual-logo">
+        <i class="manual-mark" aria-hidden="true"></i>
+        <div>
+          <span class="eyebrow"><span class="en-only">InterDEM Mobile Manual</span><span class="zh-only">InterDEM 移动端手册</span></span>
+          <h1>InterDEM Mobile</h1>
+        </div>
+      </div>
+      <p class="en-only">
+        InterDEM Mobile is a touch-first DEM and CFD-DEM sandbox for particles, geometric walls, moving boundaries,
+        factories, sinks, validation presets, and live post-processing.
       </p>
+      <p class="zh-only">
+        InterDEM Mobile 是面向触屏的 DEM 与 CFD-DEM 沙盒，支持颗粒、几何边界、运动墙、颗粒工厂、颗粒汇、验证算例和实时后处理。
+      </p>
+      <div class="visual-strip" aria-hidden="true">
+        <div class="visual-card"></div>
+        <div class="visual-card"></div>
+        <div class="visual-card"></div>
+      </div>
+      <div class="manual-controls" aria-label="Manual display controls">
+        <button type="button" data-lang-button="en">English</button>
+        <button type="button" data-lang-button="zh">中文</button>
+        <button type="button" data-theme-button="ocean">Ocean</button>
+        <button type="button" data-theme-button="aurora">Aurora</button>
+        <button type="button" data-theme-button="paper">Paper</button>
+      </div>
       <div class="hero-actions">
-        <a class="btn" href="./index.html">Open InterDEM Mobile</a>
-        <a class="btn secondary" href="https://github.com/7-Jie/InterDEM-Mobile" target="_blank" rel="noopener noreferrer">Project Repo</a>
+        <a class="btn" href="./index.html"><span class="en-only">Open InterDEM Mobile</span><span class="zh-only">打开 InterDEM</span></a>
+        <a class="btn secondary" href="https://github.com/7-Jie/InterDEM-Mobile" target="_blank" rel="noopener noreferrer"><span class="en-only">Project Repo</span><span class="zh-only">项目仓库</span></a>
       </div>
     </section>
 
     <section class="section" id="framework">
       <div class="section-header">
-        <h2>Layered Framework</h2>
-        <span class="section-note">Click a layer to expand the theory and workflow</span>
+        <h2><span class="en-only">Layered Framework</span><span class="zh-only">分层框架</span></h2>
+        <span class="section-note"><span class="en-only">Click a layer to expand the theory and workflow</span><span class="zh-only">点击每一层查看理论和操作流程</span></span>
       </div>
       <div class="schematic">
-        <span>DEM particles<br>contacts and motion</span>
-        <span>Boundaries<br>walls, factories, sinks</span>
-        <span>Post<br>stress, force, flow</span>
+        <span><span class="en-only">DEM particles<br>contacts and motion</span><span class="zh-only">DEM 颗粒<br>接触与运动</span></span>
+        <span><span class="en-only">Boundaries<br>walls, factories, sinks</span><span class="zh-only">边界<br>墙体、工厂、颗粒汇</span></span>
+        <span><span class="en-only">Post<br>stress, force, flow</span><span class="zh-only">后处理<br>应力、力、流动</span></span>
       </div>
       <div class="layer-stack">
         <details class="layer-card" open>
-          <summary>Layer 1: DEM Contact Mechanics</summary>
+          <summary><span class="en-only">Layer 1: DEM Contact Mechanics</span><span class="zh-only">第 1 层：DEM 接触力学</span></summary>
           <div>
-            <p>Particles interact through normal, tangential, damping, friction, and optional JKR adhesion terms.</p>
+            <p class="en-only">Particles interact through normal, tangential, damping, friction, and optional JKR adhesion terms.</p>
+            <p class="zh-only">颗粒通过法向力、切向力、阻尼、摩擦以及可选的 JKR 黏附项相互作用。</p>
             <p class="equation">F_n = k_n delta + c_n v_n,   |F_t| &lt;= mu F_n</p>
             <p class="equation">Hertz-Mindlin: F_n = k_n sqrt(R*) delta^(3/2),   k_t = k_t0 sqrt(R* delta)</p>
           </div>
         </details>
         <details class="layer-card">
-          <summary>Layer 2: Walls and End Caps</summary>
+          <summary><span class="en-only">Layer 2: Walls and End Caps</span><span class="zh-only">第 2 层：墙体与端帽</span></summary>
           <div>
-            <p>Line walls are treated as capped segments. The cap prevents particles from escaping at finite line ends, while open-end stiffness and friction are regularized to avoid a corner impulse.</p>
+            <p class="en-only">Line walls are treated as capped segments. The cap prevents particles from escaping at finite line ends, while open-end stiffness and friction are regularized to avoid a corner impulse.</p>
+            <p class="zh-only">线墙被视为带端帽的线段。端帽阻止颗粒从有限长度墙端逃逸，同时对开放端的刚度和摩擦进行正则化，避免尖角冲击。</p>
             <p class="equation">d = distance(surface point, nearest point on capped wall)</p>
           </div>
         </details>
         <details class="layer-card">
-          <summary>Layer 3: Stepping Stability</summary>
+          <summary><span class="en-only">Layer 3: Stepping Stability</span><span class="zh-only">第 3 层：时间步稳定性</span></summary>
           <div>
-            <p>The health index compares the selected DEM substep with a stiffness-based contact time estimate. A small index means the selected step can resolve the fastest contact vibration.</p>
+            <p class="en-only">The health index compares the selected DEM substep with a stiffness-based contact time estimate. A small index means the selected step can resolve the fastest contact vibration.</p>
+            <p class="zh-only">健康指数将当前 DEM 子步长与基于接触刚度估计的建议步长比较。指数越小，说明当前步长越能解析快速接触振动。</p>
             <p class="equation">health index = (dt / substeps) / dt_advised</p>
           </div>
         </details>
         <details class="layer-card">
-          <summary>Layer 4: Validation and Post Processing</summary>
+          <summary><span class="en-only">Layer 4: Validation and Post Processing</span><span class="zh-only">第 4 层：验证与后处理</span></summary>
           <div>
-            <p>Preset cases connect geometry, physics, solver settings, and post variables so the same scene can be inspected as a stress-strain curve, distribution, or time series.</p>
+            <p class="en-only">Preset cases connect geometry, physics, solver settings, and post variables so the same scene can be inspected as a stress-strain curve, distribution, or time series.</p>
+            <p class="zh-only">预设算例把几何、物理参数、求解设置和后处理变量连接起来，同一场景可以用应力-应变曲线、分布图或时间序列检查。</p>
           </div>
         </details>
       </div>
@@ -465,37 +666,40 @@
 
     <section class="section" id="quick-start">
       <div class="section-header">
-        <h2>Quick Start</h2>
-        <span class="section-note">A good first path through the interface</span>
+        <h2><span class="en-only">Quick Start</span><span class="zh-only">快速开始</span></h2>
+        <span class="section-note"><span class="en-only">A good first path through the interface</span><span class="zh-only">建议的首次使用路径</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>建议流程：先用 <code>Generator</code> 或 <code>Spawn Burst</code> 生成颗粒，再用线、矩形、圆形或三角形绘制边界；随后在左侧面板中调整接触刚度、摩擦、重力、时间步和渲染。若需要入口、出口或运动边界，可先选择几何对象，再绑定工厂、颗粒汇或墙体运动。</p>
       </div>
       <div class="steps">
         <div class="step">
           <div>
-            <h3>Spawn particles</h3>
+            <h3><span class="en-only">Spawn particles</span><span class="zh-only">生成颗粒</span></h3>
             <p>Choose <code>Generator</code>, click once to add one particle, or use <code>Spawn Burst</code> in the top bar to add many at once.</p>
           </div>
         </div>
         <div class="step">
           <div>
-            <h3>Create walls</h3>
+            <h3><span class="en-only">Create walls</span><span class="zh-only">创建边界墙</span></h3>
             <p>Use <code>Line</code>, <code>Rect</code>, <code>Circle</code>, or <code>Triangle</code> and drag on the canvas to create a geometric wall.</p>
           </div>
         </div>
         <div class="step">
           <div>
-            <h3>Adjust physics</h3>
+            <h3><span class="en-only">Adjust physics</span><span class="zh-only">调整物理参数</span></h3>
             <p>Open the left control panel and tune contact stiffness, friction, gravity, stepping, wall radius, and rendering style.</p>
           </div>
         </div>
         <div class="step">
           <div>
-            <h3>Drive geometry</h3>
+            <h3><span class="en-only">Drive geometry</span><span class="zh-only">驱动几何边界</span></h3>
             <p>Use <code>Select Dynamic Wall</code> in <code>Wall Motion</code>, click a generated wall, then start linear motion or rotation.</p>
           </div>
         </div>
         <div class="step">
           <div>
-            <h3>Add inflow and outflow</h3>
+            <h3><span class="en-only">Add inflow and outflow</span><span class="zh-only">添加入口与出口</span></h3>
             <p>Use <code>Select Factory</code> or <code>Select Sink</code>, click a geometry, then start or pause particle generation and deletion.</p>
           </div>
         </div>
@@ -504,8 +708,11 @@
 
     <section class="section" id="mobile-topbar">
       <div class="section-header">
-        <h2>Mobile Top Bar</h2>
-        <span class="section-note">Grouped controls for phone-sized screens</span>
+        <h2><span class="en-only">Mobile Top Bar</span><span class="zh-only">移动端顶部栏</span></h2>
+        <span class="section-note"><span class="en-only">Grouped controls for phone-sized screens</span><span class="zh-only">适合手机屏幕的分组控制</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>顶部栏包含倾角重力、暂停/单步、批量生成、全屏、主题、帮助和隐藏按钮。手机屏幕上可把按钮面板收起到左右边界，只保留箭头按钮。</p>
       </div>
       <div class="grid">
         <article class="card">
@@ -541,8 +748,11 @@
 
     <section class="section" id="toolbar">
       <div class="section-header">
-        <h2>Toolbar Tools</h2>
-        <span class="section-note">Grouped touch controls above the canvas</span>
+        <h2><span class="en-only">Toolbar Tools</span><span class="zh-only">工具栏</span></h2>
+        <span class="section-note"><span class="en-only">Grouped touch controls above the canvas</span><span class="zh-only">画布上方的触控工具</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>工具栏用于生成颗粒、拖拽颗粒或墙体、绘制几何边界、删除对象和清理局部堵塞。常用绘制命令已经收纳到分组菜单中，避免移动端界面过度拥挤。</p>
       </div>
       <div class="grid">
         <article class="card">
@@ -573,8 +783,11 @@
 
     <section class="section" id="controls">
       <div class="section-header">
-        <h2>Control Panel</h2>
-        <span class="section-note">The collapsible panel on the left side of the app</span>
+        <h2><span class="en-only">Control Panel</span><span class="zh-only">控制面板</span></h2>
+        <span class="section-note"><span class="en-only">The collapsible panel on the left side of the app</span><span class="zh-only">应用左侧可折叠的参数面板</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>控制面板分为 <code>DEM</code>、<code>ENV</code>、<code>CFD</code> 和 <code>Post</code> 四层。DEM 负责状态、接触模型和时间步；ENV 负责重力、墙体运动、工厂、颗粒汇和渲染；CFD 负责非解析流固耦合与 VOF；Post 用于实时曲线、分布图和验证变量。</p>
       </div>
       <div class="grid">
         <article class="card">
@@ -621,8 +834,11 @@
 
     <section class="section" id="geometry">
       <div class="section-header">
-        <h2>Selecting Geometries</h2>
-        <span class="section-note">How to tell InterDEM which wall you want to control</span>
+        <h2><span class="en-only">Selecting Geometries</span><span class="zh-only">选择几何对象</span></h2>
+        <span class="section-note"><span class="en-only">How to tell InterDEM which wall you want to control</span><span class="zh-only">指定需要控制的墙体或几何对象</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>先点击 <code>Select Dynamic Wall</code>、<code>Select Factory</code> 或 <code>Select Sink</code>，再在画布上点击目标几何，即可把它绑定到对应功能。一个场景可以包含多个不同功能的几何组。</p>
       </div>
       <ul class="list">
         <li>Click <code>Select Dynamic Wall</code>, then click a generated geometry on the canvas to make it the target for wall motion and rotation controls.</li>
@@ -637,8 +853,11 @@
 
     <section class="section" id="mobile-gravity">
       <div class="section-header">
-        <h2>Mobile Gravity</h2>
-        <span class="section-note">Phone tilt as a live gravity controller</span>
+        <h2><span class="en-only">Mobile Gravity</span><span class="zh-only">手机重力控制</span></h2>
+        <span class="section-note"><span class="en-only">Phone tilt as a live gravity controller</span><span class="zh-only">用手机倾角实时控制重力方向</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>移动端可以用设备倾角实时改变重力方向。首次启用时浏览器可能要求授权；如果不支持倾角传感器，仍可在 ENV 层用箭头和数值手动设置重力。</p>
       </div>
       <ul class="list">
         <li>In <code>Environment</code>, change <code>Gravity source</code> to <code>Device tilt</code>.</li>
@@ -650,8 +869,11 @@
 
     <section class="section" id="dynamic-boundaries">
       <div class="section-header">
-        <h2>Factories, Sinks, and Dynamic Walls</h2>
-        <span class="section-note">Common domain-building workflow</span>
+        <h2><span class="en-only">Factories, Sinks, and Dynamic Walls</span><span class="zh-only">颗粒工厂、颗粒汇与动态墙</span></h2>
+        <span class="section-note"><span class="en-only">Common domain-building workflow</span><span class="zh-only">常用计算域构建流程</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>动态墙用于移动或旋转边界；颗粒工厂用于在指定几何中持续生成颗粒；颗粒汇用于删除进入指定区域的颗粒。它们可以组合成料斗、入口-出口流动和剪切盒等场景。</p>
       </div>
       <div class="grid">
         <article class="card">
@@ -671,8 +893,11 @@
 
     <section class="section" id="particle-shapes">
       <div class="section-header">
-        <h2>Particle Shape Modes</h2>
-        <span class="section-note">Choose the right shape model for the task</span>
+        <h2><span class="en-only">Particle Shape Modes</span><span class="zh-only">颗粒形状模式</span></h2>
+        <span class="section-note"><span class="en-only">Choose the right shape model for the task</span><span class="zh-only">根据问题选择合适的颗粒形状</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p><code>Sphere</code> 适合大颗粒数和快速测试；<code>Ellipse</code> 能体现颗粒取向与转动；<code>Superellipse</code> 可通过指数控制颗粒棱角程度。若出现振动，应降低时间步、增加子步或减小刚度。</p>
       </div>
       <ul class="list">
         <li><code>Sphere</code> mode is faster and is helpful when you want simpler contacts or larger particle counts.</li>
@@ -684,8 +909,11 @@
 
     <section class="section" id="contact-models">
       <div class="section-header">
-        <h2>Contact Models</h2>
-        <span class="section-note">Linear and nonlinear DEM contact laws</span>
+        <h2><span class="en-only">Contact Models</span><span class="zh-only">接触模型</span></h2>
+        <span class="section-note"><span class="en-only">Linear and nonlinear DEM contact laws</span><span class="zh-only">线性与非线性 DEM 接触定律</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>接触模型包括线性弹簧、Hertz-Mindlin 和 Hertz-Mindlin JKR。JKR 适合带黏附的粉体或湿颗粒，干颗粒可把表面能设为零。线墙采用端帽与圆滑粗糙边界，减少椭圆颗粒碰到端点或齿尖时的非物理冲击。</p>
       </div>
       <ul class="list">
         <li><code>Linear spring</code> keeps the original force law with normal force proportional to overlap and constant tangential stiffness.</li>
@@ -699,8 +927,11 @@
 
     <section class="section" id="cfd-dem">
       <div class="section-header">
-        <h2>CFD-DEM and VOF</h2>
-        <span class="section-note">Unresolved fluid-particle coupling with a free-surface field</span>
+        <h2><span class="en-only">CFD-DEM and VOF</span><span class="zh-only">CFD-DEM 与 VOF</span></h2>
+        <span class="section-note"><span class="en-only">Unresolved fluid-particle coupling with a free-surface field</span><span class="zh-only">包含自由液面的非解析流固耦合模型</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>CFD 层提供浏览器内的非解析 CFD-DEM：颗粒与流体网格交换阻力、浮力和固相体积分数；VOF 为可选项，用于显示液相体积分数和自由液面。边界可设为无滑移、速度入口/出口或压力入口/出口。</p>
       </div>
       <ul class="list">
         <li>The current CFD-DEM module is an unresolved grid model: particles exchange drag with fluid cells, and the DEM particles remain explicitly resolved as moving bodies.</li>
@@ -719,8 +950,11 @@
 
     <section class="section" id="validation">
       <div class="section-header">
-        <h2>Preset Validation Cases</h2>
-        <span class="section-note">Shear, hopper, and settling workflows with post-processing</span>
+        <h2><span class="en-only">Preset Validation Cases</span><span class="zh-only">预设验证算例</span></h2>
+        <span class="section-note"><span class="en-only">Shear, hopper, and settling workflows with post-processing</span><span class="zh-only">剪切、料斗和沉降算例及后处理</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>预设算例包括简单双剪/单剪验证、料斗卸料和单颗粒静水沉降。剪切算例会经历无重力生成、颗粒生长、恒载压密、稳定和剪切阶段；料斗算例先闭合出口稳定颗粒，再开闸排出；沉降算例用 Schiller-Naumann 阻力平衡对比终端速度。</p>
       </div>
       <div class="grid">
         <article class="card">
@@ -751,8 +985,11 @@
 
     <section class="section" id="remote">
       <div class="section-header">
-        <h2>Remote Compute</h2>
-        <span class="section-note">Run physics on another machine and visualize locally</span>
+        <h2><span class="en-only">Remote Compute</span><span class="zh-only">远程计算</span></h2>
+        <span class="section-note"><span class="en-only">Run physics on another machine and visualize locally</span><span class="zh-only">在远程机器上计算并在本地可视化</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>远程计算模式把浏览器作为前端，把 DEM 求解发送到另一台机器的 WebSocket 服务。若连接失败、超时或返回数据无效，InterDEM 会自动回退到本地浏览器求解。</p>
       </div>
       <ul class="list">
         <li>For the easiest setup, run <code>npm run remote:server</code> on the compute laptop. It serves both the app and the real DEM compute WebSocket from one port.</li>
@@ -774,8 +1011,11 @@
 
     <section class="section" id="tips">
       <div class="section-header">
-        <h2>Practical Tips</h2>
-        <span class="section-note">Small habits that make the app easier to use</span>
+        <h2><span class="en-only">Practical Tips</span><span class="zh-only">使用建议</span></h2>
+        <span class="section-note"><span class="en-only">Small habits that make the app easier to use</span><span class="zh-only">让操作更顺手的小习惯</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>建议先用中等刚度确认几何和边界行为，再逐步提高刚度；大颗粒数场景优先用球形颗粒；复杂流动可用工厂和颗粒汇建立持续入口/出口；高刚度 Hertz-Mindlin 算例应先检查 Rayleigh/接触时间步健康指数。</p>
       </div>
       <ul class="list">
         <li>Start with moderate stiffness and increase it after the geometry behaves the way you want.</li>
@@ -786,7 +1026,53 @@
       </ul>
     </section>
 
-    <p class="footer">InterDEM Mobile manual page for the GitHub Pages build of InterDEM-Mobile.</p>
+    <p class="footer"><span class="en-only">InterDEM Mobile manual page for the GitHub Pages build of InterDEM-Mobile.</span><span class="zh-only">InterDEM-Mobile GitHub Pages 版本使用手册。</span></p>
   </main>
+  <script>
+    (() => {
+      const validLanguages = new Set(['en', 'zh']);
+      const validThemes = new Set(['ocean', 'aurora', 'paper']);
+      const applyPressedState = (selector, key, value) => {
+        document.querySelectorAll(selector).forEach((button) => {
+          if (!(button instanceof HTMLElement)) return;
+          button.setAttribute('aria-pressed', button.dataset[key] === value ? 'true' : 'false');
+        });
+      };
+      const applyLanguage = (language) => {
+        const next = validLanguages.has(language) ? language : 'en';
+        document.body.dataset.lang = next;
+        document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en';
+        applyPressedState('[data-lang-button]', 'langButton', next);
+        try {
+          localStorage.setItem('interdem-manual-lang', next);
+        } catch (err) {
+          // Storage may be unavailable in restricted browser modes.
+        }
+      };
+      const applyTheme = (theme) => {
+        const next = validThemes.has(theme) ? theme : 'ocean';
+        document.body.dataset.theme = next;
+        applyPressedState('[data-theme-button]', 'themeButton', next);
+        try {
+          localStorage.setItem('interdem-manual-theme', next);
+        } catch (err) {
+          // Storage may be unavailable in restricted browser modes.
+        }
+      };
+      try {
+        applyLanguage(localStorage.getItem('interdem-manual-lang') || 'en');
+        applyTheme(localStorage.getItem('interdem-manual-theme') || localStorage.getItem('interdem-theme') || 'ocean');
+      } catch (err) {
+        applyLanguage('en');
+        applyTheme('ocean');
+      }
+      document.addEventListener('click', (event) => {
+        const langButton = event.target.closest('[data-lang-button]');
+        if (langButton instanceof HTMLElement) applyLanguage(langButton.dataset.langButton || 'en');
+        const themeButton = event.target.closest('[data-theme-button]');
+        if (themeButton instanceof HTMLElement) applyTheme(themeButton.dataset.themeButton || 'ocean');
+      });
+    })();
+  </script>
 </body>
 </html>

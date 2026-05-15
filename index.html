@@ -20,6 +20,34 @@
       --amber: #ffd166;
     }
 
+    body[data-theme='aurora'] {
+      --bg: #07110f;
+      --panel: rgba(9, 24, 20, 0.9);
+      --panel-2: rgba(13, 34, 29, 0.84);
+      --stroke: rgba(90, 157, 136, 0.76);
+      --stroke-soft: rgba(72, 118, 104, 0.58);
+      --text: #f0fbf7;
+      --muted: #a9cfc1;
+      --cyan: #7cf2bf;
+      --blue: #26a66f;
+      --green: #ffd166;
+      --amber: #ffb86b;
+    }
+
+    body[data-theme='paper'] {
+      --bg: #eef4f7;
+      --panel: rgba(255, 255, 255, 0.9);
+      --panel-2: rgba(247, 251, 253, 0.88);
+      --stroke: rgba(82, 112, 132, 0.64);
+      --stroke-soft: rgba(82, 112, 132, 0.42);
+      --text: #10212c;
+      --muted: #496374;
+      --cyan: #1769aa;
+      --blue: #1769aa;
+      --green: #1d8d54;
+      --amber: #b36b00;
+    }
+
     html, body {
       margin: 0;
       height: 100%;
@@ -73,7 +101,6 @@
     }
 
     #topbar > .btn,
-    #topbar > .brand-chip,
     #topbar > .menu-group,
     #toolbar > .btn,
     #toolbar > .menu-group {
@@ -228,56 +255,6 @@
       font-size: 12px;
       color: var(--muted);
       max-width: min(420px, calc(100vw - 40px));
-    }
-
-    .brand-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      min-height: 34px;
-      padding: 5px 10px 5px 7px;
-      border-radius: 8px;
-      border: 1px solid rgba(106, 181, 212, 0.72);
-      background: linear-gradient(135deg, rgba(11, 28, 36, 0.96), rgba(27, 56, 72, 0.92));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 22px rgba(0, 0, 0, 0.18);
-      color: #f4fbff;
-      font-size: 12px;
-      font-weight: 900;
-      letter-spacing: 0;
-      white-space: nowrap;
-      user-select: none;
-    }
-
-    .brand-mark {
-      position: relative;
-      width: 24px;
-      height: 24px;
-      border-radius: 999px;
-      background: radial-gradient(circle at 45% 45%, #f7fbff 0 15%, #67e8f9 16% 27%, #0b1f2a 29% 100%);
-      box-shadow: 0 0 14px rgba(101, 214, 255, 0.48);
-      overflow: hidden;
-    }
-
-    .brand-mark::before,
-    .brand-mark::after {
-      content: '';
-      position: absolute;
-      inset: 4px -5px;
-      border: 1px solid rgba(255, 209, 102, 0.95);
-      border-radius: 50%;
-      animation: orbit 3.4s linear infinite;
-    }
-
-    .brand-mark::after {
-      inset: -4px 5px;
-      border-color: rgba(116, 245, 161, 0.88);
-      animation-duration: 4.6s;
-      animation-direction: reverse;
-    }
-
-    @keyframes orbit {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
     }
 
     .ui-panel {
@@ -702,10 +679,6 @@
         border-radius: 9px;
       }
 
-      .brand-chip span {
-        display: none;
-      }
-
       .btn.status-btn::before {
         width: 8px;
         height: 8px;
@@ -727,19 +700,23 @@
     }
   </style>
 </head>
-<body>
+<body data-theme="ocean">
   <div id="top-controls">
     <div id="top-controls-main">
       <div id="topbar">
-        <div class="brand-chip" aria-label="InterDEM Mobile">
-          <i class="brand-mark" aria-hidden="true"></i>
-          <span>InterDEM</span>
-        </div>
         <button class="btn secondary status-btn" id="btn-device-gravity" aria-live="polite">Tilt Off</button>
         <button class="btn" id="btn-play">Pause</button>
         <button class="btn secondary" id="btn-step">Step</button>
         <button class="btn" id="btn-spawn">Spawn</button>
         <button class="btn secondary" id="btn-fullscreen">Full</button>
+        <details class="menu-group" id="menu-theme">
+          <summary class="btn secondary">Theme</summary>
+          <div class="menu-panel">
+            <button class="btn secondary" data-theme-choice="ocean">Ocean</button>
+            <button class="btn secondary" data-theme-choice="aurora">Aurora</button>
+            <button class="btn secondary" data-theme-choice="paper">Paper</button>
+          </div>
+        </details>
         <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
         <button class="btn secondary" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main">&lt;</button>
         <span class="hint" id="hint"></span>
@@ -794,6 +771,30 @@
   <div id="controls"></div>
   <canvas id="gl"></canvas>
   <canvas id="overlay"></canvas>
+  <script>
+    (() => {
+      const validThemes = new Set(['ocean', 'aurora', 'paper']);
+      const applyTheme = (theme) => {
+        const next = validThemes.has(theme) ? theme : 'ocean';
+        document.body.dataset.theme = next;
+        try {
+          localStorage.setItem('interdem-theme', next);
+        } catch (err) {
+          // Storage can be unavailable in private browser modes.
+        }
+      };
+      try {
+        applyTheme(localStorage.getItem('interdem-theme') || 'ocean');
+      } catch (err) {
+        applyTheme('ocean');
+      }
+      document.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-theme-choice]');
+        if (!(button instanceof HTMLElement)) return;
+        applyTheme(button.dataset.themeChoice || 'ocean');
+      });
+    })();
+  </script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
