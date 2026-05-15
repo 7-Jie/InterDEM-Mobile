@@ -73,6 +73,7 @@
     }
 
     #topbar > .btn,
+    #topbar > .brand-chip,
     #topbar > .menu-group,
     #toolbar > .btn,
     #toolbar > .menu-group {
@@ -227,6 +228,56 @@
       font-size: 12px;
       color: var(--muted);
       max-width: min(420px, calc(100vw - 40px));
+    }
+
+    .brand-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 34px;
+      padding: 5px 10px 5px 7px;
+      border-radius: 8px;
+      border: 1px solid rgba(106, 181, 212, 0.72);
+      background: linear-gradient(135deg, rgba(11, 28, 36, 0.96), rgba(27, 56, 72, 0.92));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 22px rgba(0, 0, 0, 0.18);
+      color: #f4fbff;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0;
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    .brand-mark {
+      position: relative;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 45% 45%, #f7fbff 0 15%, #67e8f9 16% 27%, #0b1f2a 29% 100%);
+      box-shadow: 0 0 14px rgba(101, 214, 255, 0.48);
+      overflow: hidden;
+    }
+
+    .brand-mark::before,
+    .brand-mark::after {
+      content: '';
+      position: absolute;
+      inset: 4px -5px;
+      border: 1px solid rgba(255, 209, 102, 0.95);
+      border-radius: 50%;
+      animation: orbit 3.4s linear infinite;
+    }
+
+    .brand-mark::after {
+      inset: -4px 5px;
+      border-color: rgba(116, 245, 161, 0.88);
+      animation-duration: 4.6s;
+      animation-direction: reverse;
+    }
+
+    @keyframes orbit {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
     }
 
     .ui-panel {
@@ -651,6 +702,10 @@
         border-radius: 9px;
       }
 
+      .brand-chip span {
+        display: none;
+      }
+
       .btn.status-btn::before {
         width: 8px;
         height: 8px;
@@ -676,6 +731,10 @@
   <div id="top-controls">
     <div id="top-controls-main">
       <div id="topbar">
+        <div class="brand-chip" aria-label="InterDEM Mobile">
+          <i class="brand-mark" aria-hidden="true"></i>
+          <span>InterDEM</span>
+        </div>
         <button class="btn secondary status-btn" id="btn-device-gravity" aria-live="polite">Tilt Off</button>
         <button class="btn" id="btn-play">Pause</button>
         <button class="btn secondary" id="btn-step">Step</button>

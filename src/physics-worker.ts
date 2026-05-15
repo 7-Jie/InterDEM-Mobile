@@ -283,15 +283,15 @@ function computeChunk(payload: StepPayload): StepResult {
       const vn = vcx * contact.nx + vcy * contact.ny;
       const vt = vcx * contact.tx + vcy * contact.ty;
 
-      const endpointScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.25 : 0.035;
-      const endpointKtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.05 : 0.005;
+      const endpointScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.45 : 0.22;
+      const endpointKtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.12 : 0.04;
       const endpointMuScale = 0;
       const endpointCtScale = shape[i] === PARTICLE_SHAPE_SPHERE ? 0.35 : 0.15;
       const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
       const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
       const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
       const effectiveOverlap =
-        contact.feature === 0 ? contact.overlap : Math.min(contact.overlap, Math.max(0.35, particleRadius(i, a, b) * 0.035));
+        contact.feature === 0 ? contact.overlap : Math.min(contact.overlap, Math.max(0.75, particleRadius(i, a, b) * 0.18));
       const contactStiffness = contactStiffnessFor(
         params,
         wallKn,
@@ -671,18 +671,18 @@ function solveSegmentContactSphere(
   const endShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
   const startRadius = startShared
     ? effectiveWallRadius(widx, 1, 0, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    : radius;
   const endRadius = endShared
     ? effectiveWallRadius(widx, 2, 1, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    : radius;
   let best: WallContact | null = null;
   best = pickBetterWallContact(
     best,
-    solvePointContactSphere(i, ax, ay, startRadius, 1, x, y, a, b),
+    solvePointContactSphere(i, ax, ay, startRadius, startShared ? 0 : 1, x, y, a, b),
   );
   best = pickBetterWallContact(
     best,
-    solvePointContactSphere(i, bx, by, endRadius, 2, x, y, a, b),
+    solvePointContactSphere(i, bx, by, endRadius, endShared ? 0 : 2, x, y, a, b),
   );
 
   if (segl <= 1e-12) return best;
@@ -737,18 +737,18 @@ function solveSegmentContactEllipse(
   const endShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
   const startRadius = startShared
     ? effectiveWallRadius(widx, 1, 0, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    : radius;
   const endRadius = endShared
     ? effectiveWallRadius(widx, 2, 1, segl, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, radius)
-    : 0;
+    : radius;
   let best: WallContact | null = null;
   best = pickBetterWallContact(
     best,
-    solvePointContactEllipse(i, ax, ay, startRadius, 1, x, y, a, b, shape, superellipsePower, th),
+    solvePointContactEllipse(i, ax, ay, startRadius, startShared ? 0 : 1, x, y, a, b, shape, superellipsePower, th),
   );
   best = pickBetterWallContact(
     best,
-    solvePointContactEllipse(i, bx, by, endRadius, 2, x, y, a, b, shape, superellipsePower, th),
+    solvePointContactEllipse(i, bx, by, endRadius, endShared ? 0 : 2, x, y, a, b, shape, superellipsePower, th),
   );
 
   if (segl <= 1e-12) return best;
@@ -868,7 +868,7 @@ function solvePointContactSphere(
   cx: number,
   cy: number,
   wallRadius: number,
-  feature: 1 | 2,
+  feature: number,
   x: Float32Array,
   y: Float32Array,
   a: Float32Array,
@@ -898,7 +898,7 @@ function solvePointContactEllipse(
   cx: number,
   cy: number,
   wallRadius: number,
-  feature: 1 | 2,
+  feature: number,
   x: Float32Array,
   y: Float32Array,
   a: Float32Array,

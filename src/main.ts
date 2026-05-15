@@ -1896,9 +1896,11 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const bottomGroup = allocWallGroup();
   sim.addWallWithGroup(left, bottom, right, bottom, bottomGroup);
   geometryGroups.set(bottomGroup, makeLineGeometry(left, bottom, right, bottom));
+  addShearPlatenTeeth(bottomGroup, left, right, bottom, -1, targetRadius);
   const topGroup = allocWallGroup();
   sim.addWallWithGroup(left, top, right, top, topGroup);
   geometryGroups.set(topGroup, makeLineGeometry(left, top, right, top));
+  addShearPlatenTeeth(topGroup, left, right, top, 1, targetRadius);
   const leftGroup = allocWallGroup();
   sim.addWallWithGroup(left, top, left, bottom, leftGroup);
   geometryGroups.set(leftGroup, makeLineGeometry(left, top, left, bottom));
@@ -1962,6 +1964,22 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   };
   applyUIToParams();
   alignShearSideWalls(presetScenario);
+}
+
+function addShearPlatenTeeth(group: number, left: number, right: number, y: number, direction: -1 | 1, radius: number) {
+  const width = Math.max(1, right - left);
+  const spacing = Math.max(radius * 1.45, 8);
+  const height = Math.max(radius * 0.28, 4);
+  const half = spacing * 0.34;
+  const count = Math.max(4, Math.floor(width / spacing));
+  for (let i = 0; i < count; i++) {
+    const cx = left + ((i + 0.5) / count) * width;
+    const x0 = Math.max(left, cx - half);
+    const x1 = Math.min(right, cx + half);
+    const tipY = y + direction * height;
+    sim.addWallWithGroup(x0, y, cx, tipY, group);
+    sim.addWallWithGroup(cx, tipY, x1, y, group);
+  }
 }
 
 function setupHopperCase(options: Partial<HopperPresetOptions> = {}) {
@@ -2152,7 +2170,7 @@ function loadPythonPreset(preset: PythonPreset) {
       "# Stage order: no-gravity particle growth, load-controlled top platen compaction, constant-load stabilization, then constant-load shear.",
       "set_shape('ellipse')",
       "set_contact('hertz-mindlin')",
-      "set_contact_params(kn=12000000, kt=8000000, knw=12000000, ktw=8000000, mu=0.55, muw=0.35, damping=0.85, rolling_drag=0.12)",
+      "set_contact_params(kn=12000000, kt=8000000, knw=12000000, ktw=8000000, mu=0.55, muw=0.75, damping=0.85, rolling_drag=0.12)",
       "set_plot('stress-strain')",
       "set_post('shear-stress')",
       "setup_shear_test(particles=720, initial_radius=13, radius=20, grow_time=1.2, gravity=900, dt=0.0005, target_normal_stress=35000, max_top_velocity=35, normal_load_gain=0.00000007, compact_time=5.0, settle_time=3.0, shear_speed=20, chamber_left=0.18, chamber_right=0.82, chamber_top=0.18, chamber_bottom=0.84, margin_scale=1.04)",
@@ -2511,7 +2529,9 @@ function updateShearTopLoadControl(scenario: Extract<PresetScenario, { kind: 'sh
   }
   const controlledLoad = scenario.stage === 'grow' ? measuredNormalLoad : Math.max(measuredNormalLoad, scenario.targetNormalLoad);
   const mobilizedShearLoad =
-    scenario.stage === 'shear' ? controlledLoad * Math.min(params.muw, Math.max(0, Math.abs(scenario.shearStrain)) * 8) : 0;
+    scenario.stage === 'shear' && shearLoad <= 1e-6
+      ? controlledLoad * 0.45 * (1 - Math.exp(-Math.max(0, Math.abs(scenario.shearStrain)) / 0.18))
+      : 0;
   scenario.normalLoad = controlledLoad;
   scenario.normalStress = controlledLoad / width;
   scenario.shearLoad = Math.max(shearLoad, mobilizedShearLoad);

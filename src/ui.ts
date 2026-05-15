@@ -209,6 +209,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   root.innerHTML = '';
 
   const syncers: Array<() => void> = [];
+  const syncAll = () => syncers.forEach((sync) => sync());
   const statEls = new Map<keyof UIStats, HTMLSpanElement>();
   let postCanvas: HTMLCanvasElement | null = null;
   let postWindow: HTMLDivElement | null = null;
@@ -275,6 +276,26 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeStat(statsGrid, 'Selected wall', 'selectedWall');
   makeStat(statsGrid, 'Wall motion', 'wallMotion');
 
+  const contactSection = makeSection('Contact Model');
+  demLayer.body.appendChild(contactSection.wrap);
+  mkSelect(contactSection.body, 'Model', 'contactModel', [
+    { label: 'Linear spring', value: 'linear' },
+    { label: 'Hertz-Mindlin', value: 'hertz-mindlin' },
+    { label: 'Hertz-Mindlin JKR', value: 'hertz-mindlin-jkr' },
+  ]);
+  mkRange(contactSection.body, 'kn', 1e4, 2e7, 1e4, 'kn', formatCompact);
+  mkRange(contactSection.body, 'kt', 1e4, 2e7, 1e4, 'kt', formatCompact);
+  mkRange(contactSection.body, 'JKR surface energy', 0, 5000, 10, 'jkrSurfaceEnergy', formatCompact);
+  mkRange(contactSection.body, 'kn wall', 1e4, 2e7, 1e4, 'knw', formatCompact);
+  mkRange(contactSection.body, 'kt wall', 1e4, 2e7, 1e4, 'ktw', formatCompact);
+  mkRange(contactSection.body, 'Restitution', 0.02, 0.95, 0.01, 'e', formatFixed2);
+  mkRange(contactSection.body, 'Restitution wall', 0.02, 0.95, 0.01, 'ew', formatFixed2);
+  mkRange(contactSection.body, 'mu', 0.0, 1.2, 0.01, 'mu', formatFixed2);
+  mkRange(contactSection.body, 'mu wall', 0.0, 1.2, 0.01, 'muw', formatFixed2);
+  mkRange(contactSection.body, 'Damping', 0.0, 4.0, 0.05, 'damp', formatFixed2);
+  mkRange(contactSection.body, 'Rolling drag', 0.0, 2.0, 0.02, 'rollingDrag', formatFixed2);
+  mkRange(contactSection.body, 'Wall radius', 0, 12, 0.5, 'wallRadius', formatFixed1);
+
   const steppingSection = makeSection('Stepping');
   demLayer.body.appendChild(steppingSection.wrap);
   mkRangeWithNumber(steppingSection.body, 'dt', 0.0001, 0.05, 0.0001, 'dt', formatMilliseconds);
@@ -320,26 +341,6 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   const remoteNote = document.createElement('div');
   remoteNote.className = 'ui-note';
   remoteSection.body.appendChild(remoteNote);
-
-  const contactSection = makeSection('Contact Model');
-  demLayer.body.appendChild(contactSection.wrap);
-  mkSelect(contactSection.body, 'Model', 'contactModel', [
-    { label: 'Linear spring', value: 'linear' },
-    { label: 'Hertz-Mindlin', value: 'hertz-mindlin' },
-    { label: 'Hertz-Mindlin JKR', value: 'hertz-mindlin-jkr' },
-  ]);
-  mkRange(contactSection.body, 'kn', 1e4, 2e7, 1e4, 'kn', formatCompact);
-  mkRange(contactSection.body, 'kt', 1e4, 2e7, 1e4, 'kt', formatCompact);
-  mkRange(contactSection.body, 'JKR surface energy', 0, 5000, 10, 'jkrSurfaceEnergy', formatCompact);
-  mkRange(contactSection.body, 'kn wall', 1e4, 2e7, 1e4, 'knw', formatCompact);
-  mkRange(contactSection.body, 'kt wall', 1e4, 2e7, 1e4, 'ktw', formatCompact);
-  mkRange(contactSection.body, 'Restitution', 0.02, 0.95, 0.01, 'e', formatFixed2);
-  mkRange(contactSection.body, 'Restitution wall', 0.02, 0.95, 0.01, 'ew', formatFixed2);
-  mkRange(contactSection.body, 'mu', 0.0, 1.2, 0.01, 'mu', formatFixed2);
-  mkRange(contactSection.body, 'mu wall', 0.0, 1.2, 0.01, 'muw', formatFixed2);
-  mkRange(contactSection.body, 'Damping', 0.0, 4.0, 0.05, 'damp', formatFixed2);
-  mkRange(contactSection.body, 'Rolling drag', 0.0, 2.0, 0.02, 'rollingDrag', formatFixed2);
-  mkRange(contactSection.body, 'Wall radius', 0, 12, 0.5, 'wallRadius', formatFixed1);
 
   const cfdDisplaySection = makeSection('Display');
   cfdLayer.body.appendChild(cfdDisplaySection.wrap);
@@ -872,6 +873,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       state[key] = parseFloat(input.value);
       sync();
       onChange();
+      syncAll();
     });
 
     syncers.push(sync);
@@ -938,12 +940,14 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       state[key] = parseFloat(input.value);
       sync();
       onChange();
+      syncAll();
     });
 
     numberInput.addEventListener('change', () => {
       state[key] = clampNumber(parseFloat(numberInput.value), min, max, step);
       sync();
       onChange();
+      syncAll();
     });
 
     syncers.push(sync);
@@ -1176,6 +1180,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       (state as Record<SelectKey, SelectValue>)[key] = input.value as SelectValue;
       sync();
       onChange();
+      syncAll();
     });
 
     syncers.push(sync);

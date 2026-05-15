@@ -49,6 +49,42 @@
       padding: 28px 0 48px;
     }
 
+    .manual-nav {
+      position: fixed;
+      left: 16px;
+      top: 18px;
+      width: 210px;
+      max-height: calc(100vh - 36px);
+      overflow: auto;
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: rgba(11, 17, 22, 0.9);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(12px);
+    }
+
+    .manual-nav strong {
+      display: block;
+      margin-bottom: 10px;
+      color: #f0f8ff;
+      font-size: 13px;
+    }
+
+    .manual-nav a {
+      display: block;
+      padding: 7px 8px;
+      border-radius: 9px;
+      color: var(--muted);
+      font-size: 13px;
+      text-decoration: none;
+    }
+
+    .manual-nav a:hover {
+      background: rgba(40, 75, 101, 0.72);
+      color: #ffffff;
+    }
+
     .hero,
     .section,
     .tip-box {
@@ -260,6 +296,65 @@
       color: var(--good);
     }
 
+    .layer-stack {
+      display: grid;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .layer-card {
+      border: 1px solid rgba(64, 86, 103, 0.82);
+      border-radius: 14px;
+      background: var(--panel-strong);
+      overflow: hidden;
+    }
+
+    .layer-card summary {
+      cursor: pointer;
+      padding: 14px 16px;
+      color: #eaf5ff;
+      font-weight: 800;
+      list-style: none;
+    }
+
+    .layer-card summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .layer-card div {
+      padding: 0 16px 16px;
+    }
+
+    .equation {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(9, 19, 27, 0.9);
+      color: #dff2ff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      overflow-x: auto;
+    }
+
+    .schematic {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .schematic span {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 64px;
+      border-radius: 12px;
+      border: 1px solid rgba(80, 119, 146, 0.86);
+      background: linear-gradient(135deg, rgba(30, 68, 96, 0.9), rgba(14, 25, 34, 0.9));
+      color: #eef9ff;
+      font-weight: 800;
+      text-align: center;
+    }
+
     .footer {
       margin-top: 20px;
       color: #94aebe;
@@ -268,6 +363,13 @@
     }
 
     @media (max-width: 720px) {
+      .manual-nav {
+        position: static;
+        width: min(100vw - 20px, 1040px);
+        margin: 12px auto 0;
+        max-height: none;
+      }
+
       .page {
         width: min(100vw - 20px, 1040px);
         padding-top: 20px;
@@ -278,12 +380,34 @@
         padding-left: 16px;
         padding-right: 16px;
       }
+
+      .schematic {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (min-width: 1260px) {
+      .page {
+        margin-left: 260px;
+      }
     }
   </style>
 </head>
 <body>
+  <aside class="manual-nav">
+    <strong>Manual Framework</strong>
+    <a href="#overview">Overview</a>
+    <a href="#framework">Layered Framework</a>
+    <a href="#quick-start">Quick Start</a>
+    <a href="#controls">Control Panel</a>
+    <a href="#contact-models">Contact Models</a>
+    <a href="#validation">Validation Cases</a>
+    <a href="#cfd-dem">CFD-DEM and VOF</a>
+    <a href="#remote">Remote Compute</a>
+    <a href="#tips">Practical Tips</a>
+  </aside>
   <main class="page">
-    <section class="hero">
+    <section class="hero" id="overview">
       <span class="eyebrow">InterDEM Mobile Manual</span>
       <h1>InterDEM Mobile</h1>
       <p>
@@ -297,7 +421,49 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="framework">
+      <div class="section-header">
+        <h2>Layered Framework</h2>
+        <span class="section-note">Click a layer to expand the theory and workflow</span>
+      </div>
+      <div class="schematic">
+        <span>DEM particles<br>contacts and motion</span>
+        <span>Boundaries<br>walls, factories, sinks</span>
+        <span>Post<br>stress, force, flow</span>
+      </div>
+      <div class="layer-stack">
+        <details class="layer-card" open>
+          <summary>Layer 1: DEM Contact Mechanics</summary>
+          <div>
+            <p>Particles interact through normal, tangential, damping, friction, and optional JKR adhesion terms.</p>
+            <p class="equation">F_n = k_n delta + c_n v_n,   |F_t| &lt;= mu F_n</p>
+            <p class="equation">Hertz-Mindlin: F_n = k_n sqrt(R*) delta^(3/2),   k_t = k_t0 sqrt(R* delta)</p>
+          </div>
+        </details>
+        <details class="layer-card">
+          <summary>Layer 2: Walls and End Caps</summary>
+          <div>
+            <p>Line walls are treated as capped segments. The cap prevents particles from escaping at finite line ends, while open-end stiffness and friction are regularized to avoid a corner impulse.</p>
+            <p class="equation">d = distance(surface point, nearest point on capped wall)</p>
+          </div>
+        </details>
+        <details class="layer-card">
+          <summary>Layer 3: Stepping Stability</summary>
+          <div>
+            <p>The health index compares the selected DEM substep with a stiffness-based contact time estimate. A small index means the selected step can resolve the fastest contact vibration.</p>
+            <p class="equation">health index = (dt / substeps) / dt_advised</p>
+          </div>
+        </details>
+        <details class="layer-card">
+          <summary>Layer 4: Validation and Post Processing</summary>
+          <div>
+            <p>Preset cases connect geometry, physics, solver settings, and post variables so the same scene can be inspected as a stress-strain curve, distribution, or time series.</p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section class="section" id="quick-start">
       <div class="section-header">
         <h2>Quick Start</h2>
         <span class="section-note">A good first path through the interface</span>
@@ -336,7 +502,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="mobile-topbar">
       <div class="section-header">
         <h2>Mobile Top Bar</h2>
         <span class="section-note">Grouped controls for phone-sized screens</span>
@@ -373,7 +539,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="toolbar">
       <div class="section-header">
         <h2>Toolbar Tools</h2>
         <span class="section-note">Grouped touch controls above the canvas</span>
@@ -405,7 +571,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="controls">
       <div class="section-header">
         <h2>Control Panel</h2>
         <span class="section-note">The collapsible panel on the left side of the app</span>
@@ -453,7 +619,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="geometry">
       <div class="section-header">
         <h2>Selecting Geometries</h2>
         <span class="section-note">How to tell InterDEM which wall you want to control</span>
@@ -469,7 +635,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="mobile-gravity">
       <div class="section-header">
         <h2>Mobile Gravity</h2>
         <span class="section-note">Phone tilt as a live gravity controller</span>
@@ -482,7 +648,7 @@
       </ul>
     </section>
 
-    <section class="section">
+    <section class="section" id="dynamic-boundaries">
       <div class="section-header">
         <h2>Factories, Sinks, and Dynamic Walls</h2>
         <span class="section-note">Common domain-building workflow</span>
@@ -503,7 +669,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="particle-shapes">
       <div class="section-header">
         <h2>Particle Shape Modes</h2>
         <span class="section-note">Choose the right shape model for the task</span>
@@ -516,7 +682,7 @@
       </ul>
     </section>
 
-    <section class="section">
+    <section class="section" id="contact-models">
       <div class="section-header">
         <h2>Contact Models</h2>
         <span class="section-note">Linear and nonlinear DEM contact laws</span>
@@ -531,7 +697,7 @@
       </ul>
     </section>
 
-    <section class="section">
+    <section class="section" id="cfd-dem">
       <div class="section-header">
         <h2>CFD-DEM and VOF</h2>
         <span class="section-note">Unresolved fluid-particle coupling with a free-surface field</span>
@@ -551,7 +717,7 @@
       </ul>
     </section>
 
-    <section class="section">
+    <section class="section" id="validation">
       <div class="section-header">
         <h2>Preset Validation Cases</h2>
         <span class="section-note">Shear, hopper, and settling workflows with post-processing</span>
@@ -559,8 +725,9 @@
       <div class="grid">
         <article class="card">
           <h3>Simple Shear</h3>
-          <p>Open <code>Post</code>, choose the <code>Shear test</code> Python preset, then run it. The script inserts ellipse particles without gravity, grows them to fill the box, applies gravity, compacts with a load-controlled top platen, holds the specimen, then shears under constant normal load.</p>
+          <p>Open <code>Post</code>, choose the <code>Shear test</code> Python preset, then run it. The script inserts ellipse particles without gravity, grows them to fill the box, applies gravity, compacts with a load-controlled rough top platen, holds the specimen, then shears under constant normal load.</p>
           <p>The default plot mode is <code>Stress-strain</code>. The x-axis is engineering shear strain from top-platen displacement divided by specimen height, and the y-axis is the top-wall shear stress from contact reaction.</p>
+          <p>The loading platens use small serrations, which is the browser equivalent of rough or glued-particle boundaries commonly used in DEM simple shear tests to reduce wall slip.</p>
         </article>
         <article class="card">
           <h3>Hopper Discharge</h3>
@@ -582,7 +749,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="remote">
       <div class="section-header">
         <h2>Remote Compute</h2>
         <span class="section-note">Run physics on another machine and visualize locally</span>
@@ -605,7 +772,7 @@
       </ul>
     </section>
 
-    <section class="section">
+    <section class="section" id="tips">
       <div class="section-header">
         <h2>Practical Tips</h2>
         <span class="section-note">Small habits that make the app easier to use</span>

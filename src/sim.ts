@@ -493,15 +493,15 @@ export class DEMSim {
           const vn = vcx * contact.nx + vcy * contact.ny;
           const vt = vcx * contact.tx + vcy * contact.ty;
 
-          const endpointScale = this.isSphere(i) ? 0.25 : 0.035;
-          const endpointKtScale = this.isSphere(i) ? 0.05 : 0.005;
+          const endpointScale = this.isSphere(i) ? 0.45 : 0.22;
+          const endpointKtScale = this.isSphere(i) ? 0.12 : 0.04;
           const endpointMuScale = 0;
           const endpointCtScale = this.isSphere(i) ? 0.35 : 0.15;
           const wallKn = contact.feature === 0 ? knw : knw * endpointScale;
           const wallKt = contact.feature === 0 ? ktw : ktw * endpointKtScale;
           const wallMu = contact.feature === 0 ? muw : muw * endpointMuScale;
           const effectiveOverlap =
-            contact.feature === 0 ? contact.overlap : Math.min(contact.overlap, Math.max(0.35, this.particleRadius(i) * 0.035));
+            contact.feature === 0 ? contact.overlap : Math.min(contact.overlap, Math.max(0.75, this.particleRadius(i) * 0.18));
           const contactStiffness = this.contactStiffness(wallKn, wallKt, contact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
           const endpointContactStiffness =
             contact.feature === 0
@@ -953,11 +953,11 @@ export class DEMSim {
     const wallRadius = Math.max(0, this.p.wallRadius);
     const startShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_START) !== 0;
     const endShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
-    const startRadius = startShared ? this.effectiveWallRadius(widx, 1, 0, segl) : 0;
-    const endRadius = endShared ? this.effectiveWallRadius(widx, 2, 1, segl) : 0;
+    const startRadius = startShared ? this.effectiveWallRadius(widx, 1, 0, segl) : wallRadius;
+    const endRadius = endShared ? this.effectiveWallRadius(widx, 2, 1, segl) : wallRadius;
     let best: WallContact | null = null;
-    best = this.pickBetterWallContact(best, this.solvePointContactSphere(i, ax, ay, startRadius, 1));
-    best = this.pickBetterWallContact(best, this.solvePointContactSphere(i, bx, by, endRadius, 2));
+    best = this.pickBetterWallContact(best, this.solvePointContactSphere(i, ax, ay, startRadius, startShared ? 0 : 1));
+    best = this.pickBetterWallContact(best, this.solvePointContactSphere(i, bx, by, endRadius, endShared ? 0 : 2));
     if (segl <= 1e-12) return best;
 
     const trimStart = this.wallEndpointTrim(startRadius, segl, startShared);
@@ -988,11 +988,11 @@ export class DEMSim {
     }
     const startShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_START) !== 0;
     const endShared = (this.wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
-    const startRadius = startShared ? this.effectiveWallRadius(widx, 1, 0, segl) : 0;
-    const endRadius = endShared ? this.effectiveWallRadius(widx, 2, 1, segl) : 0;
+    const startRadius = startShared ? this.effectiveWallRadius(widx, 1, 0, segl) : wallRadius;
+    const endRadius = endShared ? this.effectiveWallRadius(widx, 2, 1, segl) : wallRadius;
     let best: WallContact | null = null;
-    best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, ax, ay, startRadius, 1));
-    best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, bx, by, endRadius, 2));
+    best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, ax, ay, startRadius, startShared ? 0 : 1));
+    best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, bx, by, endRadius, endShared ? 0 : 2));
     if (segl <= 1e-12) return best;
 
     const trimStart = this.wallEndpointTrim(startRadius, segl, startShared);
@@ -1120,7 +1120,7 @@ export class DEMSim {
     };
   }
 
-  private solvePointContactSphere(i: number, cx: number, cy: number, wallRadius: number, feature: 1 | 2): WallContact | null {
+  private solvePointContactSphere(i: number, cx: number, cy: number, wallRadius: number, feature: number): WallContact | null {
     if (wallRadius <= 0) return null;
 
     let nx = this.x[i] - cx;
@@ -1155,7 +1155,7 @@ export class DEMSim {
     };
   }
 
-  private solvePointContactEllipse(i: number, cx: number, cy: number, wallRadius: number, feature: 1 | 2): WallContact | null {
+  private solvePointContactEllipse(i: number, cx: number, cy: number, wallRadius: number, feature: number): WallContact | null {
     if (wallRadius <= 0) return null;
 
     let nx = this.x[i] - cx;
