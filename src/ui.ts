@@ -102,6 +102,9 @@ export interface UIState {
   forceChainScale: number;
   forceChainMaxWidth: number;
   forceChainOpacity: number;
+  forceChainValue: ForceChainValue;
+  forceChainColorMap: ForceChainColorMap;
+  forceChainCustomColor: string;
   pythonScript: string;
   pythonPreset: PythonPreset;
 }
@@ -128,6 +131,8 @@ export type PostVariable =
   | 'settling-reynolds'
   | 'settling-cd';
 export type PostPlotMode = 'timeseries' | 'distribution' | 'stress-strain';
+export type ForceChainValue = 'total' | 'normal' | 'tangential';
+export type ForceChainColorMap = 'viridis' | 'plasma' | 'turbo' | 'fixed';
 export type PythonPreset = 'custom' | 'shear-test' | 'hopper-discharge' | 'settling-water';
 
 export interface UIPostProcessingData {
@@ -582,6 +587,18 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeSubheading(postSection.body, 'Force Chains');
   mkCheck(postSection.body, 'Show contact network', 'forceChainsEnabled');
   mkCheck(postSection.body, 'Include wall contacts', 'forceChainWallContacts');
+  mkSelect(postSection.body, 'Force value', 'forceChainValue', [
+    { label: 'Total force', value: 'total' },
+    { label: 'Normal force', value: 'normal' },
+    { label: 'Tangential force', value: 'tangential' },
+  ]);
+  mkSelect(postSection.body, 'Color map', 'forceChainColorMap', [
+    { label: 'Viridis', value: 'viridis' },
+    { label: 'Plasma', value: 'plasma' },
+    { label: 'Turbo', value: 'turbo' },
+    { label: 'Fixed color', value: 'fixed' },
+  ]);
+  mkColor(postSection.body, 'Fixed color', 'forceChainCustomColor');
   mkRange(postSection.body, 'Force scale', 0.25, 4, 0.05, 'forceChainScale', formatFixed2);
   mkRange(postSection.body, 'Max thickness', 1, 18, 0.5, 'forceChainMaxWidth', (value) => `${value.toFixed(1)} px`);
   mkRange(postSection.body, 'Opacity', 0.1, 1, 0.05, 'forceChainOpacity', formatFixed2);
@@ -1703,6 +1720,8 @@ type SelectKey =
   | 'gravityControlMode'
   | 'postVariable'
   | 'postPlot'
+  | 'forceChainValue'
+  | 'forceChainColorMap'
   | 'pythonPreset';
 type SelectValue = UIState[SelectKey];
 type BooleanKey =
@@ -1714,7 +1733,7 @@ type BooleanKey =
   | 'forceChainsEnabled'
   | 'forceChainWallContacts'
   | 'useOrientationCache';
-type ColorKey = 'fill' | 'stroke';
+type ColorKey = 'fill' | 'stroke' | 'forceChainCustomColor';
 type TextKey = 'remoteComputeUrl';
 type TextAreaKey = 'pythonScript';
 

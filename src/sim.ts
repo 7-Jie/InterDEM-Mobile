@@ -70,7 +70,13 @@ export interface ContactNetworkEdge {
   ay: number;
   bx: number;
   by: number;
+  cx: number;
+  cy: number;
+  nx: number;
+  ny: number;
   force: number;
+  normalForce: number;
+  tangentialForce: number;
   kind: 'particle' | 'wall';
 }
 
@@ -616,11 +622,17 @@ export class DEMSim {
 
         if (collectContactNetwork) {
           contactNetwork.push({
-            ax: contact.pix,
-            ay: contact.piy,
-            bx: contact.pjx,
-            by: contact.pjy,
+            ax: x[i],
+            ay: y[i],
+            bx: x[j],
+            by: y[j],
+            cx: 0.5 * (contact.pix + contact.pjx),
+            cy: 0.5 * (contact.piy + contact.pjy),
+            nx: contact.nx,
+            ny: contact.ny,
             force: Math.hypot(Fx, Fy),
+            normalForce: Math.abs(Fn),
+            tangentialForce: Math.abs(tangential.force),
             kind: 'particle',
           });
         }
@@ -733,7 +745,13 @@ export class DEMSim {
               ay: y[i],
               bx: contact.px,
               by: contact.py,
+              cx: contact.px,
+              cy: contact.py,
+              nx: contact.nx,
+              ny: contact.ny,
               force: Math.hypot(Fx, Fy),
+              normalForce: Math.abs(Fn),
+              tangentialForce: Math.abs(tangential.force),
               kind: 'wall',
             });
           }
@@ -824,7 +842,13 @@ export class DEMSim {
               ay: y[i],
               bx: orientedContact.px,
               by: orientedContact.py,
+              cx: orientedContact.px,
+              cy: orientedContact.py,
+              nx: orientedContact.nx,
+              ny: orientedContact.ny,
               force: Math.hypot(Fx, Fy),
+              normalForce: Math.abs(Fn),
+              tangentialForce: Math.abs(tangential.force),
               kind: 'wall',
             });
           }

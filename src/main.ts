@@ -320,6 +320,9 @@ const uiState: UIState = {
   forceChainScale: 1,
   forceChainMaxWidth: 10,
   forceChainOpacity: 0.85,
+  forceChainValue: 'normal',
+  forceChainColorMap: 'viridis',
+  forceChainCustomColor: '#ffd166',
   pythonScript: "set_shape('ellipse')\nspawn(25)\nplot('particle-speed')",
   pythonPreset: 'custom',
 };
@@ -1486,8 +1489,9 @@ function drawForceChains(dpr: number) {
   let maxForce = 0;
   for (const edge of sim.contactNetwork) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
-    if (!Number.isFinite(edge.force) || edge.force <= 0) continue;
-    maxForce = Math.max(maxForce, edge.force);
+    const force = forceChainValue(edge);
+    if (!Number.isFinite(force) || force <= 0) continue;
+    maxForce = Math.max(maxForce, force);
   }
   if (maxForce <= 0) return;
 
@@ -1500,15 +1504,17 @@ function drawForceChains(dpr: number) {
   octx.lineJoin = 'round';
   for (const edge of sim.contactNetwork) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
-    if (!Number.isFinite(edge.force) || edge.force <= 0) continue;
-    const t = Math.max(0, Math.min(1, (edge.force / maxForce) * scale));
+    const force = forceChainValue(edge);
+    if (!Number.isFinite(force) || force <= 0) continue;
+    const t = Math.max(0, Math.min(1, (force / maxForce) * scale));
     const width = Math.max(0.7 * dpr, (0.35 + t * t) * maxWidth);
+    const line = forceChainLine(edge, dpr);
     octx.globalAlpha = opacity;
-    octx.strokeStyle = forceChainColor(t);
+    octx.strokeStyle = forceChainColor(t, uiState.forceChainColorMap);
     octx.lineWidth = width;
     octx.beginPath();
-    octx.moveTo(edge.ax, edge.ay);
-    octx.lineTo(edge.bx, edge.by);
+    octx.moveTo(line.ax, line.ay);
+    octx.lineTo(line.bx, line.by);
     octx.stroke();
   }
   octx.restore();
@@ -1516,13 +1522,58 @@ function drawForceChains(dpr: number) {
   drawForceChainLegend(dpr, maxForce);
 }
 
-function forceChainColor(t: number) {
-  const stops: Array<[number, number, number, number]> = [
-    [0, 55, 118, 217],
-    [0.35, 44, 206, 214],
-    [0.68, 255, 217, 72],
-    [1, 232, 76, 61],
-  ];
+function forceChainValue(edge: { force: number; normalForce?: number; tangentialForce?: number }) {
+  if (uiState.forceChainValue === 'normal') return edge.normalForce ?? edge.force;
+  if (uiState.forceChainValue === 'tangential') return edge.tangentialForce ?? 0;
+  return edge.force;
+}
+
+function forceChainLine(edge: { ax: number; ay: number; bx: number; by: number; cx: number; cy: number; nx: number; ny: number }, dpr: number) {
+  let dx = edge.bx - edge.ax;
+  let dy = edge.by - edge.ay;
+  let length = Math.hypot(dx, dy);
+  const minLength = 22 * dpr;
+  if (length < minLength) {
+    dx = edge.nx;
+    dy = edge.ny;
+    length = Math.max(1e-6, Math.hypot(dx, dy));
+    const half = 0.5 * minLength;
+    return {
+      ax: edge.cx - (dx / length) * half,
+      ay: edge.cy - (dy / length) * half,
+      bx: edge.cx + (dx / length) * half,
+      by: edge.cy + (dy / length) * half,
+    };
+  }
+  return { ax: edge.ax, ay: edge.ay, bx: edge.bx, by: edge.by };
+}
+
+function forceChainColor(t: number, colorMap: string) {
+  if (colorMap === 'fixed') return uiState.forceChainCustomColor;
+  const maps: Record<string, Array<[number, number, number, number]>> = {
+    viridis: [
+      [0, 68, 1, 84],
+      [0.25, 59, 82, 139],
+      [0.5, 33, 145, 140],
+      [0.75, 94, 201, 98],
+      [1, 253, 231, 37],
+    ],
+    plasma: [
+      [0, 13, 8, 135],
+      [0.25, 126, 3, 168],
+      [0.5, 203, 71, 119],
+      [0.75, 248, 149, 64],
+      [1, 240, 249, 33],
+    ],
+    turbo: [
+      [0, 48, 18, 59],
+      [0.2, 40, 188, 235],
+      [0.45, 72, 248, 95],
+      [0.7, 245, 196, 58],
+      [1, 122, 4, 3],
+    ],
+  };
+  const stops = maps[colorMap] ?? maps.viridis;
   const clamped = Math.max(0, Math.min(1, t));
   for (let i = 1; i < stops.length; i++) {
     const prev = stops[i - 1];
@@ -1534,7 +1585,8 @@ function forceChainColor(t: number) {
     const b = Math.round(prev[3] + (next[3] - prev[3]) * local);
     return `rgb(${r}, ${g}, ${b})`;
   }
-  return 'rgb(232, 76, 61)';
+  const last = stops[stops.length - 1];
+  return `rgb(${last[1]}, ${last[2]}, ${last[3]})`;
 }
 
 function drawForceChainLegend(dpr: number, maxForce: number) {
@@ -1550,7 +1602,7 @@ function drawForceChainLegend(dpr: number, maxForce: number) {
   octx.fillRect(x - 8 * dpr, y - 16 * dpr, w + 16 * dpr, 36 * dpr);
 
   const gradient = octx.createLinearGradient(x, y, x + w, y);
-  for (const stop of [0, 0.25, 0.5, 0.75, 1]) gradient.addColorStop(stop, forceChainColor(stop));
+  for (const stop of [0, 0.25, 0.5, 0.75, 1]) gradient.addColorStop(stop, forceChainColor(stop, uiState.forceChainColorMap));
   octx.fillStyle = gradient;
   octx.fillRect(x, y, w, h);
   octx.strokeStyle = 'rgba(235, 244, 255, 0.55)';
@@ -1560,7 +1612,7 @@ function drawForceChainLegend(dpr: number, maxForce: number) {
   octx.globalAlpha = 1;
   octx.fillStyle = 'rgba(235, 244, 255, 0.9)';
   octx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-  octx.fillText('contact force', x, y - 5 * dpr);
+  octx.fillText(`${uiState.forceChainValue} force`, x, y - 5 * dpr);
   octx.textAlign = 'right';
   octx.fillText(formatForceLabel(maxForce), x + w, y + 22 * dpr);
   octx.restore();
