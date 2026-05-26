@@ -34,21 +34,6 @@
       --amber: #ffb86b;
     }
 
-    body[data-theme='bright'] {
-      color-scheme: light;
-      --bg: #f5f9fc;
-      --panel: rgba(255, 255, 255, 0.94);
-      --panel-2: rgba(239, 248, 252, 0.92);
-      --stroke: rgba(42, 92, 126, 0.68);
-      --stroke-soft: rgba(68, 112, 140, 0.42);
-      --text: #102333;
-      --muted: #425f72;
-      --cyan: #0878a8;
-      --blue: #1b5fd1;
-      --green: #148a55;
-      --amber: #a96000;
-    }
-
     html, body {
       margin: 0;
       height: 100%;
@@ -60,14 +45,6 @@
         repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0, rgba(255, 255, 255, 0.02) 1px, transparent 1px, transparent 34px);
       color: var(--text);
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-    }
-
-    body[data-theme='bright'] {
-      background-color: var(--bg);
-      background-image:
-        linear-gradient(135deg, rgba(229, 244, 250, 0.92), rgba(248, 252, 255, 0.96) 48%, rgba(224, 237, 245, 0.9)),
-        repeating-linear-gradient(0deg, rgba(18, 70, 105, 0.055) 0, rgba(18, 70, 105, 0.055) 1px, transparent 1px, transparent 34px),
-        repeating-linear-gradient(90deg, rgba(18, 70, 105, 0.045) 0, rgba(18, 70, 105, 0.045) 1px, transparent 1px, transparent 34px);
     }
 
     body {
@@ -723,7 +700,6 @@
           <div class="menu-panel">
             <button class="btn secondary" data-theme-choice="ocean">Ocean</button>
             <button class="btn secondary" data-theme-choice="aurora">Aurora</button>
-            <button class="btn secondary" data-theme-choice="bright">Bright</button>
           </div>
         </details>
         <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
@@ -783,9 +759,9 @@
   <canvas id="overlay"></canvas>
   <script>
     (() => {
-      const validThemes = new Set(['ocean', 'aurora', 'bright']);
+      const validThemes = new Set(['ocean', 'aurora']);
       const applyTheme = (theme) => {
-        const next = validThemes.has(theme) ? theme : theme === 'paper' ? 'bright' : 'ocean';
+        const next = validThemes.has(theme) ? theme : 'ocean';
         document.body.dataset.theme = next;
         try {
           localStorage.setItem('interdem-theme', next);
