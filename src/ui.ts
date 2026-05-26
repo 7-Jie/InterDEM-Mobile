@@ -11,6 +11,7 @@ export interface UIState {
   particleDensity: number;
   superellipsePower: number;
   polygonEdges: number;
+  useOrientationCache: boolean;
   remoteComputeUrl: string;
   cfdEnabled: boolean;
   cfdVofEnabled: boolean;
@@ -303,6 +304,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(steppingSection.body, 'Substeps', 1, 12, 1, 'substeps', formatInteger);
   mkRange(steppingSection.body, 'Cell size', 16, 96, 1, 'cell', formatInteger);
   mkRange(steppingSection.body, 'Max speed', 200, 4000, 50, 'maxSpeed', formatInteger);
+  mkCheck(steppingSection.body, 'Cache 2D orientation', 'useOrientationCache');
   const steppingHealthNote = document.createElement('div');
   steppingHealthNote.className = 'ui-note';
   steppingSection.body.appendChild(steppingHealthNote);
@@ -1689,7 +1691,13 @@ type SelectKey =
   | 'postPlot'
   | 'pythonPreset';
 type SelectValue = UIState[SelectKey];
-type BooleanKey = 'filled' | 'cfdEnabled' | 'cfdVofEnabled' | 'cfdBuoyancy' | 'postExpandedView';
+type BooleanKey =
+  | 'filled'
+  | 'cfdEnabled'
+  | 'cfdVofEnabled'
+  | 'cfdBuoyancy'
+  | 'postExpandedView'
+  | 'useOrientationCache';
 type ColorKey = 'fill' | 'stroke';
 type TextKey = 'remoteComputeUrl';
 type TextAreaKey = 'pythonScript';

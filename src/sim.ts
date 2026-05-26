@@ -113,6 +113,7 @@ export interface Params {
   rollingDrag: number;
   maxSpeed: number;
   wallRadius: number;
+  useOrientationCache: boolean;
 }
 
 export class DEMSim {
@@ -144,6 +145,8 @@ export class DEMSim {
   shape: Uint8Array;
   superellipsePower: Float32Array;
   th: Float32Array;
+  cth: Float32Array;
+  sth: Float32Array;
   w: Float32Array;
   I: Float32Array;
   m: Float32Array;
@@ -185,6 +188,8 @@ export class DEMSim {
     this.shape = new Uint8Array(maxN);
     this.superellipsePower = mk(maxN);
     this.th = mk(maxN);
+    this.cth = mk(maxN);
+    this.sth = mk(maxN);
     this.w = mk(maxN);
     this.I = mk(maxN);
     this.m = mk(maxN);
@@ -245,6 +250,7 @@ export class DEMSim {
     this.shape[i] = particleShapeCode(shape);
     this.superellipsePower[i] = shape === 'polygon' || shape === 'hexagon' ? clampPolygonEdges(superellipsePower) : clampSuperellipsePower(superellipsePower);
     this.th[i] = Math.random() * Math.PI * 2;
+    this.syncParticleOrientationCache(i);
     this.w[i] = 0;
 
     this.updateMassProperties(i);
@@ -282,6 +288,8 @@ export class DEMSim {
       this.shape[idx] = this.shape[last];
       this.superellipsePower[idx] = this.superellipsePower[last];
       this.th[idx] = this.th[last];
+      this.cth[idx] = this.cth[last];
+      this.sth[idx] = this.sth[last];
       this.w[idx] = this.w[last];
       this.I[idx] = this.I[last];
       this.m[idx] = this.m[last];
@@ -508,6 +516,7 @@ export class DEMSim {
     let totalContacts = 0;
 
     for (let s = 0; s < substeps; s++) {
+      this.syncOrientationCache();
       fx.fill(0, 0, n);
       fy.fill(0, 0, n);
       contactFx.fill(0, 0, n);
@@ -809,6 +818,7 @@ export class DEMSim {
         const wDamp = 1 / (1 + Math.max(0, this.p.damp + this.p.rollingDrag + polygonContactDamp) * stepDt);
         w[i] = (w[i] + alph * stepDt) * wDamp;
         th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
+        if (this.p.useOrientationCache) this.syncParticleOrientationCache(i);
       }
     }
 
@@ -2105,9 +2115,8 @@ export class DEMSim {
     const round = this.polygonRoundRadius(i, sides);
     const coreA = Math.max(1e-6, this.a[i] - round);
     const coreB = Math.max(1e-6, this.b[i] - round);
-    const theta = this.th[i];
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
     const angleOffset = Math.PI / sides;
     const vertices: PolygonVertex[] = [];
     for (let k = 0; k < sides; k++) {
@@ -2264,12 +2273,29 @@ export class DEMSim {
     return shape === 'polygon' || shape === 'hexagon' ? this.p.polygonEdges : this.p.superellipsePower;
   }
 
+  private syncOrientationCache() {
+    if (!this.p.useOrientationCache) return;
+    for (let i = 0; i < this.n; i++) this.syncParticleOrientationCache(i);
+  }
+
+  private syncParticleOrientationCache(i: number) {
+    this.cth[i] = Math.cos(this.th[i]);
+    this.sth[i] = Math.sin(this.th[i]);
+  }
+
+  private orientationCos(i: number) {
+    return this.p.useOrientationCache ? this.cth[i] : Math.cos(this.th[i]);
+  }
+
+  private orientationSin(i: number) {
+    return this.p.useOrientationCache ? this.sth[i] : Math.sin(this.th[i]);
+  }
+
   private supportPointWorld(i: number, dirx: number, diry: number): SupportPoint {
     if (this.shape[i] === PARTICLE_SHAPE_POLYGON) return this.polygonSupportPointWorld(i, dirx, diry, this.polygonEdges(i));
 
-    const theta = this.th[i];
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
 
     const dlx = c * dirx + s * diry;
     const dly = -s * dirx + c * diry;
@@ -2300,9 +2326,8 @@ export class DEMSim {
   private surfaceNormalWorld(i: number, lx: number, ly: number) {
     if (this.shape[i] === PARTICLE_SHAPE_POLYGON) return this.polygonNormalWorld(i, lx, ly);
 
-    const theta = this.th[i];
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
     const p = this.shapePower(i);
     const sx = lx / Math.max(1e-12, this.a[i]);
     const sy = ly / Math.max(1e-12, this.b[i]);
@@ -2315,9 +2340,8 @@ export class DEMSim {
   }
 
   private polygonSupportPointWorld(i: number, dirx: number, diry: number, sides: number): SupportPoint {
-    const theta = this.th[i];
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
     const dlx = c * dirx + s * diry;
     const dly = -s * dirx + c * diry;
     const dl = Math.hypot(dlx, dly) || 1;
@@ -2382,9 +2406,8 @@ export class DEMSim {
   }
 
   private polygonNormalWorld(i: number, lx: number, ly: number) {
-    const theta = this.th[i];
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
     const sides = this.polygonEdges(i);
     const round = this.polygonRoundRadius(i, sides);
     const coreA = Math.max(1e-6, this.a[i] - round);

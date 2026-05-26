@@ -101,6 +101,8 @@ let wallContacts = new Map<number, ContactState>();
 let boundaryContacts = new Map<number, ContactState>();
 let lastWallRevision = -1;
 let lastStateRevision = -1;
+let orientationCosCache: Float32Array | null = null;
+let orientationSinCache: Float32Array | null = null;
 
 self.onmessage = (event: MessageEvent<StepPayload>) => {
   const payload = event.data;
@@ -167,6 +169,7 @@ function computeChunk(payload: StepPayload): StepResult {
   const fy = new Float32Array(n);
   const torque = new Float32Array(n);
   let contactCount = 0;
+  syncOrientationCache(params.useOrientationCache, th, n);
 
   if (start >= end) {
     return { type: 'result', requestId, fx, fy, torque, contactCount };
@@ -1218,6 +1221,30 @@ function polygonEdges(i: number, superellipsePower: Float32Array) {
   return Math.round(Math.min(16, Math.max(3, Number.isFinite(value) ? value : 6)));
 }
 
+function syncOrientationCache(enabled: boolean, th: Float32Array, n: number) {
+  if (!enabled) {
+    orientationCosCache = null;
+    orientationSinCache = null;
+    return;
+  }
+  if (!orientationCosCache || orientationCosCache.length < n) {
+    orientationCosCache = new Float32Array(n);
+    orientationSinCache = new Float32Array(n);
+  }
+  for (let i = 0; i < n; i++) {
+    orientationCosCache[i] = Math.cos(th[i]);
+    orientationSinCache![i] = Math.sin(th[i]);
+  }
+}
+
+function orientationCos(i: number, th: Float32Array) {
+  return orientationCosCache ? orientationCosCache[i] : Math.cos(th[i]);
+}
+
+function orientationSin(i: number, th: Float32Array) {
+  return orientationSinCache ? orientationSinCache[i] : Math.sin(th[i]);
+}
+
 function supportPointWorld(
   i: number,
   dirx: number,
@@ -1232,9 +1259,8 @@ function supportPointWorld(
 ): SupportPoint {
   if (shape[i] === PARTICLE_SHAPE_POLYGON) return polygonSupportPointWorld(i, dirx, diry, x, y, a, b, th, polygonEdges(i, superellipsePower));
 
-  const theta = th[i];
-  const c = Math.cos(theta);
-  const s = Math.sin(theta);
+  const c = orientationCos(i, th);
+  const s = orientationSin(i, th);
   const dlx = c * dirx + s * diry;
   const dly = -s * dirx + c * diry;
   const p = shapePower(i, shape, superellipsePower);
@@ -1267,9 +1293,8 @@ function surfaceNormalWorld(
 ) {
   if (shape[i] === PARTICLE_SHAPE_POLYGON) return polygonNormalWorld(i, lx, ly, a, b, superellipsePower, th);
 
-  const theta = th[i];
-  const c = Math.cos(theta);
-  const s = Math.sin(theta);
+  const c = orientationCos(i, th);
+  const s = orientationSin(i, th);
   const p = shapePower(i, shape, superellipsePower);
   const sx = lx / Math.max(1e-12, a[i]);
   const sy = ly / Math.max(1e-12, b[i]);
@@ -1292,9 +1317,8 @@ function polygonSupportPointWorld(
   th: Float32Array,
   sides: number,
 ): SupportPoint {
-  const theta = th[i];
-  const c = Math.cos(theta);
-  const s = Math.sin(theta);
+  const c = orientationCos(i, th);
+  const s = orientationSin(i, th);
   const dlx = c * dirx + s * diry;
   const dly = -s * dirx + c * diry;
   const dl = Math.hypot(dlx, dly) || 1;
@@ -1354,9 +1378,8 @@ function smoothstep(value: number) {
 }
 
 function polygonNormalWorld(i: number, lx: number, ly: number, a: Float32Array, b: Float32Array, superellipsePower: Float32Array, th: Float32Array) {
-  const theta = th[i];
-  const c = Math.cos(theta);
-  const s = Math.sin(theta);
+  const c = orientationCos(i, th);
+  const s = orientationSin(i, th);
   const edgeCount = polygonEdges(i, superellipsePower);
   const round = polygonRoundRadius(i, edgeCount, a, b);
   const coreA = Math.max(1e-6, a[i] - round);

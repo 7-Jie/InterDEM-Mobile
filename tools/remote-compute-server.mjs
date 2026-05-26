@@ -345,6 +345,7 @@ function defaultParams() {
     rollingDrag: 0.12,
     maxSpeed: 2200,
     wallRadius: 2,
+    useOrientationCache: true,
   };
 }
 

@@ -212,6 +212,7 @@ const params: Params = {
   rollingDrag: 0.12,
   maxSpeed: 2200,
   wallRadius: 2,
+  useOrientationCache: true,
 };
 
 const sim = new DEMSim(
@@ -228,6 +229,7 @@ const uiState: UIState = {
   particleDensity: params.particleDensity,
   superellipsePower: params.superellipsePower,
   polygonEdges: params.polygonEdges,
+  useOrientationCache: params.useOrientationCache,
   remoteComputeUrl: '',
   cfdEnabled: false,
   cfdVofEnabled: true,
@@ -684,6 +686,7 @@ function applyUIToParams() {
   params.rollingDrag = uiState.rollingDrag;
   params.maxSpeed = uiState.maxSpeed;
   params.wallRadius = uiState.wallRadius;
+  params.useOrientationCache = uiState.useOrientationCache;
   sim.setCellSize(uiState.cell);
 
   const gravityLength = Math.hypot(uiState.gravityDirX, uiState.gravityDirY);
