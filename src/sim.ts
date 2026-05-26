@@ -73,6 +73,7 @@ const ENDPOINT_SHARED_END = 2;
 const WALL_CONNECTION_EPS = 1e-3;
 const OPEN_WALL_END_FADE_PX = 8;
 const MIN_OPEN_ENDPOINT_STRENGTH = 0.08;
+const OPEN_ENDPOINT_POINT_STRENGTH = 0.22;
 const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
 const PENETRATION_BIAS_FRACTION = 0.12;
 const MAX_BIAS_SPEED_RADIUS_FRACTION = 0.35;
@@ -639,14 +640,19 @@ export class DEMSim {
           const vn = vcx * contact.nx + vcy * contact.ny;
           const vt = vcx * contact.tx + vcy * contact.ty;
 
-          const wallKn = knw;
-          const wallKt = ktw;
-          const wallMu = muw;
+          const strength = this.contactStrength(contact);
+          const openEndpoint = contact.feature !== 0;
+          const overlapForForce = openEndpoint
+            ? Math.min(contact.overlap, Math.max(Math.max(1, this.p.wallRadius) * 1.5, this.particleRadius(i) * 0.12))
+            : contact.overlap;
+          const wallKn = openEndpoint ? knw * strength : knw;
+          const wallKt = openEndpoint ? ktw * strength * 0.1 : ktw;
+          const wallMu = openEndpoint ? 0 : muw;
           const endpointContactStiffness = contactStiffnessFor(
             this.p,
             wallKn,
             wallKt,
-            contact.overlap,
+            overlapForForce,
             this.particleRadius(i),
             Number.POSITIVE_INFINITY,
           );
@@ -656,7 +662,7 @@ export class DEMSim {
             endpointContactStiffness.kn,
             this.p.ew,
             vn,
-            contact.overlap,
+            openEndpoint ? overlapForForce * Math.min(0.25, strength) : overlapForForce,
             stepDt,
             this.particleRadius(i),
           );
@@ -1400,18 +1406,31 @@ export class DEMSim {
     startShared: boolean,
     endShared: boolean,
   ): WallContact | null {
-    let best = this.solveCoreSegmentContactEllipse(
-      i,
-      ax,
-      ay,
-      bx,
-      by,
-      wallRadius,
-      startShared ? 0 : this.openEndpointFade(i, wallRadius, false),
-      endShared ? 0 : this.openEndpointFade(i, wallRadius, false),
-    );
-    if (!startShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, ax, ay, wallRadius, 1, 1));
-    if (!endShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, bx, by, wallRadius, 2, 1));
+    const segx = bx - ax;
+    const segy = by - ay;
+    const segl = Math.hypot(segx, segy);
+    if (segl <= 1e-12) return null;
+    const ux = segx / segl;
+    const uy = segy / segl;
+    const startFade = startShared ? 0 : this.openEndpointFade(i, wallRadius, false);
+    const endFade = endShared ? 0 : this.openEndpointFade(i, wallRadius, false);
+    const startTrim = startShared ? 0 : Math.min(startFade, segl * 0.45);
+    const endTrim = endShared ? 0 : Math.min(endFade, segl * 0.45);
+    const canUseInterior = startTrim + endTrim < segl - 1e-6;
+    let best = canUseInterior
+      ? this.solveCoreSegmentContactEllipse(
+          i,
+          ax + ux * startTrim,
+          ay + uy * startTrim,
+          bx - ux * endTrim,
+          by - uy * endTrim,
+          wallRadius,
+          0,
+          0,
+        )
+      : null;
+    if (!startShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, ax, ay, wallRadius, 1, OPEN_ENDPOINT_POINT_STRENGTH));
+    if (!endShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, bx, by, wallRadius, 2, OPEN_ENDPOINT_POINT_STRENGTH));
     return best;
   }
 
@@ -1463,8 +1482,8 @@ export class DEMSim {
     }
 
     let best = this.mergeWallCandidateManifold(candidates);
-    if (!startShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, ax, ay, wallRadius, 1, 1));
-    if (!endShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, bx, by, wallRadius, 2, 1));
+    if (!startShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, ax, ay, wallRadius, 1, OPEN_ENDPOINT_POINT_STRENGTH));
+    if (!endShared) best = this.pickBetterWallContact(best, this.solvePointContactEllipse(i, bx, by, wallRadius, 2, OPEN_ENDPOINT_POINT_STRENGTH));
     return best;
   }
 
@@ -1726,15 +1745,8 @@ export class DEMSim {
   }
 
   private orientWallContact(contact: WallContact, prev: ContactState | undefined): WallContact {
-    if (!prev || prev.nx === undefined || prev.ny === undefined) return contact;
-    if (contact.nx * prev.nx + contact.ny * prev.ny >= 0) return contact;
-    return {
-      ...contact,
-      nx: -contact.nx,
-      ny: -contact.ny,
-      tx: -contact.tx,
-      ty: -contact.ty,
-    };
+    void prev;
+    return contact;
   }
 
   private mergeWallContacts(contacts: WallContact[]) {
