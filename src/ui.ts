@@ -10,6 +10,7 @@ export interface UIState {
   contactModel: ContactModel;
   particleDensity: number;
   superellipsePower: number;
+  polygonEdges: number;
   remoteComputeUrl: string;
   cfdEnabled: boolean;
   cfdVofEnabled: boolean;
@@ -315,13 +316,16 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Sphere', value: 'sphere' },
     { label: 'Ellipse', value: 'ellipse' },
     { label: 'Superellipse', value: 'superellipse' },
+    { label: 'Polygon', value: 'polygon' },
   ]);
   mkSelect(generatorSection.body, 'Spawn default shape', 'spawnParticleShape', [
     { label: 'Sphere', value: 'sphere' },
     { label: 'Ellipse', value: 'ellipse' },
     { label: 'Superellipse', value: 'superellipse' },
+    { label: 'Polygon', value: 'polygon' },
   ]);
   mkRange(generatorSection.body, 'Superellipse power', 1.1, 8, 0.1, 'superellipsePower', formatFixed1, false);
+  mkRangeWithNumber(generatorSection.body, 'Polygon edges', 3, 64, 1, 'polygonEdges', formatInteger);
   mkRange(generatorSection.body, 'Particle density', 0.1, 12, 0.1, 'particleDensity', formatFixed1);
   mkRange(generatorSection.body, 'Spawn count', 1, 400, 1, 'spawnCount', formatInteger);
   mkRange(generatorSection.body, 'Mean radius', 4, 28, 0.5, 'radius', formatFixed1);
@@ -344,7 +348,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   const cfdDisplaySection = makeSection('Display');
   cfdLayer.body.appendChild(cfdDisplaySection.wrap);
-  mkCheck(cfdDisplaySection.body, 'Enable unresolved CFD-DEM', 'cfdEnabled');
+  mkCheck(cfdDisplaySection.body, 'Enable CFD-DEM', 'cfdEnabled');
   mkSelect(cfdDisplaySection.body, 'Fluid view', 'cfdView', [
     { label: 'None', value: 'none' },
     { label: 'VOF liquid fraction', value: 'vof' },
@@ -361,6 +365,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'VOF projection', value: 'vof-projection' },
     { label: 'Darcy porous flow', value: 'darcy-porous' },
     { label: 'LBM relaxation', value: 'lbm-relaxation' },
+    { label: 'Resolved LBM 2D', value: 'resolved-lbm2d' },
   ]);
   mkRange(cfdSolverSection.body, 'Grid size', 10, 80, 1, 'cfdGridSize', formatInteger);
   mkRange(cfdSolverSection.body, 'Fluid density', 0.1, 5, 0.1, 'cfdDensity', formatFixed1);
@@ -1624,6 +1629,8 @@ type NumericKey =
   | 'maxSpeed'
   | 'wallRadius'
   | 'particleDensity'
+  | 'superellipsePower'
+  | 'polygonEdges'
   | 'cfdOpacity'
   | 'cfdGridSize'
   | 'cfdDensity'

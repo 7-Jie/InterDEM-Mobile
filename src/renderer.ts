@@ -1,4 +1,4 @@
-import { PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, type ParticleShape } from './sim';
+import { PARTICLE_SHAPE_POLYGON, PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, clampPolygonEdges, type ParticleShape } from './sim';
 import { VS, FS } from './shaders';
 
 export class Renderer {
@@ -211,7 +211,7 @@ export class Renderer {
       rot[2 * i] = Math.cos(th[i]);
       rot[2 * i + 1] = Math.sin(th[i]);
       shapeF[i] = shape[i];
-      power[i] = clampSuperellipsePower(superellipsePower[i] || 4);
+      power[i] = shape[i] === PARTICLE_SHAPE_POLYGON ? clampPolygonEdges(superellipsePower[i] || 6) : clampSuperellipsePower(superellipsePower[i] || 4);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos);
     gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
@@ -288,13 +288,26 @@ export class Renderer {
       ctx.translate(x[i], y[i]);
       ctx.rotate(th[i]);
       ctx.beginPath();
-      if (shape[i] === PARTICLE_SHAPE_SUPERELLIPSE) drawSuperellipsePath(ctx, rx, ry, clampSuperellipsePower(superellipsePower[i] || 4));
+      if (shape[i] === PARTICLE_SHAPE_POLYGON) drawRegularPolygonPath(ctx, rx, ry, clampPolygonEdges(superellipsePower[i] || 6));
+      else if (shape[i] === PARTICLE_SHAPE_SUPERELLIPSE) drawSuperellipsePath(ctx, rx, ry, clampSuperellipsePower(superellipsePower[i] || 4));
       else ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
       if (filled) ctx.fill();
       if (strokeW > 0) ctx.stroke();
       ctx.restore();
     }
   }
+}
+
+function drawRegularPolygonPath(ctx: CanvasRenderingContext2D, a: number, b: number, sides: number) {
+  const angleOffset = Math.PI / sides;
+  for (let k = 0; k < sides; k++) {
+    const t = angleOffset + (2 * Math.PI * k) / sides;
+    const px = a * Math.cos(t);
+    const py = b * Math.sin(t);
+    if (k === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
 }
 
 function drawSuperellipsePath(ctx: CanvasRenderingContext2D, a: number, b: number, power: number) {

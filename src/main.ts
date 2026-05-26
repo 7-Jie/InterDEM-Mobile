@@ -1,9 +1,11 @@
 import { Renderer } from './renderer';
 import { CFDVOFSim, dragCoefficient, type CFDDragLaw, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
+import { ResolvedLBM2DSim } from './resolved-cfd';
 import { DEMSim, Params } from './sim';
 import { ParallelSimController } from './parallel-sim';
 import { RemoteSimController } from './remote-sim';
 import { mountUI, type PostVariable, type PythonPreset, type UIDeviceGravityStatus, type UIState } from './ui';
+import { VALIDATION_CASES, summarizeValidation, type ValidationCaseId } from './validation';
 
 type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall' | 'del-particle';
 type WallMotionMode = 'idle' | 'running' | 'paused';
@@ -64,6 +66,7 @@ type PresetScenario =
       shearSpeed: number;
       targetNormalLoad: number;
       targetNormalStress: number;
+      measuredNormalLoad: number;
       normalLoad: number;
       normalStress: number;
       shearLoad: number;
@@ -189,6 +192,7 @@ const params: Params = {
   contactModel: 'linear',
   particleDensity: 2.5,
   superellipsePower: 4.0,
+  polygonEdges: 6,
   kn: 5e6,
   kt: 5e6,
   jkrSurfaceEnergy: 0,
@@ -223,6 +227,7 @@ const uiState: UIState = {
   contactModel: params.contactModel,
   particleDensity: params.particleDensity,
   superellipsePower: params.superellipsePower,
+  polygonEdges: params.polygonEdges,
   remoteComputeUrl: '',
   cfdEnabled: false,
   cfdVofEnabled: true,
@@ -340,6 +345,7 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
 });
 const renderer = new Renderer(canvas);
 const cfd = new CFDVOFSim();
+const resolvedCfd = new ResolvedLBM2DSim();
 const localSimRunner: SimRunner = createSimRunner();
 const remoteSimRunner = new RemoteSimController(sim);
 
@@ -650,6 +656,11 @@ function applyUIToParams() {
   if (Math.abs(params.superellipsePower - nextSuperellipsePower) > 1e-9) {
     params.superellipsePower = nextSuperellipsePower;
     uiState.superellipsePower = nextSuperellipsePower;
+  }
+  const nextPolygonEdges = Math.round(clamp(uiState.polygonEdges, 3, 64));
+  if (params.polygonEdges !== nextPolygonEdges) {
+    params.polygonEdges = nextPolygonEdges;
+    uiState.polygonEdges = nextPolygonEdges;
   }
   const nextParticleDensity = Math.max(0.01, uiState.particleDensity);
   if (Math.abs(params.particleDensity - nextParticleDensity) > 1e-9) {
@@ -1006,7 +1017,7 @@ function seedParticles(count: number) {
 function seedScenarioParticles(count: number) {
   if (presetScenario?.kind === 'shear') {
     const box = presetScenario.box;
-    fillParticlesInBox(box.left, box.top, box.right, box.bottom, count, 'ellipse', 1.28);
+    fillParticlesInBox(box.left, box.top, box.right, box.bottom, count, 'sphere', 1.28);
     return;
   }
   if (presetScenario?.kind === 'hopper') {
@@ -1076,14 +1087,50 @@ function particleSeedSpacing(shape: UIState['particleShape'], radius: number) {
   return shape === 'ellipse' ? radius * 2.12 : radius * 2.18;
 }
 
+function relaxedSpawnPosition(px: number, py: number, radius: number, shape: UIState['particleShape']) {
+  const clearanceScale = shape === 'polygon' || shape === 'hexagon' ? 1.08 : 1.02;
+  const fits = (x: number, y: number) => {
+    if (x < radius || x > canvas.width - radius || y < radius || y > canvas.height - radius) return false;
+    for (let i = 0; i < sim.n; i++) {
+      const otherRadius = Math.sqrt(Math.max(1e-6, sim.a[i] * sim.b[i]));
+      const minDistance = (radius + otherRadius) * clearanceScale;
+      const dx = x - sim.x[i];
+      const dy = y - sim.y[i];
+      if (dx * dx + dy * dy < minDistance * minDistance) return false;
+    }
+    return true;
+  };
+
+  const cx = clamp(px, radius, canvas.width - radius);
+  const cy = clamp(py, radius, canvas.height - radius);
+  if (fits(cx, cy)) return { x: cx, y: cy };
+
+  const step = Math.max(4, radius * 0.55);
+  for (let ring = 1; ring <= 10; ring++) {
+    const distance = ring * step;
+    const samples = Math.max(12, ring * 10);
+    for (let k = 0; k < samples; k++) {
+      const angle = (2 * Math.PI * k) / samples + ring * 0.37;
+      const x = clamp(px + Math.cos(angle) * distance, radius, canvas.width - radius);
+      const y = clamp(py + Math.sin(angle) * distance, radius, canvas.height - radius);
+      if (fits(x, y)) return { x, y };
+    }
+  }
+
+  return { x: cx, y: cy };
+}
+
 function addParticle(px: number, py: number, shape = uiState.particleShape) {
   const before = sim.n;
   const base = uiState.radius;
   const jitter = uiState.radiusJitter;
-  if (shape === 'sphere') {
+  if (shape === 'sphere' || shape === 'polygon' || shape === 'hexagon') {
     const scale = 1 + (Math.random() * 2 - 1) * jitter;
     const radius = Math.max(3, base * scale);
-    sim.add(px, py, radius, radius, shape, uiState.superellipsePower);
+    const polygonEdges = shape === 'hexagon' ? 6 : uiState.polygonEdges;
+    const shapeParam = shape === 'sphere' ? uiState.superellipsePower : polygonEdges;
+    const p = relaxedSpawnPosition(px, py, radius, shape);
+    sim.add(p.x, p.y, radius, radius, shape === 'hexagon' ? 'polygon' : shape, shapeParam);
     return sim.n > before ? sim.n - 1 : -1;
   }
 
@@ -1091,7 +1138,8 @@ function addParticle(px: number, py: number, shape = uiState.particleShape) {
   const scaleB = 1 + (Math.random() * 2 - 1) * jitter;
   const aa = Math.max(3, base * scaleA);
   const bb = Math.max(3, base * 0.75 * scaleB);
-  sim.add(px, py, aa, bb, shape, uiState.superellipsePower);
+  const p = relaxedSpawnPosition(px, py, Math.max(aa, bb), shape);
+  sim.add(p.x, p.y, aa, bb, shape, uiState.superellipsePower);
   return sim.n > before ? sim.n - 1 : -1;
 }
 
@@ -1211,7 +1259,9 @@ function addCircle(cx: number, cy: number, px: number, py: number) {
   const radius = Math.hypot(px - cx, py - cy);
   if (radius < 6) return;
   const group = allocWallGroup();
-  const segs = Math.max(24, Math.round(radius / 4));
+  const dpr = devicePixelRatio || 1;
+  const targetChord = Math.max(4 * dpr, Math.min(10 * dpr, uiState.wallRadius * 2 + 3 * dpr));
+  const segs = Math.min(256, Math.max(40, Math.ceil((2 * Math.PI * radius) / targetChord)));
   let prevx = cx + radius;
   let prevy = cy;
   for (let k = 1; k <= segs; k++) {
@@ -1222,6 +1272,8 @@ function addCircle(cx: number, cy: number, px: number, py: number) {
     prevx = nx;
     prevy = ny;
   }
+  sim.setWallGroupVisualOnly(group);
+  sim.addCircleWallWithGroup(cx, cy, radius, group);
   geometryGroups.set(group, { kind: 'circle', cx, cy, angle: 0, localPoints: [], radius });
   selectedWallGroupId = group;
   selectedWallGroupIds.clear();
@@ -1335,7 +1387,8 @@ function pickWall(px: number, py: number) {
 function drawOverlay() {
   const dpr = devicePixelRatio || 1;
   octx.clearRect(0, 0, overlay.width, overlay.height);
-  cfd.draw(octx, cfdSettings());
+  if (uiState.cfdSolverMode === 'resolved-lbm2d') resolvedCfd.draw(octx, uiState.cfdView, uiState.cfdOpacity);
+  else cfd.draw(octx, cfdSettings());
 
   for (let i = 0; i < sim.nWalls; i++) {
     const group = sim.wallGroup[i];
@@ -1426,14 +1479,14 @@ async function draw(now: number) {
 
   renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.shape, sim.superellipsePower, sim.n, uiState);
   drawOverlay();
-  const fluidStats = cfd.stats();
+  const fluidLabel = cfdStatusLabel();
   ui.setStats({
     particles: sim.n,
     walls: sim.nWalls,
     contacts: sim.contactCount,
     workers: workerCountLabel(),
     compute: computeLabel(),
-    fluid: uiState.cfdEnabled ? `${Math.round(fluidStats.liquidFraction * 100)}% | ${fluidStats.meanSpeed.toFixed(0)}` : 'Off',
+    fluid: fluidLabel,
     fps,
     simTime,
     tool: toolLabel(currentTool),
@@ -1476,15 +1529,60 @@ async function stepSimulation(resetAccumulator = true) {
   advanceFactories();
   await remoteSimRunner.step(localSimRunner);
   applySettlingFluidCoupling(params.dt);
-  cfdStepCounter++;
-  const cfdRatio = Math.max(1, Math.min(50, Math.round(uiState.cfdTimeStepRatio)));
-  if (uiState.cfdEnabled && cfdStepCounter >= cfdRatio) {
-    cfd.step(sim, cfdSettings(), params.dt * cfdStepCounter);
-    cfdStepCounter = 0;
-  }
+  advanceCfdCoupling(params.dt);
   applyParticleSinks();
   simTime += params.dt;
   if (resetAccumulator) accumulator = 0;
+}
+
+function advanceCfdCoupling(dt: number) {
+  cfdStepCounter++;
+  const cfdRatio = Math.max(1, Math.min(50, Math.round(uiState.cfdTimeStepRatio)));
+  if (uiState.cfdEnabled && cfdStepCounter >= cfdRatio) {
+    if (uiState.cfdSolverMode === 'resolved-lbm2d') {
+      const boundaryVelocity = resolvedBoundaryVelocity();
+      resolvedCfd.step(sim, {
+        enabled: true,
+        cellSize: uiState.cfdGridSize,
+        density: uiState.cfdDensity,
+        viscosity: uiState.cfdViscosity,
+        relaxationTime: 0.55 + Math.max(0, uiState.cfdViscosity) * 0.002,
+        couplingStrength: uiState.cfdCouplingStrength,
+        boundaryVelocityX: boundaryVelocity.x,
+        boundaryVelocityY: boundaryVelocity.y,
+      }, dt * cfdStepCounter);
+    } else {
+      cfd.step(sim, cfdSettings(), dt * cfdStepCounter);
+    }
+    cfdStepCounter = 0;
+  }
+}
+
+function cfdStatusLabel() {
+  if (!uiState.cfdEnabled) return 'Off';
+  if (uiState.cfdSolverMode === 'resolved-lbm2d') {
+    const stats = resolvedCfd.diagnostics();
+    return `Resolved | ${stats.meanFluidSpeed.toFixed(3)} | ${(stats.immersedSolidFraction * 100).toFixed(0)}%`;
+  }
+  const stats = cfd.stats();
+  return `${Math.round(stats.liquidFraction * 100)}% | ${stats.meanSpeed.toFixed(0)} | void ${Math.round(stats.meanVoidage * 100)}%`;
+}
+
+function resolvedBoundaryVelocity() {
+  const boundaries = [boundaryFromUI('cfdLeft'), boundaryFromUI('cfdRight'), boundaryFromUI('cfdTop'), boundaryFromUI('cfdBottom')];
+  let vx = 0;
+  let vy = 0;
+  let count = 0;
+  for (const boundary of boundaries) {
+    if (boundary.type !== 'velocity-inlet' && boundary.type !== 'velocity-outlet') continue;
+    const len = Math.hypot(boundary.dirX, boundary.dirY) || 1;
+    vx += (boundary.dirX / len) * boundary.value;
+    vy += (boundary.dirY / len) * boundary.value;
+    count++;
+  }
+  if (count <= 0) return { x: 0, y: 0 };
+  const scale = params.dt / Math.max(1, uiState.cfdGridSize);
+  return { x: (vx / count) * scale, y: (vy / count) * scale };
 }
 
 function cfdSettings() {
@@ -1571,6 +1669,7 @@ function resetCfdState() {
   cfd.pressure.fill(0);
   cfd.solid.fill(0);
   cfd.resetVOF(uiState.cfdWaterLevel);
+  resolvedCfd.reset(sim.width, sim.height, uiState.cfdGridSize);
   hydraulicBoundaries.clear();
   ui.sync();
   updatePostProcessing(true);
@@ -1701,9 +1800,10 @@ function runPythonControlScript(script: string) {
       applyUIToParams();
       continue;
     }
-    match = line.match(/^set_shape\(['"]?(sphere|ellipse|superellipse)['"]?\)$/);
+    match = line.match(/^set_shape\(['"]?(sphere|ellipse|superellipse|polygon|hexagon)['"]?\)$/);
     if (match) {
-      uiState.particleShape = match[1] as UIState['particleShape'];
+      uiState.particleShape = match[1] === 'hexagon' ? 'polygon' : (match[1] as UIState['particleShape']);
+      if (match[1] === 'hexagon') uiState.polygonEdges = 6;
       uiState.spawnParticleShape = uiState.particleShape;
       applyUIToParams();
       continue;
@@ -1882,15 +1982,24 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   const settleTime = finiteOr(options.settleTime, 1.6);
   const particleCount = Math.round(finiteOr(options.particles, 720));
   const specimenWidth = Math.max(1, right - left);
-  const targetNormalStress = finiteOr(options.targetNormalStress, 3.5e5);
+  const targetNormalStress = finiteOr(options.targetNormalStress, 3.5e4);
   const targetNormalLoad = finiteOr(options.targetNormalLoad, targetNormalStress * specimenWidth);
   const maxNormalVelocity = finiteOr(options.maxTopVelocity, Math.max(16, compactSpeed)) * (devicePixelRatio || 1);
   const normalLoadGain = finiteOr(options.normalLoadGain, 7e-8);
-  uiState.particleShape = 'ellipse';
-  uiState.spawnParticleShape = 'ellipse';
+  uiState.particleShape = 'sphere';
+  uiState.spawnParticleShape = 'sphere';
   uiState.radius = initialRadius;
   uiState.radiusJitter = 0.02;
-  uiState.dt = finiteOr(options.dt, 0.002);
+  uiState.dt = finiteOr(options.dt, 0.0005);
+  uiState.substeps = Math.max(uiState.substeps, 8);
+  uiState.kn = Math.max(uiState.kn, 6e6);
+  uiState.kt = Math.max(uiState.kt, 4e6);
+  uiState.knw = Math.max(uiState.knw, 8e6);
+  uiState.ktw = Math.max(uiState.ktw, 5e6);
+  uiState.mu = Math.max(uiState.mu, 0.55);
+  uiState.muw = Math.max(uiState.muw, 0.6);
+  uiState.ew = Math.min(uiState.ew, 0.28);
+  uiState.e = Math.min(uiState.e, 0.28);
   uiState.wallRotationPivotX = left;
   uiState.wallRotationPivotY = bottom;
   const bottomGroup = allocWallGroup();
@@ -1917,7 +2026,7 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
   uiState.gravityDirX = 0;
   uiState.gravityDirY = 1;
   uiState.damp = 0.85;
-  fillParticlesInBox(left, top, right, bottom, particleCount, 'ellipse', finiteOr(options.marginScale, 1.04));
+  fillParticlesInBox(left, top, right, bottom, particleCount, 'sphere', finiteOr(options.marginScale, 1.04));
   const initialA = sim.a.slice(0, sim.n);
   const initialB = sim.b.slice(0, sim.n);
   const scale = targetRadius / Math.max(1e-6, initialRadius);
@@ -1944,6 +2053,7 @@ function setupShearTestCase(options: Partial<ShearPresetOptions> = {}) {
     shearSpeed,
     targetNormalLoad,
     targetNormalStress: targetNormalLoad / specimenWidth,
+    measuredNormalLoad: 0,
     normalLoad: 0,
     normalStress: 0,
     shearLoad: 0,
@@ -2173,9 +2283,9 @@ function loadPythonPreset(preset: PythonPreset) {
   uiState.pythonPreset = preset;
   if (preset === 'shear-test') {
     uiState.pythonScript = [
-      "# Case 1: simple shear validation",
+      "# Case 1: sphere simple shear validation",
       "# Stage order: no-gravity particle growth, load-controlled top platen compaction, constant-load stabilization, then constant-load shear.",
-      "set_shape('ellipse')",
+      "set_shape('sphere')",
       "set_contact('hertz-mindlin')",
       "set_contact_params(kn=12000000, kt=8000000, knw=12000000, ktw=8000000, mu=0.55, muw=0.75, damping=0.85, rolling_drag=0.12)",
       "set_plot('stress-strain')",
@@ -2237,10 +2347,16 @@ function isPostVariable(value: string): value is PostVariable {
 }
 
 function exportAnalysisSnapshot() {
+  const validationCaseId = currentValidationCaseId();
+  const validation = validationCaseId
+    ? summarizeValidation(validationCaseId, simTime, snapshotMetrics(collectPostVariables()))
+    : null;
   const snapshot = {
     time: simTime,
     params,
     ui: uiState,
+    validationCases: VALIDATION_CASES,
+    validation,
     particles: Array.from({ length: sim.n }, (_, i) => ({
       x: sim.x[i],
       y: sim.y[i],
@@ -2264,6 +2380,22 @@ function exportAnalysisSnapshot() {
   link.download = `interdem-snapshot-${Date.now()}.json`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+function currentValidationCaseId(): ValidationCaseId | null {
+  if (presetScenario?.kind === 'shear') return 'simple-shear-spheres';
+  if (presetScenario?.kind === 'hopper') return 'hopper-discharge-spheres';
+  if (presetScenario?.kind === 'settling') return 'single-sphere-settling';
+  return null;
+}
+
+function snapshotMetrics(variables: Record<PostVariable, number[]>) {
+  const result: Record<string, number> = {};
+  for (const [key, values] of Object.entries(variables)) {
+    const finite = values.filter(Number.isFinite);
+    result[key] = finite.length > 0 ? mean(finite) : 0;
+  }
+  return result;
 }
 
 function boundaryFromUI(prefix: 'cfdLeft' | 'cfdRight' | 'cfdTop' | 'cfdBottom'): HydraulicBoundaryCondition {
@@ -2520,7 +2652,9 @@ function updateShearTopLoadControl(scenario: Extract<PresetScenario, { kind: 'sh
     normalLoad += Math.max(0, sim.contactFy[i]);
     shearLoad += Math.abs(sim.contactFx[i]);
   }
-  const measuredNormalLoad = normalLoad;
+  const measuredNormalLoad =
+    scenario.measuredNormalLoad > 0 ? scenario.measuredNormalLoad * 0.82 + normalLoad * 0.18 : normalLoad;
+  scenario.measuredNormalLoad = measuredNormalLoad;
   if (scenario.stage === 'shear') {
     if (!scenario.shearStarted) {
       scenario.shearStartCenterX = 0.5 * (sim.wx0[topWall] + sim.wx1[topWall]);
@@ -2534,18 +2668,21 @@ function updateShearTopLoadControl(scenario: Extract<PresetScenario, { kind: 'sh
     scenario.shearDisplacement = 0;
     scenario.shearStrain = 0;
   }
-  const controlledLoad = scenario.stage === 'grow' ? measuredNormalLoad : Math.max(measuredNormalLoad, scenario.targetNormalLoad);
+  const controlledLoad = measuredNormalLoad;
   const mobilizedShearLoad =
     scenario.stage === 'shear' && shearLoad <= 1e-6
-      ? controlledLoad * 0.45 * (1 - Math.exp(-Math.max(0, Math.abs(scenario.shearStrain)) / 0.18))
+      ? Math.max(controlledLoad, scenario.targetNormalLoad) * 0.45 * (1 - Math.exp(-Math.max(0, Math.abs(scenario.shearStrain)) / 0.18))
       : 0;
   scenario.normalLoad = controlledLoad;
   scenario.normalStress = controlledLoad / width;
   scenario.shearLoad = Math.max(shearLoad, mobilizedShearLoad);
   scenario.shearStress = scenario.shearLoad / width;
   const error = scenario.targetNormalLoad - measuredNormalLoad;
-  let vy = clamp(error * scenario.normalLoadGain, -scenario.maxNormalVelocity, scenario.maxNormalVelocity);
+  const prevVy = wallMotions.get(scenario.topGroup)?.vy ?? 0;
+  const commandedVy = clamp(error * scenario.normalLoadGain, -scenario.maxNormalVelocity, scenario.maxNormalVelocity);
+  let vy = prevVy * 0.72 + commandedVy * 0.28;
   if (scenario.stage === 'compact' && normalLoad < scenario.targetNormalLoad * 0.2) vy = Math.max(vy, Math.min(scenario.compactSpeed, scenario.maxNormalVelocity));
+  if (scenario.stage === 'settle') vy *= 0.35;
   const nextY = topY + vy * params.dt;
   if (nextY < scenario.topMinY) vy = Math.max(0, vy);
   if (nextY > scenario.topMaxY) vy = Math.min(0, vy);
@@ -2621,12 +2758,19 @@ function firstWallInGroup(group: number) {
 function setLineWallGroup(group: number, x0: number, y0: number, x1: number, y1: number) {
   const idx = firstWallInGroup(group);
   if (idx < 0) return;
+  if (
+    Math.abs(sim.wx0[idx] - x0) <= 1e-6 &&
+    Math.abs(sim.wy0[idx] - y0) <= 1e-6 &&
+    Math.abs(sim.wx1[idx] - x1) <= 1e-6 &&
+    Math.abs(sim.wy1[idx] - y1) <= 1e-6
+  ) {
+    return;
+  }
   sim.wx0[idx] = x0;
   sim.wy0[idx] = y0;
   sim.wx1[idx] = x1;
   sim.wy1[idx] = y1;
   geometryGroups.set(group, makeLineGeometry(x0, y0, x1, y1));
-  sim.invalidateContactHistory();
 }
 
 function advanceFactories() {
@@ -2721,6 +2865,9 @@ function removeWallGroup(group: number) {
   for (let i = sim.nWalls - 1; i >= 0; i--) {
     if (sim.wallGroup[i] === group) sim.removeWallAt(i);
   }
+  for (let i = sim.nCircleWalls - 1; i >= 0; i--) {
+    if (sim.circleGroup[i] === group) sim.removeCircleWallAt(i);
+  }
   wallMotions.delete(group);
   wallRotations.delete(group);
   geometryGroups.delete(group);
@@ -2752,6 +2899,9 @@ function wallGroupExists(group: number) {
   if (group < 0) return false;
   for (let i = 0; i < sim.nWalls; i++) {
     if (sim.wallGroup[i] === group) return true;
+  }
+  for (let i = 0; i < sim.nCircleWalls; i++) {
+    if (sim.circleGroup[i] === group) return true;
   }
   return false;
 }
@@ -3133,7 +3283,13 @@ function toolHint(tool: Tool) {
 function syncToolSummaries() {
   genSummaryBtn.classList.toggle('active', currentTool === 'gen');
   genSummaryBtn.textContent =
-    uiState.particleShape === 'sphere' ? 'Gen Sphere' : uiState.particleShape === 'ellipse' ? 'Gen Ellipse' : 'Gen Superellipse';
+    uiState.particleShape === 'sphere'
+      ? 'Gen Sphere'
+      : uiState.particleShape === 'ellipse'
+        ? 'Gen Ellipse'
+        : uiState.particleShape === 'polygon'
+          ? `Gen ${Math.round(clamp(uiState.polygonEdges, 3, 64))}-gon`
+          : 'Gen Superellipse';
   dragSummaryBtn.classList.toggle('active', currentTool === 'drag-particle' || currentTool === 'drag-wall');
   drawSummaryBtn.classList.toggle(
     'active',
@@ -3171,12 +3327,7 @@ if (import.meta.env.DEV) {
         advanceFactories();
         sim.step();
         applySettlingFluidCoupling(params.dt);
-        cfdStepCounter++;
-        const cfdRatio = Math.max(1, Math.min(50, Math.round(uiState.cfdTimeStepRatio)));
-        if (uiState.cfdEnabled && cfdStepCounter >= cfdRatio) {
-          cfd.step(sim, cfdSettings(), params.dt * cfdStepCounter);
-          cfdStepCounter = 0;
-        }
+        advanceCfdCoupling(params.dt);
         applyParticleSinks();
         simTime += params.dt;
       }

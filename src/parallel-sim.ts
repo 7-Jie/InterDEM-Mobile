@@ -1,7 +1,9 @@
-import { DEMSim } from './sim';
+import { DEMSim, PARTICLE_SHAPE_POLYGON } from './sim';
+import { estimateContactDiagnostics } from './contact-models';
 
 const DEFAULT_WORKER_CAP = 12;
 const ABSOLUTE_WORKER_CAP = 128;
+const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
 
 interface WorkerResult {
   type: 'result';
@@ -77,12 +79,17 @@ export class ParallelSimController {
       return;
     }
 
-    const substeps = Math.max(1, Math.round(this.sim.p.substeps));
+    if (this.hasPolygonParticles()) {
+      this.sim.step();
+      return;
+    }
+
+    const substeps = this.effectiveSubsteps();
     const stepDt = this.sim.p.dt / substeps;
     let totalContacts = 0;
 
     for (let s = 0; s < substeps; s++) {
-      const snapshot = this.makeSnapshot();
+      const snapshot = this.makeSnapshot(substeps);
       const stepParticleCount = snapshot.n;
       let results: WorkerResult[];
       try {
@@ -108,22 +115,31 @@ export class ParallelSimController {
         }
       }
 
+      this.sim.contactFx.fill(0, 0, stepParticleCount);
+      this.sim.contactFy.fill(0, 0, stepParticleCount);
+      for (let i = 0; i < stepParticleCount; i++) {
+        this.sim.contactFx[i] = fx[i];
+        this.sim.contactFy[i] = fy[i];
+      }
+
       this.integrate(stepParticleCount, fx, fy, torque, stepDt);
     }
 
     this.sim.contactCount = totalContacts;
   }
 
-  private makeSnapshot() {
+  private makeSnapshot(substeps = Math.max(1, Math.round(this.sim.p.substeps))) {
     const n = this.sim.n;
     const nWalls = this.sim.nWalls;
+    const nCircleWalls = this.sim.nCircleWalls;
     return {
       n,
       maxN: this.sim.maxN,
       width: this.sim.width,
       height: this.sim.height,
       nWalls,
-      params: { ...this.sim.p },
+      nCircleWalls,
+      params: { ...this.sim.p, substeps },
       wallRevision: this.sim.wallRevision,
       stateRevision: this.sim.stateRevision,
       x: this.sim.x.slice(0, n),
@@ -146,7 +162,35 @@ export class ParallelSimController {
       wallEndpointMask: this.sim.wallEndpointMask.slice(0, nWalls),
       wallEndpointScaleStart: this.sim.wallEndpointScaleStart.slice(0, nWalls),
       wallEndpointScaleEnd: this.sim.wallEndpointScaleEnd.slice(0, nWalls),
+      circleX: this.sim.circleX.slice(0, nCircleWalls),
+      circleY: this.sim.circleY.slice(0, nCircleWalls),
+      circleR: this.sim.circleR.slice(0, nCircleWalls),
+      circleGroup: this.sim.circleGroup.slice(0, nCircleWalls),
+      circleGhost: this.sim.circleGhost.slice(0, nCircleWalls),
     };
+  }
+
+  private effectiveSubsteps() {
+    let minMass = Number.POSITIVE_INFINITY;
+    let minRadius = Number.POSITIVE_INFINITY;
+    let maxVelocity = 0;
+    for (let i = 0; i < this.sim.n; i++) {
+      minMass = Math.min(minMass, this.sim.m[i]);
+      minRadius = Math.min(minRadius, Math.sqrt(Math.max(1e-6, this.sim.a[i] * this.sim.b[i])));
+      maxVelocity = Math.max(maxVelocity, Math.hypot(this.sim.vx[i], this.sim.vy[i]));
+    }
+    if (!Number.isFinite(minMass) || !Number.isFinite(minRadius)) return Math.max(1, Math.round(this.sim.p.substeps));
+    const diagnostics = estimateContactDiagnostics(this.sim.p, minMass, minRadius, this.sim.p.dt, this.sim.p.substeps);
+    const travelLimit = Math.max(0.75, Math.min(minRadius * 0.2, Math.max(1, this.sim.p.wallRadius) + minRadius * 0.05));
+    const velocitySubsteps = maxVelocity > 1e-6 ? Math.ceil((maxVelocity * this.sim.p.dt) / travelLimit) : 1;
+    return Math.min(64, Math.max(1, Math.round(this.sim.p.substeps), diagnostics.recommendedSubsteps, velocitySubsteps));
+  }
+
+  private hasPolygonParticles() {
+    for (let i = 0; i < this.sim.n; i++) {
+      if (this.sim.shape[i] === PARTICLE_SHAPE_POLYGON) return true;
+    }
+    return false;
   }
 
   private requestChunk(worker: Worker, workerIndex: number, workerCount: number, snapshot: ReturnType<typeof this.makeSnapshot>) {
@@ -192,7 +236,7 @@ export class ParallelSimController {
   }
 
   private integrate(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number) {
-    const { x, y, vx, vy, ax, ay, w, th, m, I, a, b } = this.sim;
+    const { x, y, vx, vy, ax, ay, w, th, m, I, a, b, shape } = this.sim;
     const damp = Math.max(0, this.sim.p.damp);
     const maxSpeed = Math.max(1, this.sim.p.maxSpeed);
     const wDampBase = Math.max(0, this.sim.p.damp + this.sim.p.rollingDrag);
@@ -221,7 +265,13 @@ export class ParallelSimController {
       y[i] += vy[i] * stepDt + 0.5 * ay[i] * stepDt * stepDt;
 
       const alph = torque[i] / Math.max(1e-6, I[i]);
-      const wDamp = 1 / (1 + wDampBase * stepDt);
+      const polygonContactDamp =
+        shape[i] === PARTICLE_SHAPE_POLYGON &&
+        this.sim.superellipsePower[i] < POLYGON_CIRCULAR_CONTACT_EDGES &&
+        this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
+          ? 6
+          : 0;
+      const wDamp = 1 / (1 + (wDampBase + polygonContactDamp) * stepDt);
       w[i] = (w[i] + alph * stepDt) * wDamp;
       th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
 

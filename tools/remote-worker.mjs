@@ -43,7 +43,8 @@ parentPort.on('message', async (msg) => {
     const snapshot = request.snapshot;
     const n = safeCount(snapshot.n, snapshot.maxN || 10000);
     const nWalls = safeCount(snapshot.nWalls || 0, 200000);
-    const params = { ...(snapshot.params || {}) };
+    const nCircleWalls = safeCount(snapshot.nCircleWalls || 0, 200000);
+    const params = { ...defaultParams(), ...(snapshot.params || {}) };
     const sim = new DEMSimCtor(Math.max(Number(snapshot.maxN) || n || 1, n, 1), Number(snapshot.width) || 1, Number(snapshot.height) || 1, params);
 
     sim.n = n;
@@ -76,6 +77,16 @@ parentPort.on('message', async (msg) => {
     copyInto(snapshot.wallEndpointMask, sim.wallEndpointMask, nWalls, 'wallEndpointMask', false);
     copyInto(snapshot.wallEndpointScaleStart, sim.wallEndpointScaleStart, nWalls, 'wallEndpointScaleStart', false);
     copyInto(snapshot.wallEndpointScaleEnd, sim.wallEndpointScaleEnd, nWalls, 'wallEndpointScaleEnd', false);
+    while (sim.circleX.length < nCircleWalls) {
+      sim.nCircleWalls = sim.circleX.length;
+      sim.ensureCircleWallCapacity();
+    }
+    sim.nCircleWalls = nCircleWalls;
+    copyInto(snapshot.circleX, sim.circleX, nCircleWalls, 'circleX', false);
+    copyInto(snapshot.circleY, sim.circleY, nCircleWalls, 'circleY', false);
+    copyInto(snapshot.circleR, sim.circleR, nCircleWalls, 'circleR', false);
+    copyInto(snapshot.circleGroup, sim.circleGroup, nCircleWalls, 'circleGroup', false);
+    copyInto(snapshot.circleGhost, sim.circleGhost, nCircleWalls, 'circleGhost', false);
 
     sim.step();
 
@@ -90,6 +101,8 @@ parentPort.on('message', async (msg) => {
       vy: toArray(sim.vy, sim.n),
       ax: toArray(sim.ax, sim.n),
       ay: toArray(sim.ay, sim.n),
+      contactFx: toArray(sim.contactFx, sim.n),
+      contactFy: toArray(sim.contactFy, sim.n),
       th: toArray(sim.th, sim.n),
       w: toArray(sim.w, sim.n),
       remoteWorkerCount: os.cpus().length,
@@ -100,3 +113,32 @@ parentPort.on('message', async (msg) => {
     parentPort.postMessage({ id, error: err instanceof Error ? err.message : String(err) });
   }
 });
+
+function defaultParams() {
+  return {
+    particleShape: 'sphere',
+    contactModel: 'linear',
+    particleDensity: 2.5,
+    superellipsePower: 4,
+    polygonEdges: 6,
+    kn: 5e6,
+    kt: 5e6,
+    jkrSurfaceEnergy: 0,
+    e: 0.35,
+    knw: 5e6,
+    ktw: 5e6,
+    ew: 0.35,
+    mu: 0.42,
+    muw: 0.1,
+    g: 1500,
+    gx: 0,
+    gy: 1500,
+    damp: 0.45,
+    dt: 1 / 240,
+    substeps: 4,
+    cell: 36,
+    rollingDrag: 0.12,
+    maxSpeed: 2200,
+    wallRadius: 2,
+  };
+}

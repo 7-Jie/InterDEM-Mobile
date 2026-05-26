@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>InterDEM Mobile Manual</title>
+  <title>InterDEM Engineering Manual</title>
   <style>
     :root {
       color-scheme: dark;
@@ -210,6 +210,62 @@
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 10px;
       margin-top: 14px;
+    }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .status-card {
+      padding: 14px;
+      border: 1px solid color-mix(in srgb, var(--border), transparent 18%);
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--panel-strong), transparent 8%);
+    }
+
+    .status-card strong {
+      display: block;
+      color: var(--text);
+      font-size: 13px;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .status-card span {
+      display: block;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .reference-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .reference-table th,
+    .reference-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid color-mix(in srgb, var(--border), transparent 35%);
+      text-align: left;
+      vertical-align: top;
+      font-size: 13px;
+    }
+
+    .reference-table th {
+      color: var(--text);
+      background: color-mix(in srgb, var(--accent-3), transparent 18%);
+    }
+
+    .reference-table td {
+      color: var(--muted);
     }
 
     .visual-card {
@@ -559,6 +615,10 @@
         grid-template-columns: 1fr;
       }
 
+      .status-grid {
+        grid-template-columns: 1fr;
+      }
+
       .manual-logo {
         grid-template-columns: 1fr;
       }
@@ -573,12 +633,14 @@
 </head>
 <body data-theme="ocean" data-lang="en">
   <aside class="manual-nav">
-    <strong><span class="en-only">Manual Framework</span><span class="zh-only">手册框架</span></strong>
+    <strong><span class="en-only">Engineering Manual</span><span class="zh-only">工程手册</span></strong>
     <a href="#overview"><span class="en-only">Overview</span><span class="zh-only">总览</span></a>
+    <a href="#model-status"><span class="en-only">Model Status</span><span class="zh-only">模型状态</span></a>
     <a href="#framework"><span class="en-only">Layered Framework</span><span class="zh-only">分层框架</span></a>
     <a href="#quick-start"><span class="en-only">Quick Start</span><span class="zh-only">快速开始</span></a>
     <a href="#controls"><span class="en-only">Control Panel</span><span class="zh-only">控制面板</span></a>
     <a href="#contact-models"><span class="en-only">Contact Models</span><span class="zh-only">接触模型</span></a>
+    <a href="#sdf-levelset"><span class="en-only">SDF / Level Set</span><span class="zh-only">SDF / 水平集</span></a>
     <a href="#validation"><span class="en-only">Validation Cases</span><span class="zh-only">验证算例</span></a>
     <a href="#cfd-dem">CFD-DEM / VOF</a>
     <a href="#remote"><span class="en-only">Remote Compute</span><span class="zh-only">远程计算</span></a>
@@ -589,16 +651,16 @@
       <div class="manual-logo">
         <i class="manual-mark" aria-hidden="true"></i>
         <div>
-          <span class="eyebrow"><span class="en-only">InterDEM Mobile Manual</span><span class="zh-only">InterDEM 移动端手册</span></span>
-          <h1>InterDEM Mobile</h1>
+          <span class="eyebrow"><span class="en-only">Engineering DEM and CFD-DEM Manual</span><span class="zh-only">工程级 DEM 与 CFD-DEM 手册</span></span>
+          <h1>InterDEM</h1>
         </div>
       </div>
       <p class="en-only">
-        InterDEM Mobile is a touch-first DEM and CFD-DEM sandbox for particles, geometric walls, moving boundaries,
-        factories, sinks, validation presets, and live post-processing.
+        InterDEM is a touch-first DEM and CFD-DEM platform for particles, finite walls, SDF irregular shapes,
+        moving boundaries, validation presets, remote compute, and live engineering diagnostics.
       </p>
       <p class="zh-only">
-        InterDEM Mobile 是面向触屏的 DEM 与 CFD-DEM 沙盒，支持颗粒、几何边界、运动墙、颗粒工厂、颗粒汇、验证算例和实时后处理。
+        InterDEM 是面向触屏的 DEM 与 CFD-DEM 平台，支持颗粒、有限墙、SDF 非规则颗粒、运动边界、验证算例、远程计算和工程诊断。
       </p>
       <div class="visual-strip" aria-hidden="true">
         <div class="visual-card"></div>
@@ -616,6 +678,41 @@
         <a class="btn" href="./index.html"><span class="en-only">Open InterDEM Mobile</span><span class="zh-only">打开 InterDEM</span></a>
         <a class="btn secondary" href="https://github.com/7-Jie/InterDEM-Mobile" target="_blank" rel="noopener noreferrer"><span class="en-only">Project Repo</span><span class="zh-only">项目仓库</span></a>
       </div>
+    </section>
+
+    <section class="section" id="model-status">
+      <div class="section-header">
+        <h2><span class="en-only">Engineering Model Status</span><span class="zh-only">工程模型状态</span></h2>
+        <span class="section-note"><span class="en-only">Implemented solver capabilities and validation direction</span><span class="zh-only">已实现的求解能力与验证方向</span></span>
+      </div>
+      <div class="status-grid">
+        <div class="status-card">
+          <strong>DEM Core</strong>
+          <span>Sphere-first validation path with linear, Hertz-Mindlin, and JKR contact laws.</span>
+        </div>
+        <div class="status-card">
+          <strong>Walls</strong>
+          <span>Finite spherosegment walls, analytic circle contacts, and endpoint contact history.</span>
+        </div>
+        <div class="status-card">
+          <strong>Irregular Shapes</strong>
+          <span>Ellipse, superellipse, and spheropolygon contacts; SDF infrastructure for future imported shapes.</span>
+        </div>
+        <div class="status-card">
+          <strong>CFD-DEM</strong>
+          <span>Unresolved VOF/grid coupling plus a browser-scale resolved LBM path for small cells.</span>
+        </div>
+      </div>
+      <table class="reference-table">
+        <thead>
+          <tr><th>Preset</th><th>Primary checks</th><th>Recommended first use</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Simple shear</td><td>Normal load control, stress-strain response, kinetic-energy decay.</td><td>Sphere specimen, Hertz-Mindlin, small time step.</td></tr>
+          <tr><td>Hopper discharge</td><td>Mass flow trend, discharge stability, outlet sensitivity.</td><td>Sphere particles before faceted grains.</td></tr>
+          <tr><td>Settling in water</td><td>Terminal velocity, drag law sensitivity, buoyancy consistency.</td><td>Single sphere, Schiller-Naumann or Di Felice drag.</td></tr>
+        </tbody>
+      </table>
     </section>
 
     <section class="section" id="framework">
@@ -641,8 +738,8 @@
         <details class="layer-card">
           <summary><span class="en-only">Layer 2: Walls and End Caps</span><span class="zh-only">第 2 层：墙体与端帽</span></summary>
           <div>
-            <p class="en-only">Line walls are treated as capped segments. The cap prevents particles from escaping at finite line ends, while open-end stiffness and friction are regularized to avoid a corner impulse.</p>
-            <p class="zh-only">线墙被视为带端帽的线段。端帽阻止颗粒从有限长度墙端逃逸，同时对开放端的刚度和摩擦进行正则化，避免尖角冲击。</p>
+            <p class="en-only">Line walls are finite spherosegments: a small radius is swept along the segment so the wall becomes a capsule with full-strength end caps and a continuous closest-point normal.</p>
+            <p class="zh-only">线墙采用有限球扫掠线段模型：小半径沿线段扫掠形成胶囊体，端帽具有完整支撑刚度，并由连续最近点法向计算接触。</p>
             <p class="equation">d = distance(surface point, nearest point on capped wall)</p>
           </div>
         </details>
@@ -897,14 +994,40 @@
         <span class="section-note"><span class="en-only">Choose the right shape model for the task</span><span class="zh-only">根据问题选择合适的颗粒形状</span></span>
       </div>
       <div class="zh-summary zh-only">
-        <p><code>Sphere</code> 适合大颗粒数和快速测试；<code>Ellipse</code> 能体现颗粒取向与转动；<code>Superellipse</code> 可通过指数控制颗粒棱角程度。若出现振动，应降低时间步、增加子步或减小刚度。</p>
+        <p><code>Sphere</code> 适合大颗粒数和快速测试；<code>Ellipse</code> 能体现颗粒取向与转动；<code>Superellipse</code> 可通过指数控制颗粒棱角程度；<code>Polygon</code> 使用可选边数的规则多边形颗粒。若出现振动，应降低时间步、增加子步或减小刚度。</p>
       </div>
       <ul class="list">
         <li><code>Sphere</code> mode is faster and is helpful when you want simpler contacts or larger particle counts.</li>
         <li><code>Ellipse</code> mode captures orientation and rotation effects more clearly, which is useful for anisotropic packing and flow.</li>
         <li><code>Superellipse</code> mode uses the same oriented-particle controls with a power <code>p</code>: <code>p = 2</code> matches an ellipse, <code>p &gt; 2</code> becomes boxier, and <code>1 &lt; p &lt; 2</code> becomes more diamond-like.</li>
+        <li><code>Polygon</code> mode adds a regular convex spheropolygon particle with 3-64 selectable edges. The contact manifold dilates the polygon core by a small sphero radius, so point-point, point-line, and line-line features are treated as sphere-sphere, sphere-line, and capsule-capsule contacts.</li>
+        <li>For dense polygons with 20 or more edges, InterDEM switches to the circular contact path because the particle is visually and mechanically disk-like. This avoids over-averaging many tiny edge contacts.</li>
         <li>If a configuration becomes numerically harsh, try reducing stiffness, lowering time step, or increasing substeps.</li>
       </ul>
+    </section>
+
+    <section class="section" id="sdf-levelset">
+      <div class="section-header">
+        <h2><span class="en-only">SDF and Level-Set Contacts</span><span class="zh-only">SDF 与水平集接触</span></h2>
+        <span class="section-note"><span class="en-only">Irregular particle geometry with gradient normals</span><span class="zh-only">带梯度法向的非规则颗粒几何</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>椭圆和超椭圆现在具有解析 SDF 查询、梯度法向和窄带采样接口。墙-颗粒接触先查询最近墙点相对颗粒的符号距离，再由 SDF 梯度给出法向，减少端点和倾斜墙附近的非物理弹射。</p>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>Signed Distance</h3>
+          <p>Each analytic particle shape can be queried in body coordinates. Negative distance means the wall point lies inside the particle, zero is the surface, and positive distance is outside.</p>
+        </article>
+        <article class="card">
+          <h3>Gradient Normals</h3>
+          <p>The contact normal is derived from the level-set gradient, then rotated back to world coordinates. This is more stable for superellipses than relying only on support-point iteration.</p>
+        </article>
+        <article class="card">
+          <h3>Narrow Band</h3>
+          <p>The SDF layer exposes boundary-band samples so imported irregular particles can later reuse the same particle-wall and particle-particle contact path.</p>
+        </article>
+      </div>
     </section>
 
     <section class="section" id="contact-models">
@@ -919,9 +1042,10 @@
         <li><code>Linear spring</code> keeps the original force law with normal force proportional to overlap and constant tangential stiffness.</li>
         <li><code>Hertz-Mindlin</code> uses a nonlinear normal response proportional to overlap to the <code>3/2</code> power and a Mindlin-style tangential stiffness scaled by contact radius and overlap.</li>
         <li><code>Hertz-Mindlin JKR</code> extends Hertz-Mindlin with an adhesive JKR pull-off force. Use it for cohesive grains, powders, or wet contacts; keep the surface energy at zero for dry non-cohesive particles.</li>
-        <li>The same model selection is used for particle-particle contacts, geometric walls, boundary walls, worker physics, and remote compute.</li>
+        <li>The same shared contact-law module is used by particle-particle contacts, geometric walls, boundary walls, and worker physics.</li>
+        <li>Open wall endpoints are keyed as separate contact features, so tangential history stays continuous when a particle moves from a wall interior toward a finite wall end.</li>
         <li>Hertz-Mindlin contacts can become stiff at larger overlaps, so reduce <code>dt</code> or increase <code>Substeps</code> if particles jitter or gain energy.</li>
-        <li>Open wall endpoints are treated as soft, low-friction endpoint contacts so ellipses and superellipses can slide off inclined line walls without receiving a full-strength corner impulse.</li>
+        <li>Finite wall endpoints are treated as physical capsule caps, not weak ghost contacts. This follows the spheropolygon/spheropolyhedra idea of a base geometry dilated by a small sphere.</li>
       </ul>
     </section>
 
@@ -934,7 +1058,7 @@
         <p>CFD 层提供浏览器内的非解析 CFD-DEM：颗粒与流体网格交换阻力、浮力和固相体积分数；VOF 为可选项，用于显示液相体积分数和自由液面。边界可设为无滑移、速度入口/出口或压力入口/出口。</p>
       </div>
       <ul class="list">
-        <li>The current CFD-DEM module is an unresolved grid model: particles exchange drag with fluid cells, and the DEM particles remain explicitly resolved as moving bodies.</li>
+        <li>The default CFD-DEM module is an unresolved grid model: particles exchange drag with fluid cells, and the DEM particles remain explicitly resolved as moving bodies.</li>
         <li>The fluid update uses a browser-grid Navier-Stokes style step: velocity advection, viscosity, pressure projection, VOF advection, and a surface-tension-like interface force.</li>
         <li>Gravity is applied to the liquid phase using the same gravity vector as DEM. Particles also receive buoyancy from displaced liquid when <code>Buoyancy</code> is enabled.</li>
         <li>Set <code>Particle density</code> in <code>Status</code>. Changing it updates existing particles and new particles, so density controls whether particles sink, suspend, or float relative to fluid density.</li>
@@ -944,7 +1068,8 @@
         <li>The VOF field stores liquid fraction, where low values indicate air and high values indicate liquid. The initial liquid level defines the starting fluid-air interface, and the inlet supplies liquid below that level.</li>
         <li>Visualization modes include <code>VOF liquid fraction</code>, <code>Fluid speed</code>, <code>Pressure</code>, <code>Solid fraction</code>, and <code>Velocity vectors</code>.</li>
         <li><code>Grid size</code> controls the CFD resolution. Smaller cells reveal more detail but cost more CPU time.</li>
-        <li>This is intentionally prepared as an unresolved first stage. A fully resolved CFD-DEM path can be added later behind the same panel without replacing the DEM workflow.</li>
+        <li><code>Resolved LBM 2D</code> activates a browser-scale fully resolved scaffold using immersed solid cells and momentum exchange. It is intended for small benchmark cells before server-scale production runs.</li>
+        <li>CFD diagnostics report liquid fraction, mean speed, voidage, pressure-projection divergence, and particle-fluid momentum exchange so force balance can be checked from exported snapshots.</li>
       </ul>
     </section>
 
@@ -959,7 +1084,7 @@
       <div class="grid">
         <article class="card">
           <h3>Simple Shear</h3>
-          <p>Open <code>Post</code>, choose the <code>Shear test</code> Python preset, then run it. The script inserts ellipse particles without gravity, grows them to fill the box, applies gravity, compacts with a load-controlled rough top platen, holds the specimen, then shears under constant normal load.</p>
+          <p>Open <code>Post</code>, choose the <code>Shear test</code> Python preset, then run it. The current validation preset uses sphere particles first, grows them to fill the box, applies gravity, compacts with a load-controlled rough top platen, holds the specimen, then shears under constant normal load.</p>
           <p>The default plot mode is <code>Stress-strain</code>. The x-axis is engineering shear strain from top-platen displacement divided by specimen height, and the y-axis is the top-wall shear stress from contact reaction.</p>
           <p>The loading platens use small serrations, which is the browser equivalent of rough or glued-particle boundaries commonly used in DEM simple shear tests to reduce wall slip.</p>
         </article>

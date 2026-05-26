@@ -18,6 +18,8 @@ interface RemoteStepResponse {
   vy?: number[];
   ax?: number[];
   ay?: number[];
+  contactFx?: number[];
+  contactFy?: number[];
   th?: number[];
   w?: number[];
   remoteWorkerCount?: number;
@@ -258,12 +260,14 @@ export class RemoteSimController {
   private makeSnapshot() {
     const n = this.sim.n;
     const nWalls = this.sim.nWalls;
+    const nCircleWalls = this.sim.nCircleWalls;
     return {
       n,
       maxN: this.sim.maxN,
       width: this.sim.width,
       height: this.sim.height,
       nWalls,
+      nCircleWalls,
       params: { ...this.sim.p },
       wallRevision: this.sim.wallRevision,
       stateRevision: this.sim.stateRevision,
@@ -290,6 +294,11 @@ export class RemoteSimController {
       wallEndpointMask: toArray(this.sim.wallEndpointMask, nWalls),
       wallEndpointScaleStart: toArray(this.sim.wallEndpointScaleStart, nWalls),
       wallEndpointScaleEnd: toArray(this.sim.wallEndpointScaleEnd, nWalls),
+      circleX: toArray(this.sim.circleX, nCircleWalls),
+      circleY: toArray(this.sim.circleY, nCircleWalls),
+      circleR: toArray(this.sim.circleR, nCircleWalls),
+      circleGroup: toArray(this.sim.circleGroup, nCircleWalls),
+      circleGhost: toArray(this.sim.circleGhost, nCircleWalls),
     };
   }
 
@@ -314,6 +323,8 @@ export class RemoteSimController {
     copyRemoteArray(response.vy, this.sim.vy, remoteN, 'vy');
     if (response.ax) copyRemoteArray(response.ax, this.sim.ax, remoteN, 'ax');
     if (response.ay) copyRemoteArray(response.ay, this.sim.ay, remoteN, 'ay');
+    if (response.contactFx) copyRemoteArray(response.contactFx, this.sim.contactFx, remoteN, 'contactFx');
+    if (response.contactFy) copyRemoteArray(response.contactFy, this.sim.contactFy, remoteN, 'contactFy');
     copyRemoteArray(response.th, this.sim.th, remoteN, 'th');
     copyRemoteArray(response.w, this.sim.w, remoteN, 'w');
 
@@ -323,8 +334,9 @@ export class RemoteSimController {
     if (Number.isFinite(response.contactCount)) {
       this.sim.contactCount = Math.max(0, Math.round(response.contactCount ?? 0));
     }
-    if (Number.isInteger(response.remoteWorkerCount) && response.remoteWorkerCount > 0) {
-      this.remoteWorkerCount = response.remoteWorkerCount;
+    const remoteWorkerCount = response.remoteWorkerCount;
+    if (typeof remoteWorkerCount === 'number' && Number.isInteger(remoteWorkerCount) && remoteWorkerCount > 0) {
+      this.remoteWorkerCount = remoteWorkerCount;
     }
     this.sim.stateRevision++;
   }

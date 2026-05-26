@@ -3,7 +3,7 @@ import type { DEMSim } from './sim';
 export type CFDView = 'none' | 'vof' | 'speed' | 'pressure' | 'solid' | 'vectors';
 export type HydraulicBoundaryType = 'no-slip' | 'velocity-inlet' | 'velocity-outlet' | 'pressure-inlet' | 'pressure-outlet';
 export type DomainSide = 'left' | 'right' | 'top' | 'bottom';
-export type CFDSolverMode = 'vof-projection' | 'darcy-porous' | 'lbm-relaxation';
+export type CFDSolverMode = 'vof-projection' | 'darcy-porous' | 'lbm-relaxation' | 'resolved-lbm2d';
 export type CFDDragLaw = 'linear' | 'schiller-naumann' | 'wen-yu' | 'di-felice';
 
 export interface HydraulicBoundaryCondition {
@@ -48,6 +48,20 @@ interface Sample {
   alpha: number;
 }
 
+export interface CFDModel {
+  step(sim: DEMSim, settings: CFDSettings, dt: number): void;
+  stats(): CFDDiagnostics;
+}
+
+export interface CFDDiagnostics {
+  liquidFraction: number;
+  meanSpeed: number;
+  meanVoidage: number;
+  maxDivergence: number;
+  momentumExchangeX: number;
+  momentumExchangeY: number;
+}
+
 export class CFDVOFSim {
   cols = 0;
   rows = 0;
@@ -66,6 +80,14 @@ export class CFDVOFSim {
   private impulseV = new Float32Array(0);
   private divergence = new Float32Array(0);
   private waterLevel = -1;
+  private diagnostics: CFDDiagnostics = {
+    liquidFraction: 0,
+    meanSpeed: 0,
+    meanVoidage: 1,
+    maxDivergence: 0,
+    momentumExchangeX: 0,
+    momentumExchangeY: 0,
+  };
 
   resize(width: number, height: number, gridSize: number, waterLevel: number) {
     const nextCell = Math.max(8, Math.round(gridSize));
@@ -132,14 +154,23 @@ export class CFDVOFSim {
   stats() {
     let liquid = 0;
     let speed = 0;
+    let solid = 0;
     const count = Math.max(1, this.alpha.length);
     for (let i = 0; i < this.alpha.length; i++) {
       liquid += this.alpha[i];
       speed += Math.hypot(this.u[i], this.v[i]);
+      solid += this.solid[i] ?? 0;
     }
+    this.diagnostics.liquidFraction = liquid / count;
+    this.diagnostics.meanSpeed = speed / count;
+    this.diagnostics.meanVoidage = 1 - solid / count;
     return {
       liquidFraction: liquid / count,
       meanSpeed: speed / count,
+      meanVoidage: this.diagnostics.meanVoidage,
+      maxDivergence: this.diagnostics.maxDivergence,
+      momentumExchangeX: this.diagnostics.momentumExchangeX,
+      momentumExchangeY: this.diagnostics.momentumExchangeY,
     };
   }
 
@@ -171,6 +202,8 @@ export class CFDVOFSim {
   private applyParticleDrag(sim: DEMSim, settings: CFDSettings, dt: number) {
     this.impulseU.fill(0);
     this.impulseV.fill(0);
+    let exchangeX = 0;
+    let exchangeY = 0;
     const drag = Math.max(0, settings.drag);
     const couplingStrength = Math.max(0, settings.couplingStrength);
 
@@ -214,7 +247,11 @@ export class CFDVOFSim {
       const k = this.idx(i, j);
       this.impulseU[k] -= dvx * sim.m[p] / Math.max(1e-6, settings.density * this.cell * this.cell);
       this.impulseV[k] -= dvy * sim.m[p] / Math.max(1e-6, settings.density * this.cell * this.cell);
+      exchangeX -= dvx * sim.m[p];
+      exchangeY -= dvy * sim.m[p];
     }
+    this.diagnostics.momentumExchangeX = exchangeX;
+    this.diagnostics.momentumExchangeY = exchangeY;
   }
 
   private advanceFluid(settings: CFDSettings, dt: number) {
@@ -358,6 +395,9 @@ export class CFDVOFSim {
           (2 * h);
       }
     }
+    let maxDiv = 0;
+    for (let k = 0; k < this.divergence.length; k++) maxDiv = Math.max(maxDiv, Math.abs(this.divergence[k]));
+    this.diagnostics.maxDivergence = maxDiv;
 
     const rho = Math.max(0.1, settings.density);
     const scale = (rho * h * h) / Math.max(1e-6, dt);
@@ -433,7 +473,7 @@ export class CFDVOFSim {
     if (view === 'speed' || view === 'pressure') {
       maxValue = 1e-6;
       for (let k = 0; k < this.u.length; k++) {
-        const value = view === 'speed' ? Math.hypot(this.u[k], this.v[k]) : this.pressure[k];
+        const value = view === 'speed' ? Math.hypot(this.u[k], this.v[k]) : Math.abs(this.pressure[k]);
         maxValue = Math.max(maxValue, value);
       }
     }
@@ -447,7 +487,7 @@ export class CFDVOFSim {
               ? this.solid[k]
               : view === 'speed'
                 ? Math.hypot(this.u[k], this.v[k]) / maxValue
-                : this.pressure[k] / maxValue;
+                : 0.5 + 0.5 * (this.pressure[k] / maxValue);
         ctx.fillStyle = colorRamp(clamp01(value), view);
         ctx.fillRect(i * this.cell, j * this.cell, this.cell + 1, this.cell + 1);
       }
