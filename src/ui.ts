@@ -97,6 +97,11 @@ export interface UIState {
   postPlot: PostPlotMode;
   postWindow: number;
   postExpandedView: boolean;
+  forceChainsEnabled: boolean;
+  forceChainWallContacts: boolean;
+  forceChainScale: number;
+  forceChainMaxWidth: number;
+  forceChainOpacity: number;
   pythonScript: string;
   pythonPreset: PythonPreset;
 }
@@ -574,6 +579,12 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   ]);
   mkRangeWithNumber(postSection.body, 'History window', 1, 60, 1, 'postWindow', formatSeconds);
   mkCheck(postSection.body, 'Show plot on right side', 'postExpandedView');
+  makeSubheading(postSection.body, 'Force Chains');
+  mkCheck(postSection.body, 'Show contact network', 'forceChainsEnabled');
+  mkCheck(postSection.body, 'Include wall contacts', 'forceChainWallContacts');
+  mkRange(postSection.body, 'Force scale', 0.25, 4, 0.05, 'forceChainScale', formatFixed2);
+  mkRange(postSection.body, 'Max thickness', 1, 18, 0.5, 'forceChainMaxWidth', (value) => `${value.toFixed(1)} px`);
+  mkRange(postSection.body, 'Opacity', 0.1, 1, 0.05, 'forceChainOpacity', formatFixed2);
   postCanvas = document.createElement('canvas');
   postCanvas.className = 'analysis-canvas';
   postCanvas.width = 560;
@@ -1666,6 +1677,9 @@ type NumericKey =
   | 'cfdBottomAlpha'
   | 'spawnCount'
   | 'postWindow'
+  | 'forceChainScale'
+  | 'forceChainMaxWidth'
+  | 'forceChainOpacity'
   | 'radius'
   | 'radiusJitter'
   | 'wallRotationPivotX'
@@ -1697,6 +1711,8 @@ type BooleanKey =
   | 'cfdVofEnabled'
   | 'cfdBuoyancy'
   | 'postExpandedView'
+  | 'forceChainsEnabled'
+  | 'forceChainWallContacts'
   | 'useOrientationCache';
 type ColorKey = 'fill' | 'stroke';
 type TextKey = 'remoteComputeUrl';

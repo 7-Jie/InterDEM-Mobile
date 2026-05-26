@@ -65,6 +65,15 @@ interface WallCandidate {
   strength: number;
 }
 
+export interface ContactNetworkEdge {
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  force: number;
+  kind: 'particle' | 'wall';
+}
+
 const WALL_KEY_STRIDE = 1 << 20;
 const MIN_WALL_CAPACITY = 1024;
 const MIN_CIRCLE_WALL_CAPACITY = 64;
@@ -163,6 +172,7 @@ export class DEMSim {
   width = 0;
   height = 0;
   contactCount = 0;
+  contactNetwork: ContactNetworkEdge[] = [];
   wallRevision = 0;
   stateRevision = 0;
 
@@ -497,6 +507,7 @@ export class DEMSim {
     const { n, x, y, vx, vy, ax, ay, th, w, fx, fy, contactFx, contactFy, T, m, I } = this;
     if (n === 0) {
       this.contactCount = 0;
+      this.contactNetwork = [];
       return;
     }
 
@@ -514,8 +525,11 @@ export class DEMSim {
     let wallContacts = this.wallContacts;
     let boundaryContacts = this.boundaryContacts;
     let totalContacts = 0;
+    const contactNetwork: ContactNetworkEdge[] = [];
 
     for (let s = 0; s < substeps; s++) {
+      const collectContactNetwork = s === substeps - 1;
+      if (collectContactNetwork) contactNetwork.length = 0;
       this.syncOrientationCache();
       fx.fill(0, 0, n);
       fy.fill(0, 0, n);
@@ -599,6 +613,17 @@ export class DEMSim {
 
         T[i] += this.cross2(rix, riy, -Fx, -Fy);
         T[j] += this.cross2(rjx, rjy, Fx, Fy);
+
+        if (collectContactNetwork) {
+          contactNetwork.push({
+            ax: contact.pix,
+            ay: contact.piy,
+            bx: contact.pjx,
+            by: contact.pjy,
+            force: Math.hypot(Fx, Fy),
+            kind: 'particle',
+          });
+        }
       });
 
       for (let i = 0; i < n; i++) {
@@ -701,6 +726,17 @@ export class DEMSim {
           contactFx[i] += Fx;
           contactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
+
+          if (collectContactNetwork) {
+            contactNetwork.push({
+              ax: x[i],
+              ay: y[i],
+              bx: contact.px,
+              by: contact.py,
+              force: Math.hypot(Fx, Fy),
+              kind: 'wall',
+            });
+          }
         }
       }
 
@@ -781,6 +817,17 @@ export class DEMSim {
           contactFx[i] += Fx;
           contactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
+
+          if (collectContactNetwork) {
+            contactNetwork.push({
+              ax: x[i],
+              ay: y[i],
+              bx: orientedContact.px,
+              by: orientedContact.py,
+              force: Math.hypot(Fx, Fy),
+              kind: 'wall',
+            });
+          }
         }
       }
 
@@ -826,6 +873,7 @@ export class DEMSim {
     this.wallContacts = wallContacts;
     this.boundaryContacts = boundaryContacts;
     this.contactCount = totalContacts;
+    this.contactNetwork = contactNetwork;
   }
 
   private ensureWallCapacity() {

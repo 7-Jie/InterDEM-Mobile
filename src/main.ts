@@ -315,6 +315,11 @@ const uiState: UIState = {
   postPlot: 'timeseries',
   postWindow: 20,
   postExpandedView: false,
+  forceChainsEnabled: false,
+  forceChainWallContacts: true,
+  forceChainScale: 1,
+  forceChainMaxWidth: 10,
+  forceChainOpacity: 0.85,
   pythonScript: "set_shape('ellipse')\nspawn(25)\nplot('particle-speed')",
   pythonPreset: 'custom',
 };
@@ -1393,6 +1398,8 @@ function drawOverlay() {
   if (uiState.cfdSolverMode === 'resolved-lbm2d') resolvedCfd.draw(octx, uiState.cfdView, uiState.cfdOpacity);
   else cfd.draw(octx, cfdSettings());
 
+  drawForceChains(dpr);
+
   for (let i = 0; i < sim.nWalls; i++) {
     const group = sim.wallGroup[i];
     const isSelected = group >= 0 && selectedWallGroupIds.has(group);
@@ -1471,6 +1478,99 @@ function drawOverlay() {
   }
 
   octx.restore();
+}
+
+function drawForceChains(dpr: number) {
+  if (!uiState.forceChainsEnabled || sim.contactNetwork.length === 0) return;
+
+  let maxForce = 0;
+  for (const edge of sim.contactNetwork) {
+    if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
+    if (!Number.isFinite(edge.force) || edge.force <= 0) continue;
+    maxForce = Math.max(maxForce, edge.force);
+  }
+  if (maxForce <= 0) return;
+
+  const scale = Math.max(0.05, uiState.forceChainScale);
+  const maxWidth = Math.max(0.5, uiState.forceChainMaxWidth) * dpr;
+  const opacity = Math.max(0.05, Math.min(1, uiState.forceChainOpacity));
+
+  octx.save();
+  octx.lineCap = 'round';
+  octx.lineJoin = 'round';
+  for (const edge of sim.contactNetwork) {
+    if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
+    if (!Number.isFinite(edge.force) || edge.force <= 0) continue;
+    const t = Math.max(0, Math.min(1, (edge.force / maxForce) * scale));
+    const width = Math.max(0.7 * dpr, (0.35 + t * t) * maxWidth);
+    octx.globalAlpha = opacity;
+    octx.strokeStyle = forceChainColor(t);
+    octx.lineWidth = width;
+    octx.beginPath();
+    octx.moveTo(edge.ax, edge.ay);
+    octx.lineTo(edge.bx, edge.by);
+    octx.stroke();
+  }
+  octx.restore();
+
+  drawForceChainLegend(dpr, maxForce);
+}
+
+function forceChainColor(t: number) {
+  const stops: Array<[number, number, number, number]> = [
+    [0, 55, 118, 217],
+    [0.35, 44, 206, 214],
+    [0.68, 255, 217, 72],
+    [1, 232, 76, 61],
+  ];
+  const clamped = Math.max(0, Math.min(1, t));
+  for (let i = 1; i < stops.length; i++) {
+    const prev = stops[i - 1];
+    const next = stops[i];
+    if (clamped > next[0]) continue;
+    const local = (clamped - prev[0]) / Math.max(1e-6, next[0] - prev[0]);
+    const r = Math.round(prev[1] + (next[1] - prev[1]) * local);
+    const g = Math.round(prev[2] + (next[2] - prev[2]) * local);
+    const b = Math.round(prev[3] + (next[3] - prev[3]) * local);
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+  return 'rgb(232, 76, 61)';
+}
+
+function drawForceChainLegend(dpr: number, maxForce: number) {
+  const w = 150 * dpr;
+  const h = 9 * dpr;
+  const x = 18 * dpr;
+  const y = overlay.height - 42 * dpr;
+  if (y < 20 * dpr) return;
+
+  octx.save();
+  octx.globalAlpha = Math.max(0.15, Math.min(1, uiState.forceChainOpacity));
+  octx.fillStyle = 'rgba(4, 10, 18, 0.62)';
+  octx.fillRect(x - 8 * dpr, y - 16 * dpr, w + 16 * dpr, 36 * dpr);
+
+  const gradient = octx.createLinearGradient(x, y, x + w, y);
+  for (const stop of [0, 0.25, 0.5, 0.75, 1]) gradient.addColorStop(stop, forceChainColor(stop));
+  octx.fillStyle = gradient;
+  octx.fillRect(x, y, w, h);
+  octx.strokeStyle = 'rgba(235, 244, 255, 0.55)';
+  octx.lineWidth = Math.max(1, dpr);
+  octx.strokeRect(x, y, w, h);
+
+  octx.globalAlpha = 1;
+  octx.fillStyle = 'rgba(235, 244, 255, 0.9)';
+  octx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+  octx.fillText('contact force', x, y - 5 * dpr);
+  octx.textAlign = 'right';
+  octx.fillText(formatForceLabel(maxForce), x + w, y + 22 * dpr);
+  octx.restore();
+}
+
+function formatForceLabel(value: number) {
+  if (value >= 1e6) return `${(value / 1e6).toFixed(2)} MN`;
+  if (value >= 1e3) return `${(value / 1e3).toFixed(1)} kN`;
+  if (value >= 1) return `${value.toFixed(1)} N`;
+  return `${value.toExponential(1)} N`;
 }
 
 async function draw(now: number) {
