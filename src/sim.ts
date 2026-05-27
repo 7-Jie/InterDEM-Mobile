@@ -66,6 +66,8 @@ interface WallCandidate {
 }
 
 export interface ContactNetworkEdge {
+  ia: number;
+  ib: number;
   ax: number;
   ay: number;
   bx: number;
@@ -622,6 +624,8 @@ export class DEMSim {
 
         if (collectContactNetwork) {
           contactNetwork.push({
+            ia: i,
+            ib: j,
             ax: x[i],
             ay: y[i],
             bx: x[j],
@@ -741,6 +745,8 @@ export class DEMSim {
 
           if (collectContactNetwork) {
             contactNetwork.push({
+              ia: i,
+              ib: -1,
               ax: x[i],
               ay: y[i],
               bx: contact.px,
@@ -838,6 +844,8 @@ export class DEMSim {
 
           if (collectContactNetwork) {
             contactNetwork.push({
+              ia: i,
+              ib: -1,
               ax: x[i],
               ay: y[i],
               bx: orientedContact.px,

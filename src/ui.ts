@@ -99,6 +99,7 @@ export interface UIState {
   postExpandedView: boolean;
   forceChainsEnabled: boolean;
   forceChainWallContacts: boolean;
+  forceChainHideParticles: boolean;
   forceChainScale: number;
   forceChainMaxWidth: number;
   forceChainOpacity: number;
@@ -587,6 +588,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeSubheading(postSection.body, 'Force Chains');
   mkCheck(postSection.body, 'Show contact network', 'forceChainsEnabled');
   mkCheck(postSection.body, 'Include wall contacts', 'forceChainWallContacts');
+  mkCheck(postSection.body, 'Hide contacted particles', 'forceChainHideParticles');
   mkSelect(postSection.body, 'Force value', 'forceChainValue', [
     { label: 'Total force', value: 'total' },
     { label: 'Normal force', value: 'normal' },
@@ -1732,6 +1734,7 @@ type BooleanKey =
   | 'postExpandedView'
   | 'forceChainsEnabled'
   | 'forceChainWallContacts'
+  | 'forceChainHideParticles'
   | 'useOrientationCache';
 type ColorKey = 'fill' | 'stroke' | 'forceChainCustomColor';
 type TextKey = 'remoteComputeUrl';

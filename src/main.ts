@@ -189,19 +189,19 @@ const octx = overlay.getContext('2d')!;
 
 const params: Params = {
   particleShape: 'sphere',
-  contactModel: 'linear',
+  contactModel: 'hertz-mindlin',
   particleDensity: 2.5,
   superellipsePower: 4.0,
   polygonEdges: 6,
-  kn: 5e6,
-  kt: 5e6,
+  kn: 1e7,
+  kt: 8e6,
   jkrSurfaceEnergy: 0,
-  e: 0.35,
-  knw: 5e6,
-  ktw: 5e6,
-  ew: 0.35,
-  mu: 0.42,
-  muw: 0.1,
+  e: 0.7,
+  knw: 2e7,
+  ktw: 8e6,
+  ew: 0.7,
+  mu: 0.3,
+  muw: 0.35,
   g: 1500,
   gx: 0,
   gy: 1500,
@@ -317,6 +317,7 @@ const uiState: UIState = {
   postExpandedView: false,
   forceChainsEnabled: false,
   forceChainWallContacts: true,
+  forceChainHideParticles: false,
   forceChainScale: 1,
   forceChainMaxWidth: 10,
   forceChainOpacity: 0.85,
@@ -354,6 +355,7 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
   onPythonPreset: loadPythonPreset,
 });
 const renderer = new Renderer(canvas);
+const forceChainParticleMask = new Uint8Array(sim.maxN);
 const cfd = new CFDVOFSim();
 const resolvedCfd = new ResolvedLBM2DSim();
 const localSimRunner: SimRunner = createSimRunner();
@@ -1632,7 +1634,8 @@ async function draw(now: number) {
   lastFrameTime = now;
   fps = fps * 0.9 + (1 / rawFrameDt) * 0.1;
 
-  renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.shape, sim.superellipsePower, sim.n, uiState);
+  const renderStyle = uiState.forceChainHideParticles ? { ...uiState, hiddenParticles: forceChainHiddenParticleMask() } : uiState;
+  renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.shape, sim.superellipsePower, sim.n, renderStyle);
   drawOverlay();
   const fluidLabel = cfdStatusLabel();
   ui.setStats({
@@ -1675,6 +1678,19 @@ async function draw(now: number) {
   requestAnimationFrame((nextNow) => {
     void draw(nextNow);
   });
+}
+
+function forceChainHiddenParticleMask() {
+  forceChainParticleMask.fill(0, 0, sim.n);
+  if (!uiState.forceChainsEnabled || sim.contactNetwork.length === 0) return forceChainParticleMask;
+  for (const edge of sim.contactNetwork) {
+    if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
+    const force = forceChainValue(edge);
+    if (!Number.isFinite(force) || force <= 0) continue;
+    if (edge.ia >= 0 && edge.ia < sim.n) forceChainParticleMask[edge.ia] = 1;
+    if (edge.ib >= 0 && edge.ib < sim.n) forceChainParticleMask[edge.ib] = 1;
+  }
+  return forceChainParticleMask;
 }
 
 async function stepSimulation(resetAccumulator = true) {

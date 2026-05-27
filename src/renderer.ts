@@ -1,6 +1,16 @@
 import { PARTICLE_SHAPE_POLYGON, PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, clampPolygonEdges, type ParticleShape } from './sim';
 import { VS, FS } from './shaders';
 
+interface RenderStyle {
+  filled?: boolean;
+  fill?: string;
+  stroke?: string;
+  strokeW?: number;
+  particleShape?: ParticleShape;
+  superellipsePower?: number;
+  hiddenParticles?: Uint8Array;
+}
+
 export class Renderer {
   gl: WebGL2RenderingContext | null;
   ctx2d: CanvasRenderingContext2D | null;
@@ -147,7 +157,7 @@ export class Renderer {
     shape: Uint8Array,
     superellipsePower: Float32Array,
     n: number,
-    style?: { filled?: boolean; fill?: string; stroke?: string; strokeW?: number; particleShape?: ParticleShape; superellipsePower?: number },
+    style?: RenderStyle,
   ) {
     const dpr = window.devicePixelRatio || 1;
     const widthPx = Math.floor(w * dpr);
@@ -172,7 +182,7 @@ export class Renderer {
     shape: Uint8Array,
     superellipsePower: Float32Array,
     n: number,
-    style?: { filled?: boolean; fill?: string; stroke?: string; strokeW?: number; particleShape?: ParticleShape; superellipsePower?: number },
+    style?: RenderStyle,
   ) {
     const gl = this.gl!;
     if (gl.canvas.width !== widthPx || gl.canvas.height !== heightPx) {
@@ -196,22 +206,35 @@ export class Renderer {
 
     gl.bindVertexArray(this.vao);
 
-    const pos = new Float32Array(n * 2);
-    const ab = new Float32Array(n * 2);
-    const rot = new Float32Array(n * 2);
-    const shapeF = new Float32Array(n);
-    const power = new Float32Array(n);
+    const hidden = style?.hiddenParticles;
+    let visibleN = 0;
+    if (hidden) {
+      for (let i = 0; i < n; i++) {
+        if (hidden[i] === 0) visibleN++;
+      }
+    } else {
+      visibleN = n;
+    }
+
+    const pos = new Float32Array(visibleN * 2);
+    const ab = new Float32Array(visibleN * 2);
+    const rot = new Float32Array(visibleN * 2);
+    const shapeF = new Float32Array(visibleN);
+    const power = new Float32Array(visibleN);
+    let write = 0;
     for (let i = 0; i < n; i++) {
+      if (hidden?.[i]) continue;
       const radius = Math.sqrt(Math.max(1e-6, a[i] * b[i]));
       const useSphere = shape[i] === PARTICLE_SHAPE_SPHERE;
-      pos[2 * i] = x[i];
-      pos[2 * i + 1] = y[i];
-      ab[2 * i] = useSphere ? radius : a[i];
-      ab[2 * i + 1] = useSphere ? radius : b[i];
-      rot[2 * i] = Math.cos(th[i]);
-      rot[2 * i + 1] = Math.sin(th[i]);
-      shapeF[i] = shape[i];
-      power[i] = shape[i] === PARTICLE_SHAPE_POLYGON ? clampPolygonEdges(superellipsePower[i] || 6) : clampSuperellipsePower(superellipsePower[i] || 4);
+      pos[2 * write] = x[i];
+      pos[2 * write + 1] = y[i];
+      ab[2 * write] = useSphere ? radius : a[i];
+      ab[2 * write + 1] = useSphere ? radius : b[i];
+      rot[2 * write] = Math.cos(th[i]);
+      rot[2 * write + 1] = Math.sin(th[i]);
+      shapeF[write] = shape[i];
+      power[write] = shape[i] === PARTICLE_SHAPE_POLYGON ? clampPolygonEdges(superellipsePower[i] || 6) : clampSuperellipsePower(superellipsePower[i] || 4);
+      write++;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos);
     gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
@@ -225,22 +248,22 @@ export class Renderer {
     gl.bufferData(gl.ARRAY_BUFFER, power, gl.DYNAMIC_DRAW);
 
     if (strokeW > 0) {
-      const abStroke = new Float32Array(n * 2);
-      for (let i = 0; i < n; i++) {
+      const abStroke = new Float32Array(visibleN * 2);
+      for (let i = 0; i < visibleN; i++) {
         abStroke[2 * i] = ab[2 * i] + strokeW;
         abStroke[2 * i + 1] = ab[2 * i + 1] + strokeW;
       }
       gl.uniform4f(this.uFill, strokeCol[0], strokeCol[1], strokeCol[2], strokeCol[3]);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bAB);
       gl.bufferData(gl.ARRAY_BUFFER, abStroke, gl.DYNAMIC_DRAW);
-      gl.drawElementsInstanced(gl.TRIANGLES, this.verts, gl.UNSIGNED_SHORT, 0, n);
+      gl.drawElementsInstanced(gl.TRIANGLES, this.verts, gl.UNSIGNED_SHORT, 0, visibleN);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bAB);
       gl.bufferData(gl.ARRAY_BUFFER, ab, gl.DYNAMIC_DRAW);
     }
 
     if (filled) {
       gl.uniform4f(this.uFill, fillCol[0], fillCol[1], fillCol[2], fillCol[3]);
-      gl.drawElementsInstanced(gl.TRIANGLES, this.verts, gl.UNSIGNED_SHORT, 0, n);
+      gl.drawElementsInstanced(gl.TRIANGLES, this.verts, gl.UNSIGNED_SHORT, 0, visibleN);
     }
 
     gl.bindVertexArray(null);
@@ -257,7 +280,7 @@ export class Renderer {
     shape: Uint8Array,
     superellipsePower: Float32Array,
     n: number,
-    style?: { filled?: boolean; fill?: string; stroke?: string; strokeW?: number; particleShape?: ParticleShape; superellipsePower?: number },
+    style?: RenderStyle,
   ) {
     const ctx = this.ctx2d!;
     const canvas = ctx.canvas;
@@ -275,11 +298,13 @@ export class Renderer {
     const fill = style?.fill ?? '#6aa84f';
     const stroke = style?.stroke ?? '#2e7d32';
     const strokeW = style?.strokeW ?? 1;
+    const hidden = style?.hiddenParticles;
     ctx.fillStyle = fill;
     ctx.strokeStyle = stroke;
     ctx.lineWidth = strokeW;
 
     for (let i = 0; i < n; i++) {
+      if (hidden?.[i]) continue;
       const radius = Math.sqrt(Math.max(1e-6, a[i] * b[i]));
       const useSphere = shape[i] === PARTICLE_SHAPE_SPHERE;
       const rx = useSphere ? radius : a[i];
