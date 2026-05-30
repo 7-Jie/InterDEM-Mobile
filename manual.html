@@ -514,6 +514,68 @@
       text-align: center;
     }
 
+    .force-chain-demo {
+      position: relative;
+      min-height: 220px;
+      margin-top: 16px;
+      border: 1px solid rgba(80, 119, 146, 0.86);
+      border-radius: 18px;
+      background:
+        linear-gradient(135deg, rgba(10, 17, 24, 0.96), rgba(18, 31, 42, 0.94)),
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0, rgba(255, 255, 255, 0.035) 1px, transparent 1px, transparent 28px),
+        repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.028) 0, rgba(255, 255, 255, 0.028) 1px, transparent 1px, transparent 28px);
+      overflow: hidden;
+    }
+
+    .force-chain-demo i,
+    .force-chain-demo b {
+      position: absolute;
+      display: block;
+    }
+
+    .force-chain-demo i {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 2px solid rgba(180, 220, 247, 0.32);
+      background: rgba(37, 76, 86, 0.38);
+    }
+
+    .force-chain-demo b {
+      height: 14px;
+      border-radius: 999px;
+      transform-origin: left center;
+      box-shadow: 0 0 18px currentColor;
+    }
+
+    .force-chain-demo .p1 { left: 13%; top: 58%; }
+    .force-chain-demo .p2 { left: 29%; top: 47%; }
+    .force-chain-demo .p3 { left: 46%; top: 56%; }
+    .force-chain-demo .p4 { left: 62%; top: 40%; }
+    .force-chain-demo .p5 { left: 76%; top: 54%; }
+    .force-chain-demo .c1 { left: 18%; top: 68%; width: 18%; transform: rotate(-25deg); color: #f89441; background: #f89441; }
+    .force-chain-demo .c2 { left: 34%; top: 60%; width: 18%; transform: rotate(18deg); color: #f0f921; background: #f0f921; height: 22px; }
+    .force-chain-demo .c3 { left: 52%; top: 64%; width: 17%; transform: rotate(-38deg); color: #cc4778; background: #cc4778; height: 18px; }
+    .force-chain-demo .c4 { left: 67%; top: 53%; width: 16%; transform: rotate(28deg); color: #7e03a8; background: #7e03a8; }
+
+    .force-chain-legend {
+      position: absolute;
+      left: 18px;
+      bottom: 16px;
+      width: min(260px, calc(100% - 36px));
+      color: #eaf5ff;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .force-chain-legend span {
+      display: block;
+      height: 9px;
+      margin-top: 7px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #0d0887, #7e03a8, #cc4778, #f89441, #f0f921);
+    }
+
     .footer {
       margin-top: 20px;
       color: #94aebe;
@@ -568,6 +630,7 @@
     <a href="#framework"><span class="en-only">Layered Framework</span><span class="zh-only">分层框架</span></a>
     <a href="#quick-start"><span class="en-only">Quick Start</span><span class="zh-only">快速开始</span></a>
     <a href="#controls"><span class="en-only">Control Panel</span><span class="zh-only">控制面板</span></a>
+    <a href="#force-chains"><span class="en-only">Force Chains</span><span class="zh-only">力链可视化</span></a>
     <a href="#contact-models"><span class="en-only">Contact Models</span><span class="zh-only">接触模型</span></a>
     <a href="#sdf-levelset"><span class="en-only">SDF / Level Set</span><span class="zh-only">SDF / 水平集</span></a>
     <a href="#validation"><span class="en-only">Validation Cases</span><span class="zh-only">验证算例</span></a>
@@ -849,6 +912,46 @@
           <h3>Rendering</h3>
           <p>Switch filled mode, choose colors, and tune stroke width for clearer visualization of packed or flowing particles.</p>
         </article>
+        <article class="card">
+          <h3>Force Chains</h3>
+          <p>Open <code>Post</code> and keep <code>Show contact network</code> enabled to draw DEM force chains directly on the simulation canvas. The app records the contact graph from the main-thread DEM step whenever this overlay is active.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="force-chains">
+      <div class="section-header">
+        <h2><span class="en-only">Force-Chain Visualization</span><span class="zh-only">力链可视化</span></h2>
+        <span class="section-note"><span class="en-only">DEM contact network overlay for post processing</span><span class="zh-only">用于后处理的 DEM 接触网络叠加层</span></span>
+      </div>
+      <div class="zh-summary zh-only">
+        <p>在 <code>Post</code> 层启用 <code>Show contact network</code> 后，画布会直接显示 DEM 接触网络。线宽与接触力大小成比例，颜色可按总力、法向力或切向力映射。若颗粒遮挡力链，可打开 <code>Hide contacted particles</code>，只隐藏当前参与接触的颗粒，不改变模拟状态。</p>
+      </div>
+      <div class="force-chain-demo" aria-hidden="true">
+        <i class="p1"></i><i class="p2"></i><i class="p3"></i><i class="p4"></i><i class="p5"></i>
+        <b class="c1"></b><b class="c2"></b><b class="c3"></b><b class="c4"></b>
+        <div class="force-chain-legend">Normal force, plasma map<span></span></div>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>What Is Drawn</h3>
+          <p>The overlay draws rounded force-chain cylinders along active DEM contacts. Particle-particle contacts span the two particle centers; particle-wall contacts span from particle center to the wall contact point.</p>
+        </article>
+        <article class="card">
+          <h3>Force Value</h3>
+          <p>Use <code>Force value</code> to color and scale by <code>Total force</code>, <code>Normal force</code>, or <code>Tangential force</code>. Normal force is the best first choice for traditional force-chain plots.</p>
+        </article>
+        <article class="card">
+          <h3>Color Map</h3>
+          <p>Choose <code>Viridis</code>, <code>Plasma</code>, <code>Turbo</code>, or <code>Fixed color</code>. Increase <code>Force scale</code>, <code>Max thickness</code>, and <code>Opacity</code> when contacts are weak.</p>
+        </article>
+        <article class="card">
+          <h3>Clear View</h3>
+          <p><code>Hide contacted particles</code> removes only the particles participating in visible contacts. This makes dense packings easier to inspect without deleting or changing the DEM state.</p>
+        </article>
+      </div>
+      <div class="tip-box">
+        <strong>Tip:</strong> force-chain visualization uses the main-thread DEM step so the displayed network is the actual per-contact graph, not a per-particle resultant force approximation.
       </div>
     </section>
 

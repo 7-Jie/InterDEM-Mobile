@@ -315,14 +315,14 @@ const uiState: UIState = {
   postPlot: 'timeseries',
   postWindow: 20,
   postExpandedView: false,
-  forceChainsEnabled: false,
+  forceChainsEnabled: true,
   forceChainWallContacts: true,
-  forceChainHideParticles: false,
-  forceChainScale: 1,
-  forceChainMaxWidth: 10,
-  forceChainOpacity: 0.85,
+  forceChainHideParticles: true,
+  forceChainScale: 2,
+  forceChainMaxWidth: 16,
+  forceChainOpacity: 1,
   forceChainValue: 'normal',
-  forceChainColorMap: 'viridis',
+  forceChainColorMap: 'plasma',
   forceChainCustomColor: '#ffd166',
   pythonScript: "set_shape('ellipse')\nspawn(25)\nplot('particle-speed')",
   pythonPreset: 'custom',
@@ -1486,7 +1486,11 @@ function drawOverlay() {
 }
 
 function drawForceChains(dpr: number) {
-  if (!uiState.forceChainsEnabled || sim.contactNetwork.length === 0) return;
+  if (!uiState.forceChainsEnabled) return;
+  if (sim.contactNetwork.length === 0) {
+    drawForceChainStatus(dpr, 'Force chains: waiting for active contacts');
+    return;
+  }
 
   let maxForce = 0;
   for (const edge of sim.contactNetwork) {
@@ -1495,7 +1499,10 @@ function drawForceChains(dpr: number) {
     if (!Number.isFinite(force) || force <= 0) continue;
     maxForce = Math.max(maxForce, force);
   }
-  if (maxForce <= 0) return;
+  if (maxForce <= 0) {
+    drawForceChainStatus(dpr, `Force chains: no ${uiState.forceChainValue} force`);
+    return;
+  }
 
   const scale = Math.max(0.05, uiState.forceChainScale);
   const maxWidth = Math.max(0.5, uiState.forceChainMaxWidth) * dpr;
@@ -1522,6 +1529,19 @@ function drawForceChains(dpr: number) {
   octx.restore();
 
   drawForceChainLegend(dpr, maxForce);
+}
+
+function drawForceChainStatus(dpr: number, text: string) {
+  const x = 18 * dpr;
+  const y = overlay.height - 42 * dpr;
+  if (y < 20 * dpr) return;
+  octx.save();
+  octx.fillStyle = 'rgba(4, 10, 18, 0.68)';
+  octx.fillRect(x - 8 * dpr, y - 18 * dpr, 238 * dpr, 32 * dpr);
+  octx.fillStyle = 'rgba(235, 244, 255, 0.9)';
+  octx.font = `${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+  octx.fillText(text, x, y + 2 * dpr);
+  octx.restore();
 }
 
 function forceChainValue(edge: { force: number; normalForce?: number; tangentialForce?: number }) {
@@ -1698,7 +1718,11 @@ async function stepSimulation(resetAccumulator = true) {
   advanceWallMotions();
   alignActiveShearScenario();
   advanceFactories();
-  await remoteSimRunner.step(localSimRunner);
+  if (uiState.forceChainsEnabled) {
+    sim.step();
+  } else {
+    await remoteSimRunner.step(localSimRunner);
+  }
   applySettlingFluidCoupling(params.dt);
   advanceCfdCoupling(params.dt);
   applyParticleSinks();
