@@ -2,7 +2,6 @@ import { Renderer } from './renderer';
 import { CFDVOFSim, dragCoefficient, type CFDDragLaw, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
 import { ResolvedLBM2DSim } from './resolved-cfd';
 import { DEMSim, Params } from './sim';
-import { ParallelSimController } from './parallel-sim';
 import { RemoteSimController } from './remote-sim';
 import { mountUI, type PostVariable, type PythonPreset, type UIDeviceGravityStatus, type UIState } from './ui';
 import { VALIDATION_CASES, summarizeValidation, type ValidationCaseId } from './validation';
@@ -721,17 +720,12 @@ function handleUIChange() {
 }
 
 function createSimRunner(): SimRunner {
-  try {
-    return new ParallelSimController(sim);
-  } catch (error) {
-    console.warn('[ParallelSim] Falling back to single-thread mode:', error);
-    return {
-      activeWorkerCount: 0,
-      async step() {
-        sim.step();
-      },
-    };
-  }
+  return {
+    activeWorkerCount: 0,
+    async step() {
+      sim.step();
+    },
+  };
 }
 
 function createDeviceGravityController() {
@@ -1718,11 +1712,7 @@ async function stepSimulation(resetAccumulator = true) {
   advanceWallMotions();
   alignActiveShearScenario();
   advanceFactories();
-  if (uiState.forceChainsEnabled) {
-    sim.step();
-  } else {
-    await remoteSimRunner.step(localSimRunner);
-  }
+  await remoteSimRunner.step(localSimRunner);
   applySettlingFluidCoupling(params.dt);
   advanceCfdCoupling(params.dt);
   applyParticleSinks();
