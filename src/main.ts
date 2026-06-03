@@ -316,9 +316,9 @@ const uiState: UIState = {
   postExpandedView: false,
   forceChainsEnabled: true,
   forceChainWallContacts: true,
-  forceChainHideParticles: true,
+  forceChainHideParticles: false,
   forceChainScale: 2,
-  forceChainMaxWidth: 16,
+  forceChainMaxWidth: 5,
   forceChainOpacity: 1,
   forceChainValue: 'normal',
   forceChainColorMap: 'plasma',
@@ -391,6 +391,7 @@ const deviceGravity = createDeviceGravityController();
 const postHistory: Array<{ time: number; variables: Record<PostVariable, number[]> }> = [];
 let presetScenario: PresetScenario | null = null;
 let cfdStepCounter = 0;
+let forceChainReferenceForce = 0;
 type Edge = 'left' | 'right';
 
 applyUIToParams();
@@ -1486,18 +1487,19 @@ function drawForceChains(dpr: number) {
     return;
   }
 
-  let maxForce = 0;
+  const visibleForces: number[] = [];
   for (const edge of sim.contactNetwork) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
     const force = forceChainValue(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
-    maxForce = Math.max(maxForce, force);
+    visibleForces.push(force);
   }
-  if (maxForce <= 0) {
+  if (visibleForces.length === 0) {
     drawForceChainStatus(dpr, `Force chains: no ${uiState.forceChainValue} force`);
     return;
   }
 
+  const referenceForce = smoothedForceChainReference(visibleForces);
   const scale = Math.max(0.05, uiState.forceChainScale);
   const maxWidth = Math.max(0.5, uiState.forceChainMaxWidth) * dpr;
   const opacity = Math.max(0.05, Math.min(1, uiState.forceChainOpacity));
@@ -1509,7 +1511,7 @@ function drawForceChains(dpr: number) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
     const force = forceChainValue(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
-    const t = Math.max(0, Math.min(1, (force / maxForce) * scale));
+    const t = Math.max(0, Math.min(1, (force / Math.max(1e-9, referenceForce)) * scale));
     const width = Math.max(0.7 * dpr, (0.35 + t * t) * maxWidth);
     const line = forceChainLine(edge, dpr);
     octx.globalAlpha = opacity;
@@ -1522,7 +1524,20 @@ function drawForceChains(dpr: number) {
   }
   octx.restore();
 
-  drawForceChainLegend(dpr, maxForce);
+  drawForceChainLegend(dpr, referenceForce);
+}
+
+function smoothedForceChainReference(forces: number[]) {
+  const sorted = [...forces].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * 0.9)));
+  const percentileForce = Math.max(1e-9, sorted[index]);
+  if (forceChainReferenceForce <= 0 || !Number.isFinite(forceChainReferenceForce)) {
+    forceChainReferenceForce = percentileForce;
+    return forceChainReferenceForce;
+  }
+  const alpha = percentileForce > forceChainReferenceForce ? 0.35 : 0.08;
+  forceChainReferenceForce = forceChainReferenceForce * (1 - alpha) + percentileForce * alpha;
+  return forceChainReferenceForce;
 }
 
 function drawForceChainStatus(dpr: number, text: string) {

@@ -272,6 +272,7 @@ export class DEMSim {
     this.w[i] = 0;
 
     this.updateMassProperties(i);
+    this.clearContactVisualizationState();
     this.stateRevision++;
   }
 
@@ -287,7 +288,7 @@ export class DEMSim {
     this.pairContacts.clear();
     this.wallContacts.clear();
     this.boundaryContacts.clear();
-    this.contactCount = 0;
+    this.clearContactVisualizationState();
     this.stateRevision++;
   }
 
@@ -330,7 +331,7 @@ export class DEMSim {
     this.wallEndpointScaleStart.fill(0);
     this.wallEndpointScaleEnd.fill(0);
     this.wallContacts.clear();
-    this.contactCount = 0;
+    this.clearContactVisualizationState();
     this.wallRevision++;
   }
 
@@ -343,8 +344,15 @@ export class DEMSim {
     this.pairContacts.clear();
     this.wallContacts.clear();
     this.boundaryContacts.clear();
-    this.contactCount = 0;
+    this.clearContactVisualizationState();
     this.stateRevision++;
+  }
+
+  private clearContactVisualizationState() {
+    this.contactNetwork = [];
+    this.contactCount = 0;
+    this.contactFx.fill(0, 0, this.n);
+    this.contactFy.fill(0, 0, this.n);
   }
 
   addWall(x0: number, y0: number, x1: number, y1: number) {
@@ -361,6 +369,8 @@ export class DEMSim {
     this.wallGroup[i] = group;
     this.wallGhost[i] = 0;
     this.rebuildWallEndpointMask();
+    this.wallContacts.clear();
+    this.clearContactVisualizationState();
     this.wallRevision++;
   }
 
@@ -373,6 +383,7 @@ export class DEMSim {
     this.circleGroup[i] = group;
     this.circleGhost[i] = 0;
     this.wallContacts.clear();
+    this.clearContactVisualizationState();
     this.wallRevision++;
   }
 
@@ -386,6 +397,7 @@ export class DEMSim {
     }
     if (changed) {
       this.wallContacts.clear();
+      this.clearContactVisualizationState();
       this.wallRevision++;
     }
   }
@@ -409,6 +421,7 @@ export class DEMSim {
     this.wallEndpointScaleEnd[this.nWalls] = 0;
     this.rebuildWallEndpointMask();
     this.wallContacts.clear();
+    this.clearContactVisualizationState();
     this.wallRevision++;
   }
 
@@ -423,6 +436,7 @@ export class DEMSim {
     this.nCircleWalls--;
     this.circleGhost[this.nCircleWalls] = 0;
     this.wallContacts.clear();
+    this.clearContactVisualizationState();
     this.wallRevision++;
   }
 
@@ -449,6 +463,7 @@ export class DEMSim {
     }
     if (changed) {
       this.wallContacts.clear();
+      this.clearContactVisualizationState();
       this.wallRevision++;
     }
   }
@@ -473,6 +488,7 @@ export class DEMSim {
     if (changed) {
       this.rebuildWallEndpointMask();
       this.wallContacts.clear();
+      this.clearContactVisualizationState();
       this.wallRevision++;
     }
   }
@@ -507,6 +523,7 @@ export class DEMSim {
     if (changed) {
       this.rebuildWallEndpointMask();
       this.wallContacts.clear();
+      this.clearContactVisualizationState();
       this.wallRevision++;
     }
   }
