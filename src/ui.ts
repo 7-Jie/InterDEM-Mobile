@@ -101,6 +101,8 @@ export interface UIState {
   forceChainWallContacts: boolean;
   forceChainHideParticles: boolean;
   forceChainScale: number;
+  forceChainMinForce: number;
+  forceChainMaxForce: number;
   forceChainMaxWidth: number;
   forceChainOpacity: number;
   forceChainValue: ForceChainValue;
@@ -602,6 +604,8 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   ]);
   mkColor(postSection.body, 'Fixed color', 'forceChainCustomColor');
   mkRange(postSection.body, 'Force scale', 0.25, 4, 0.05, 'forceChainScale', formatFixed2);
+  mkRangeWithNumber(postSection.body, 'Force min', 0, 1e10, 1e5, 'forceChainMinForce', formatEngineeringForce);
+  mkRangeWithNumber(postSection.body, 'Force max', 1, 1e10, 1e5, 'forceChainMaxForce', formatEngineeringForce);
   mkRange(postSection.body, 'Max thickness', 1, 18, 0.5, 'forceChainMaxWidth', (value) => `${value.toFixed(1)} px`);
   mkRange(postSection.body, 'Opacity', 0.1, 1, 0.05, 'forceChainOpacity', formatFixed2);
   postCanvas = document.createElement('canvas');
@@ -1697,6 +1701,8 @@ type NumericKey =
   | 'spawnCount'
   | 'postWindow'
   | 'forceChainScale'
+  | 'forceChainMinForce'
+  | 'forceChainMaxForce'
   | 'forceChainMaxWidth'
   | 'forceChainOpacity'
   | 'radius'
@@ -1744,6 +1750,13 @@ function formatCompact(value: number) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)}k`;
   return value.toFixed(0);
+}
+
+function formatEngineeringForce(value: number) {
+  if (value >= 1e9) return `${(value / 1e9).toFixed(2)} GN`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(2)} MN`;
+  if (value >= 1e3) return `${(value / 1e3).toFixed(1)} kN`;
+  return `${Math.round(value)} N`;
 }
 
 function formatFixed2(value: number) {

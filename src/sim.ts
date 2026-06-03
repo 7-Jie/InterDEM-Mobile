@@ -66,6 +66,7 @@ interface WallCandidate {
 }
 
 export interface ContactNetworkEdge {
+  id: string;
   ia: number;
   ib: number;
   ax: number;
@@ -550,11 +551,9 @@ export class DEMSim {
     let wallContacts = this.wallContacts;
     let boundaryContacts = this.boundaryContacts;
     let totalContacts = 0;
-    const contactNetwork: ContactNetworkEdge[] = [];
+    const contactNetworkByKey = new Map<string, ContactNetworkEdge>();
 
     for (let s = 0; s < substeps; s++) {
-      const collectContactNetwork = s === substeps - 1;
-      if (collectContactNetwork) contactNetwork.length = 0;
       this.syncOrientationCache();
       fx.fill(0, 0, n);
       fy.fill(0, 0, n);
@@ -639,8 +638,11 @@ export class DEMSim {
         T[i] += this.cross2(rix, riy, -Fx, -Fy);
         T[j] += this.cross2(rjx, rjy, Fx, Fy);
 
-        if (collectContactNetwork) {
-          contactNetwork.push({
+        this.recordContactNetworkEdge(
+          contactNetworkByKey,
+          `p:${key}`,
+          {
+            id: `p:${key}`,
             ia: i,
             ib: j,
             ax: x[i],
@@ -655,8 +657,8 @@ export class DEMSim {
             normalForce: Math.abs(Fn),
             tangentialForce: Math.abs(tangential.force),
             kind: 'particle',
-          });
-        }
+          },
+        );
       });
 
       for (let i = 0; i < n; i++) {
@@ -760,8 +762,11 @@ export class DEMSim {
           contactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
 
-          if (collectContactNetwork) {
-            contactNetwork.push({
+          this.recordContactNetworkEdge(
+            contactNetworkByKey,
+            `w:${key}`,
+            {
+              id: `w:${key}`,
               ia: i,
               ib: -1,
               ax: x[i],
@@ -776,8 +781,8 @@ export class DEMSim {
               normalForce: Math.abs(Fn),
               tangentialForce: Math.abs(tangential.force),
               kind: 'wall',
-            });
-          }
+            },
+          );
         }
       }
 
@@ -859,8 +864,11 @@ export class DEMSim {
           contactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
 
-          if (collectContactNetwork) {
-            contactNetwork.push({
+          this.recordContactNetworkEdge(
+            contactNetworkByKey,
+            `b:${key}`,
+            {
+              id: `b:${key}`,
               ia: i,
               ib: -1,
               ax: x[i],
@@ -875,8 +883,8 @@ export class DEMSim {
               normalForce: Math.abs(Fn),
               tangentialForce: Math.abs(tangential.force),
               kind: 'wall',
-            });
-          }
+            },
+          );
         }
       }
 
@@ -922,7 +930,12 @@ export class DEMSim {
     this.wallContacts = wallContacts;
     this.boundaryContacts = boundaryContacts;
     this.contactCount = totalContacts;
-    this.contactNetwork = contactNetwork;
+    this.contactNetwork = Array.from(contactNetworkByKey.values());
+  }
+
+  private recordContactNetworkEdge(contactNetworkByKey: Map<string, ContactNetworkEdge>, key: string, edge: ContactNetworkEdge) {
+    const existing = contactNetworkByKey.get(key);
+    if (!existing || edge.force >= existing.force) contactNetworkByKey.set(key, edge);
   }
 
   private ensureWallCapacity() {

@@ -1,7 +1,7 @@
 import { Renderer } from './renderer';
 import { CFDVOFSim, dragCoefficient, type CFDDragLaw, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
 import { ResolvedLBM2DSim } from './resolved-cfd';
-import { DEMSim, Params } from './sim';
+import { DEMSim, Params, type ContactNetworkEdge } from './sim';
 import { RemoteSimController } from './remote-sim';
 import { mountUI, type PostVariable, type PythonPreset, type UIDeviceGravityStatus, type UIState } from './ui';
 import { VALIDATION_CASES, summarizeValidation, type ValidationCaseId } from './validation';
@@ -318,6 +318,8 @@ const uiState: UIState = {
   forceChainWallContacts: true,
   forceChainHideParticles: false,
   forceChainScale: 2,
+  forceChainMinForce: 0,
+  forceChainMaxForce: 1e9,
   forceChainMaxWidth: 5,
   forceChainOpacity: 1,
   forceChainValue: 'normal',
@@ -391,7 +393,9 @@ const deviceGravity = createDeviceGravityController();
 const postHistory: Array<{ time: number; variables: Record<PostVariable, number[]> }> = [];
 let presetScenario: PresetScenario | null = null;
 let cfdStepCounter = 0;
-let forceChainReferenceForce = 0;
+const forceChainDisplayEdges = new Map<string, { edge: ContactNetworkEdge; lastSeen: number }>();
+let forceChainDisplayWallRevision = -1;
+let forceChainDisplayStateRevision = -1;
 type Edge = 'left' | 'right';
 
 applyUIToParams();
@@ -1482,13 +1486,14 @@ function drawOverlay() {
 
 function drawForceChains(dpr: number) {
   if (!uiState.forceChainsEnabled) return;
-  if (sim.contactNetwork.length === 0) {
+  const displayEdges = forceChainDisplayContactEdges();
+  if (displayEdges.length === 0) {
     drawForceChainStatus(dpr, 'Force chains: waiting for active contacts');
     return;
   }
 
   const visibleForces: number[] = [];
-  for (const edge of sim.contactNetwork) {
+  for (const edge of displayEdges) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
     const force = forceChainValue(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
@@ -1499,7 +1504,8 @@ function drawForceChains(dpr: number) {
     return;
   }
 
-  const referenceForce = smoothedForceChainReference(visibleForces);
+  const forceMin = Math.max(0, uiState.forceChainMinForce);
+  const forceMax = Math.max(forceMin + 1e-9, uiState.forceChainMaxForce);
   const scale = Math.max(0.05, uiState.forceChainScale);
   const maxWidth = Math.max(0.5, uiState.forceChainMaxWidth) * dpr;
   const opacity = Math.max(0.05, Math.min(1, uiState.forceChainOpacity));
@@ -1507,11 +1513,12 @@ function drawForceChains(dpr: number) {
   octx.save();
   octx.lineCap = 'round';
   octx.lineJoin = 'round';
-  for (const edge of sim.contactNetwork) {
+  for (const edge of displayEdges) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
     const force = forceChainValue(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
-    const t = Math.max(0, Math.min(1, (force / Math.max(1e-9, referenceForce)) * scale));
+    const normalizedForce = (force - forceMin) / (forceMax - forceMin);
+    const t = Math.max(0, Math.min(1, normalizedForce * scale));
     const width = Math.max(0.7 * dpr, (0.35 + t * t) * maxWidth);
     const line = forceChainLine(edge, dpr);
     octx.globalAlpha = opacity;
@@ -1524,20 +1531,36 @@ function drawForceChains(dpr: number) {
   }
   octx.restore();
 
-  drawForceChainLegend(dpr, referenceForce);
+  drawForceChainLegend(dpr, forceMax);
 }
 
-function smoothedForceChainReference(forces: number[]) {
-  const sorted = [...forces].sort((a, b) => a - b);
-  const index = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * 0.9)));
-  const percentileForce = Math.max(1e-9, sorted[index]);
-  if (forceChainReferenceForce <= 0 || !Number.isFinite(forceChainReferenceForce)) {
-    forceChainReferenceForce = percentileForce;
-    return forceChainReferenceForce;
+function forceChainDisplayContactEdges() {
+  const now = performance.now();
+  if (forceChainDisplayWallRevision !== sim.wallRevision || forceChainDisplayStateRevision !== sim.stateRevision) {
+    forceChainDisplayEdges.clear();
+    forceChainDisplayWallRevision = sim.wallRevision;
+    forceChainDisplayStateRevision = sim.stateRevision;
   }
-  const alpha = percentileForce > forceChainReferenceForce ? 0.35 : 0.08;
-  forceChainReferenceForce = forceChainReferenceForce * (1 - alpha) + percentileForce * alpha;
-  return forceChainReferenceForce;
+  for (const edge of sim.contactNetwork) {
+    const existing = forceChainDisplayEdges.get(edge.id);
+    if (!existing) {
+      forceChainDisplayEdges.set(edge.id, { edge: { ...edge }, lastSeen: now });
+      continue;
+    }
+    const alpha = 0.45;
+    existing.edge = {
+      ...edge,
+      force: existing.edge.force * (1 - alpha) + edge.force * alpha,
+      normalForce: existing.edge.normalForce * (1 - alpha) + edge.normalForce * alpha,
+      tangentialForce: existing.edge.tangentialForce * (1 - alpha) + edge.tangentialForce * alpha,
+    };
+    existing.lastSeen = now;
+  }
+  const holdMs = 180;
+  for (const [id, entry] of forceChainDisplayEdges) {
+    if (now - entry.lastSeen > holdMs) forceChainDisplayEdges.delete(id);
+  }
+  return Array.from(forceChainDisplayEdges.values(), (entry) => entry.edge);
 }
 
 function drawForceChainStatus(dpr: number, text: string) {
