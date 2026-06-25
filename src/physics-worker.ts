@@ -41,6 +41,21 @@ interface WallContact {
   strength?: number;
 }
 
+interface PolygonVertex {
+  x: number;
+  y: number;
+}
+
+interface WallCandidate {
+  nx: number;
+  ny: number;
+  overlap: number;
+  px: number;
+  py: number;
+  feature: number;
+  strength: number;
+}
+
 interface PairCandidate {
   nx: number;
   ny: number;
@@ -106,13 +121,22 @@ const ENDPOINT_SHARED_START = 1;
 const ENDPOINT_SHARED_END = 2;
 const OPEN_WALL_END_FADE_PX = 8;
 const MIN_OPEN_ENDPOINT_STRENGTH = 0.08;
+const OPEN_ENDPOINT_POINT_STRENGTH = 0.22;
+const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
 const PENETRATION_BIAS_FRACTION = 0.12;
 const MAX_BIAS_SPEED_RADIUS_FRACTION = 0.35;
-const SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION = 0.22;
-const SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION = 0.35;
+const SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION = 0.3;
+const SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION = 0.65;
 const SYMBOLIC_AXIS_ACTIVE_OVERLAP_FRACTION = 0.35;
 const SYMBOLIC_AXIS_ACTIVE_ABSOLUTE_BAND = 0.02;
 const SYMBOLIC_AXIS_SAMPLE_OFFSETS = [-0.9, -0.6, -0.35, -0.18, 0.18, 0.35, 0.6, 0.9] as const;
+const SUPPORT_AXIS_LOCK_DOT = 0.85;
+const SUPPORT_AXIS_LOCK_ABSOLUTE_BAND = 0.035;
+const SUPPORT_AXIS_LOCK_OVERLAP_FRACTION = 0.12;
+const PAIR_CONTACT_RELEASE_ABSOLUTE_BAND = 0.04;
+const PAIR_CONTACT_RELEASE_RADIUS_FRACTION = 0.004;
+const MANIFOLD_ACTIVE_OVERLAP_FRACTION = 0.18;
+const MANIFOLD_ACTIVE_ABSOLUTE_BAND = 0.03;
 const MANIFOLD_MIN_NORMAL_COHERENCE = 0.25;
 
 let pairContacts = new Map<number, ContactState>();
@@ -215,9 +239,14 @@ function computeChunk(payload: StepPayload): StepResult {
     const prev = pairContacts.get(key);
     const symbolicPair = shape[i] === PARTICLE_SHAPE_KAN || shape[j] === PARTICLE_SHAPE_KAN;
     const sharpSupportPair = symbolicPair || isMixedPolygonSupportPair(i, j, shape, superellipsePower);
-    const contact = sharpSupportPair
+    let contact = sharpSupportPair
       ? solvePairContactSupportManifold(i, j, prev, x, y, a, b, shape, superellipsePower, th)
       : solvePairContact(i, j, x, y, a, b, shape, superellipsePower, th);
+    if (!contact && prev) {
+      const retained = retainedPairContactHistory(i, j, prev, x, y, a, b, shape, superellipsePower, th);
+      if (retained) nextPairContacts.set(key, retained);
+      return;
+    }
     if (!contact) return;
 
     contactCount++;
@@ -237,8 +266,8 @@ function computeChunk(payload: StepPayload): StepResult {
     const vn = dvx * contact.nx + dvy * contact.ny;
     const vt = dvx * contact.tx + dvy * contact.ty;
 
-    const pairRestitution = symbolicPair ? Math.min(params.e, 0.12) : params.e;
-    const tangentialDampingScale = symbolicPair ? 2.5 : 1;
+    const pairRestitution = params.e;
+    const tangentialDampingScale = 1;
     const meff = (m[i] * m[j]) / Math.max(1e-6, m[i] + m[j]);
     const overlapForForce = pairOverlapForForce(i, j, contact.overlap, shape, a, b);
     const contactStiffness = contactStiffnessFor(
@@ -361,8 +390,8 @@ function computeChunk(payload: StepPayload): StepResult {
       const wallKn = openEndpoint ? knw * strength : knw;
       const wallKt = openEndpoint ? ktw * strength * 0.1 : ktw;
       const wallMu = openEndpoint ? 0 : muw;
-      const wallRestitution = shape[i] === PARTICLE_SHAPE_KAN ? Math.min(params.ew, 0.10) : params.ew;
-      const wallTangentialDampingScale = shape[i] === PARTICLE_SHAPE_KAN ? 2.5 : 1;
+      const wallRestitution = params.ew;
+      const wallTangentialDampingScale = 1;
       const contactStiffness = contactStiffnessFor(
         params,
         wallKn,
@@ -457,8 +486,8 @@ function computeChunk(payload: StepPayload): StepResult {
       const vn = vcx * orientedContact.nx + vcy * orientedContact.ny;
       const vt = vcx * orientedContact.tx + vcy * orientedContact.ty;
 
-      const boundaryRestitution = shape[i] === PARTICLE_SHAPE_KAN ? Math.min(params.ew, 0.10) : params.ew;
-      const boundaryTangentialDampingScale = shape[i] === PARTICLE_SHAPE_KAN ? 2.5 : 1;
+      const boundaryRestitution = params.ew;
+      const boundaryTangentialDampingScale = 1;
       const contactStiffness = contactStiffnessFor(
         params,
         knw,
@@ -632,6 +661,37 @@ function solvePairContactSphere(
   };
 }
 
+function retainedPairContactHistory(
+  i: number,
+  j: number,
+  prev: ContactState,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+): ContactState | null {
+  if (prev.nx === undefined || prev.ny === undefined) return null;
+  let nx = prev.nx;
+  let ny = prev.ny;
+  const nl = Math.hypot(nx, ny);
+  if (nl <= 1e-12) return null;
+  nx /= nl;
+  ny /= nl;
+  if ((x[j] - x[i]) * nx + (y[j] - y[i]) * ny < 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  const pi = supportPointWorld(i, nx, ny, x, y, a, b, shape, superellipsePower, th);
+  const pj = supportPointWorld(j, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
+  const signedOverlap = -((pj.x - pi.x) * nx + (pj.y - pi.y) * ny);
+  const releaseBand = pairContactReleaseBand(i, j, a, b, shape, superellipsePower);
+  if (signedOverlap < -releaseBand) return null;
+  return { tx: 0, ty: 0, feature: prev.feature, nx, ny };
+}
+
 function solvePairContactSymbolicCenterline(
   i: number,
   j: number,
@@ -767,9 +827,10 @@ function solvePairContactSupportManifold(
   const cy = y[j] - y[i];
   const cl = Math.hypot(cx, cy);
   if (cl > 1e-12) addSupportAxisCandidate(candidates, i, j, cx / cl, cy / cl, x, y, a, b, shape, superellipsePower, th);
-  if (prev?.nx !== undefined && prev?.ny !== undefined) {
-    addSupportAxisCandidate(candidates, i, j, prev.nx, prev.ny, x, y, a, b, shape, superellipsePower, th);
-  }
+  const prevCandidate = prev?.nx !== undefined && prev?.ny !== undefined
+    ? supportAxisCandidate(i, j, prev.nx, prev.ny, x, y, a, b, shape, superellipsePower, th)
+    : null;
+  if (prevCandidate) candidates.push(prevCandidate);
 
   for (const offset of SYMBOLIC_AXIS_SAMPLE_OFFSETS) {
     const c = Math.cos(offset);
@@ -778,7 +839,10 @@ function solvePairContactSupportManifold(
   }
 
   const merged = mergeSupportAxisCandidates(candidates);
-  if (!merged) return seed;
+  if (!merged) return null;
+  if (prevCandidate && shouldKeepPreviousSupportAxis(prevCandidate, merged, i, j, a, b)) {
+    return smoothSupportPairContact(i, j, pairContactFromCandidate(prevCandidate), prev, x, y, a, b, shape, superellipsePower, th);
+  }
   return smoothSupportPairContact(i, j, merged, prev, x, y, a, b, shape, superellipsePower, th);
 }
 
@@ -796,10 +860,27 @@ function addSupportAxisCandidate(
   superellipsePower: Float32Array,
   th: Float32Array,
 ) {
+  const candidate = supportAxisCandidate(i, j, nxRaw, nyRaw, x, y, a, b, shape, superellipsePower, th);
+  if (candidate) candidates.push(candidate);
+}
+
+function supportAxisCandidate(
+  i: number,
+  j: number,
+  nxRaw: number,
+  nyRaw: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+): PairCandidate | null {
   let nx = nxRaw;
   let ny = nyRaw;
   const nl = Math.hypot(nx, ny);
-  if (nl <= 1e-12) return;
+  if (nl <= 1e-12) return null;
   nx /= nl;
   ny /= nl;
   if ((x[j] - x[i]) * nx + (y[j] - y[i]) * ny < 0) {
@@ -809,8 +890,24 @@ function addSupportAxisCandidate(
   const pi = supportPointWorld(i, nx, ny, x, y, a, b, shape, superellipsePower, th);
   const pj = supportPointWorld(j, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
   const overlap = -((pj.x - pi.x) * nx + (pj.y - pi.y) * ny);
-  if (overlap <= 0 || !Number.isFinite(overlap)) return;
-  candidates.push({ nx, ny, overlap, pix: pi.x, piy: pi.y, pjx: pj.x, pjy: pj.y });
+  if (overlap <= 0 || !Number.isFinite(overlap)) return null;
+  return { nx, ny, overlap, pix: pi.x, piy: pi.y, pjx: pj.x, pjy: pj.y };
+}
+
+function shouldKeepPreviousSupportAxis(prevCandidate: PairCandidate, merged: PairContact, i: number, j: number, a: Float32Array, b: Float32Array) {
+  const normalDot = prevCandidate.nx * merged.nx + prevCandidate.ny * merged.ny;
+  if (normalDot < SUPPORT_AXIS_LOCK_DOT) return false;
+  const minRadius = Math.min(particleRadius(i, a, b), particleRadius(j, a, b));
+  const band = Math.max(
+    SUPPORT_AXIS_LOCK_ABSOLUTE_BAND,
+    minRadius * 0.006,
+    Math.max(prevCandidate.overlap, merged.overlap) * SUPPORT_AXIS_LOCK_OVERLAP_FRACTION,
+  );
+  return prevCandidate.overlap <= merged.overlap + band;
+}
+
+function pairContactFromCandidate(candidate: PairCandidate): PairContact {
+  return { ...candidate, tx: -candidate.ny, ty: candidate.nx };
 }
 
 function mergeSupportAxisCandidates(candidates: PairCandidate[]): PairContact | null {
@@ -875,6 +972,24 @@ function pairOverlapForForce(i: number, j: number, overlap: number, shape: Uint8
   return limit + (overlap - limit) * SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION;
 }
 
+function pairContactReleaseBand(
+  i: number,
+  j: number,
+  a: Float32Array,
+  b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
+) {
+  const minRadius = Math.min(particleRadius(i, a, b), particleRadius(j, a, b));
+  const scale =
+    shape[i] === PARTICLE_SHAPE_KAN ||
+    shape[j] === PARTICLE_SHAPE_KAN ||
+    isMixedPolygonSupportPair(i, j, shape, superellipsePower)
+      ? 1.5
+      : 1;
+  return Math.max(PAIR_CONTACT_RELEASE_ABSOLUTE_BAND, minRadius * PAIR_CONTACT_RELEASE_RADIUS_FRACTION * scale);
+}
+
 function contactHistoryForNormal(prev: ContactState | undefined, nx: number, ny: number, minDot: number) {
   if (!prev || prev.nx === undefined || prev.ny === undefined) return prev;
   return prev.nx * nx + prev.ny * ny >= minDot ? prev : undefined;
@@ -896,7 +1011,7 @@ function solveBoundaryContact(
   superellipsePower: Float32Array,
   th: Float32Array,
 ): WallContact | null {
-  if (shape[i] === PARTICLE_SHAPE_SPHERE) {
+  if (shape[i] === PARTICLE_SHAPE_SPHERE || isCircularPolygon(i, shape, superellipsePower)) {
     const radius = particleRadius(i, a, b);
     const signedDistance = (x[i] - ax) * nx + (y[i] - ay) * ny;
     const overlap = radius - signedDistance;
@@ -904,11 +1019,71 @@ function solveBoundaryContact(
     return { nx, ny, tx: -ny, ty: nx, overlap, px: x[i] - nx * radius, py: y[i] - ny * radius, feature: 0 };
   }
 
+  if (shape[i] === PARTICLE_SHAPE_POLYGON) {
+    return solveBoundaryContactPolygon(i, ax, ay, bx, by, nx, ny, x, y, a, b, superellipsePower, th);
+  }
+
   const p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th);
   const signedDistance = (p.x - ax) * nx + (p.y - ay) * ny;
   const overlap = -signedDistance;
   if (overlap <= 0) return null;
   return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature: 0 };
+}
+
+function solveBoundaryContactPolygon(
+  i: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  nx: number,
+  ny: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+): WallContact | null {
+  const vertices = polygonCoreVerticesWorld(i, x, y, a, b, superellipsePower, th);
+  const round = polygonRoundRadius(i, vertices.length, a, b);
+  const candidates: WallCandidate[] = [];
+
+  for (const vertex of vertices) {
+    const q = closestPointOnSegment(vertex.x, vertex.y, ax, ay, bx, by);
+    const signedDistance = (vertex.x - q.x) * nx + (vertex.y - q.y) * ny;
+    const overlap = round - signedDistance;
+    if (overlap <= 0) continue;
+    candidates.push({
+      nx,
+      ny,
+      overlap,
+      px: vertex.x - nx * round,
+      py: vertex.y - ny * round,
+      feature: 0,
+      strength: 1,
+    });
+  }
+
+  for (let k = 0; k < vertices.length; k++) {
+    const a0 = vertices[k];
+    const a1 = vertices[(k + 1) % vertices.length];
+    const q = closestPointsBetweenSegments(a0, a1, { x: ax, y: ay }, { x: bx, y: by });
+    const signedDistance = (q.ax - q.bx) * nx + (q.ay - q.by) * ny;
+    const overlap = round - signedDistance;
+    if (overlap <= 0) continue;
+    candidates.push({
+      nx,
+      ny,
+      overlap,
+      px: q.ax - nx * round,
+      py: q.ay - ny * round,
+      feature: 0,
+      strength: 1,
+    });
+  }
+
+  return mergeWallCandidateManifold(candidates);
 }
 
 function solveSegmentContact(
@@ -930,7 +1105,7 @@ function solveSegmentContact(
   wallEndpointScaleEnd: Float32Array,
   wallRadius: number,
 ): WallContact | null {
-  if (shape[i] === PARTICLE_SHAPE_SPHERE) {
+  if (shape[i] === PARTICLE_SHAPE_SPHERE || isCircularPolygon(i, shape, superellipsePower)) {
     return solveSegmentContactSphere(i, widx, ax, ay, bx, by, x, y, a, b, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, wallRadius);
   }
   return solveSegmentContactEllipse(i, widx, ax, ay, bx, by, x, y, a, b, shape, superellipsePower, th, wallEndpointMask, wallEndpointScaleStart, wallEndpointScaleEnd, wallRadius);
@@ -994,6 +1169,9 @@ function solveSegmentContactEllipse(
   if (segl <= 1e-12) return solvePointContactEllipse(i, ax, ay, radius, 1, x, y, a, b, shape, superellipsePower, th, 1);
   const startShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_START) !== 0;
   const endShared = (wallEndpointMask[widx] & ENDPOINT_SHARED_END) !== 0;
+  if (shape[i] === PARTICLE_SHAPE_POLYGON) {
+    return solveCapsuleSegmentContactPolygon(i, ax, ay, bx, by, radius, x, y, a, b, shape, superellipsePower, th, startShared, endShared);
+  }
   return solveCapsuleSegmentContactEllipse(i, ax, ay, bx, by, radius, x, y, a, b, shape, superellipsePower, th, startShared, endShared);
 }
 
@@ -1018,7 +1196,12 @@ function solveCircleWallContact(
   circleR: Float32Array,
   wallRadius: number,
 ): WallContact | null {
-  if (shape[i] === PARTICLE_SHAPE_SPHERE) return solveCircleWallContactSphere(i, cidx, x, y, a, b, circleX, circleY, circleR, wallRadius);
+  if (shape[i] === PARTICLE_SHAPE_SPHERE || isCircularPolygon(i, shape, superellipsePower)) {
+    return solveCircleWallContactSphere(i, cidx, x, y, a, b, circleX, circleY, circleR, wallRadius);
+  }
+  if (shape[i] === PARTICLE_SHAPE_POLYGON) {
+    return solveCircleWallContactPolygon(i, cidx, x, y, a, b, superellipsePower, th, circleX, circleY, circleR, wallRadius);
+  }
   return solveCircleWallContactEllipse(i, cidx, x, y, a, b, shape, superellipsePower, th, circleX, circleY, circleR, wallRadius);
 }
 
@@ -1095,6 +1278,42 @@ function solveCircleWallContactEllipse(
   const overlap = Math.max(0, wallRadius) - signedGap;
   if (overlap <= 0) return null;
   return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature: 0, strength: 1 };
+}
+
+function solveCircleWallContactPolygon(
+  i: number,
+  cidx: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+  circleX: Float32Array,
+  circleY: Float32Array,
+  circleR: Float32Array,
+  wallRadius: number,
+): WallContact | null {
+  const cx = circleX[cidx];
+  const cy = circleY[cidx];
+  const circleRadius = circleR[cidx];
+  const vertices = polygonCoreVerticesWorld(i, x, y, a, b, superellipsePower, th);
+  const round = polygonRoundRadius(i, vertices.length, a, b);
+  const totalRadius = round + Math.max(0, wallRadius);
+  const candidates: WallCandidate[] = [];
+
+  for (const vertex of vertices) {
+    addPolygonCircleWallCandidate(candidates, vertex.x, vertex.y, cx, cy, circleRadius, round, totalRadius);
+  }
+
+  for (let k = 0; k < vertices.length; k++) {
+    const a0 = vertices[k];
+    const a1 = vertices[(k + 1) % vertices.length];
+    const closest = closestPointOnSegment(cx, cy, a0.x, a0.y, a1.x, a1.y);
+    addPolygonCircleWallCandidate(candidates, closest.x, closest.y, cx, cy, circleRadius, round, totalRadius);
+  }
+
+  return mergeWallCandidateManifold(candidates);
 }
 
 function solveCapsuleSegmentContactSphere(
@@ -1179,6 +1398,69 @@ function solveCapsuleSegmentContactEllipse(
   );
   if (!startShared) best = pickBetterWallContact(best, solvePointContactEllipse(i, ax, ay, wallRadius, 1, x, y, a, b, shape, superellipsePower, th, 1));
   if (!endShared) best = pickBetterWallContact(best, solvePointContactEllipse(i, bx, by, wallRadius, 2, x, y, a, b, shape, superellipsePower, th, 1));
+  return best;
+}
+
+function solveCapsuleSegmentContactPolygon(
+  i: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  wallRadius: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  shape: Uint8Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+  startShared: boolean,
+  endShared: boolean,
+): WallContact | null {
+  const vertices = polygonCoreVerticesWorld(i, x, y, a, b, superellipsePower, th);
+  const round = polygonRoundRadius(i, vertices.length, a, b);
+  const totalRadius = round + wallRadius;
+  const segLength = Math.hypot(bx - ax, by - ay);
+  const startFade = startShared ? 0 : openEndpointFade(i, wallRadius, false, a, b);
+  const endFade = endShared ? 0 : openEndpointFade(i, wallRadius, false, a, b);
+  const candidates: WallCandidate[] = [];
+
+  for (const vertex of vertices) {
+    const q = closestPointOnSegment(vertex.x, vertex.y, ax, ay, bx, by);
+    addPolygonWallCandidate(candidates, i, vertex.x, vertex.y, q.x, q.y, round, totalRadius, q.t, segLength, startFade, endFade, ax, ay, bx, by, x, y);
+  }
+
+  for (let k = 0; k < vertices.length; k++) {
+    const p0 = vertices[k];
+    const p1 = vertices[(k + 1) % vertices.length];
+    const q = closestPointsBetweenSegments(p0, p1, { x: ax, y: ay }, { x: bx, y: by });
+    const wallClosest = closestPointOnSegment(q.ax, q.ay, ax, ay, bx, by);
+    addPolygonWallCandidate(
+      candidates,
+      i,
+      q.ax,
+      q.ay,
+      wallClosest.x,
+      wallClosest.y,
+      round,
+      totalRadius,
+      wallClosest.t,
+      segLength,
+      startFade,
+      endFade,
+      ax,
+      ay,
+      bx,
+      by,
+      x,
+      y,
+    );
+  }
+
+  let best = mergeWallCandidateManifold(candidates);
+  if (!startShared) best = pickBetterWallContact(best, solvePointContactEllipse(i, ax, ay, wallRadius, 1, x, y, a, b, shape, superellipsePower, th, OPEN_ENDPOINT_POINT_STRENGTH));
+  if (!endShared) best = pickBetterWallContact(best, solvePointContactEllipse(i, bx, by, wallRadius, 2, x, y, a, b, shape, superellipsePower, th, OPEN_ENDPOINT_POINT_STRENGTH));
   return best;
 }
 
@@ -1456,6 +1738,151 @@ function mergeWallContacts(contacts: WallContact[]) {
   };
 }
 
+function mergeWallCandidateManifold(candidates: WallCandidate[]): WallContact | null {
+  if (candidates.length <= 0) return null;
+  const active = activeWallCandidates(candidates);
+  let sumW = 0;
+  let nx = 0;
+  let ny = 0;
+  let px = 0;
+  let py = 0;
+  let overlap = 0;
+  let strength = 0;
+  let best = active[0];
+
+  for (const candidate of active) {
+    if (candidate.overlap > best.overlap) best = candidate;
+    const w = Math.max(1e-6, candidate.overlap);
+    sumW += w;
+    nx += candidate.nx * w;
+    ny += candidate.ny * w;
+    px += candidate.px * w;
+    py += candidate.py * w;
+    overlap += candidate.overlap * w;
+    strength += candidate.strength * w;
+  }
+
+  const nl = Math.hypot(nx, ny);
+  if (sumW <= 1e-12 || nl <= 1e-12 || nl / sumW < MANIFOLD_MIN_NORMAL_COHERENCE) {
+    return { ...best, tx: -best.ny, ty: best.nx };
+  }
+
+  const nxf = nx / nl;
+  const nyf = ny / nl;
+  return {
+    nx: nxf,
+    ny: nyf,
+    tx: -nyf,
+    ty: nxf,
+    overlap: best.overlap,
+    px: px / sumW,
+    py: py / sumW,
+    feature: best.feature,
+    strength: strength / sumW,
+  };
+}
+
+function activeWallCandidates(candidates: WallCandidate[]) {
+  let maxOverlap = 0;
+  for (const candidate of candidates) maxOverlap = Math.max(maxOverlap, candidate.overlap);
+  const band = Math.max(MANIFOLD_ACTIVE_ABSOLUTE_BAND, maxOverlap * MANIFOLD_ACTIVE_OVERLAP_FRACTION);
+  return candidates.filter((candidate) => candidate.overlap >= maxOverlap - band);
+}
+
+function addPolygonWallCandidate(
+  candidates: WallCandidate[],
+  i: number,
+  px: number,
+  py: number,
+  wx: number,
+  wy: number,
+  polygonRadius: number,
+  totalRadius: number,
+  wallT: number,
+  segLength: number,
+  startFade: number,
+  endFade: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  x: Float32Array,
+  y: Float32Array,
+) {
+  let nx = px - wx;
+  let ny = py - wy;
+  let dist = Math.hypot(nx, ny);
+  const primitiveDistance = dist;
+  if (dist <= 1e-9) {
+    const segx = bx - ax;
+    const segy = by - ay;
+    const segl = Math.hypot(segx, segy) || 1;
+    nx = -segy / segl;
+    ny = segx / segl;
+    if ((x[i] - wx) * nx + (y[i] - wy) * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    dist = 1;
+  } else {
+    nx /= dist;
+    ny /= dist;
+  }
+
+  const overlap = totalRadius - primitiveDistance;
+  if (overlap <= 0) return;
+  const endpoint = openEndpointContact(wallT, segLength, startFade, endFade);
+  candidates.push({
+    nx,
+    ny,
+    overlap,
+    px: px - nx * polygonRadius,
+    py: py - ny * polygonRadius,
+    feature: endpoint.feature,
+    strength: endpoint.strength,
+  });
+}
+
+function addPolygonCircleWallCandidate(
+  candidates: WallCandidate[],
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  circleRadius: number,
+  polygonRadius: number,
+  totalRadius: number,
+) {
+  let dx = px - cx;
+  let dy = py - cy;
+  let distanceFromCenter = Math.hypot(dx, dy);
+  if (distanceFromCenter <= 1e-9) {
+    dx = 1;
+    dy = 0;
+    distanceFromCenter = 1;
+  }
+
+  const ux = dx / distanceFromCenter;
+  const uy = dy / distanceFromCenter;
+  const signedDistance = distanceFromCenter - circleRadius;
+  const side = signedDistance >= 0 ? 1 : -1;
+  const gap = Math.abs(signedDistance);
+  const overlap = totalRadius - gap;
+  if (overlap <= 0) return;
+
+  const nx = ux * side;
+  const ny = uy * side;
+  candidates.push({
+    nx,
+    ny,
+    overlap,
+    px: px - nx * polygonRadius,
+    py: py - ny * polygonRadius,
+    feature: 0,
+    strength: 1,
+  });
+}
+
 function closestPointOnSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
   const abx = bx - ax;
   const aby = by - ay;
@@ -1471,6 +1898,58 @@ function closestPointOnSegment(px: number, py: number, ax: number, ay: number, b
 function centerSegmentDistance(i: number, ax: number, ay: number, bx: number, by: number, x: Float32Array, y: Float32Array) {
   const c = closestPointOnSegment(x[i], y[i], ax, ay, bx, by);
   return Math.hypot(x[i] - c.x, y[i] - c.y);
+}
+
+function closestPointsBetweenSegments(a0: PolygonVertex, a1: PolygonVertex, b0: PolygonVertex, b1: PolygonVertex) {
+  const ax = a1.x - a0.x;
+  const ay = a1.y - a0.y;
+  const bx = b1.x - b0.x;
+  const by = b1.y - b0.y;
+  const al = Math.hypot(ax, ay);
+  const bl = Math.hypot(bx, by);
+  if (al <= 1e-12 || bl <= 1e-12) {
+    const q = closestPointOnSegment(a0.x, a0.y, b0.x, b0.y, b1.x, b1.y);
+    return { ax: a0.x, ay: a0.y, bx: q.x, by: q.y };
+  }
+
+  const adx = ax / al;
+  const ady = ay / al;
+  const bdx = bx / bl;
+  const bdy = by / bl;
+  const cross = adx * bdy - ady * bdx;
+  if (Math.abs(cross) < 1e-5) {
+    const bStart = (b0.x - a0.x) * adx + (b0.y - a0.y) * ady;
+    const bEnd = (b1.x - a0.x) * adx + (b1.y - a0.y) * ady;
+    const lo = Math.max(0, Math.min(bStart, bEnd));
+    const hi = Math.min(al, Math.max(bStart, bEnd));
+    if (hi >= lo) {
+      const mid = 0.5 * (lo + hi);
+      const pax = a0.x + adx * mid;
+      const pay = a0.y + ady * mid;
+      const q = closestPointOnSegment(pax, pay, b0.x, b0.y, b1.x, b1.y);
+      return { ax: pax, ay: pay, bx: q.x, by: q.y };
+    }
+  }
+
+  const candidates = [
+    segmentPointCandidate(a0, b0, b1, true),
+    segmentPointCandidate(a1, b0, b1, true),
+    segmentPointCandidate(b0, a0, a1, false),
+    segmentPointCandidate(b1, a0, a1, false),
+  ];
+  let best = candidates[0];
+  for (const candidate of candidates) {
+    if (candidate.d2 < best.d2) best = candidate;
+  }
+  return best;
+}
+
+function segmentPointCandidate(point: PolygonVertex, s0: PolygonVertex, s1: PolygonVertex, pointOnA: boolean) {
+  const q = closestPointOnSegment(point.x, point.y, s0.x, s0.y, s1.x, s1.y);
+  const d2 = (point.x - q.x) ** 2 + (point.y - q.y) ** 2;
+  return pointOnA
+    ? { ax: point.x, ay: point.y, bx: q.x, by: q.y, d2 }
+    : { ax: q.x, ay: q.y, bx: point.x, by: point.y, d2 };
 }
 
 function effectiveWallRadius(
@@ -1515,7 +1994,11 @@ function shapePower(i: number, shape: Uint8Array, superellipsePower: Float32Arra
 
 function polygonEdges(i: number, superellipsePower: Float32Array) {
   const value = superellipsePower[i];
-  return Math.round(Math.min(16, Math.max(3, Number.isFinite(value) ? value : 6)));
+  return Math.round(Math.min(64, Math.max(3, Number.isFinite(value) ? value : 6)));
+}
+
+function isCircularPolygon(i: number, shape: Uint8Array, superellipsePower: Float32Array) {
+  return shape[i] === PARTICLE_SHAPE_POLYGON && polygonEdges(i, superellipsePower) >= POLYGON_CIRCULAR_CONTACT_EDGES;
 }
 
 function syncOrientationCache(enabled: boolean, th: Float32Array, n: number) {
@@ -1698,6 +2181,37 @@ function polygonSupportPointWorld(
   lx += ux * round;
   ly += uy * round;
   return { x: x[i] + c * lx - s * ly, y: y[i] + s * lx + c * ly, lx, ly };
+}
+
+function polygonCoreVerticesWorld(
+  i: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+): PolygonVertex[] {
+  const sides = polygonEdges(i, superellipsePower);
+  const round = polygonRoundRadius(i, sides, a, b);
+  const coreA = Math.max(1e-6, a[i] - round);
+  const coreB = Math.max(1e-6, b[i] - round);
+  const c = orientationCos(i, th);
+  const s = orientationSin(i, th);
+  const angleOffset = Math.PI / sides;
+  const vertices: PolygonVertex[] = [];
+
+  for (let k = 0; k < sides; k++) {
+    const angle = angleOffset + (2 * Math.PI * k) / sides;
+    const lx = coreA * Math.cos(angle);
+    const ly = coreB * Math.sin(angle);
+    vertices.push({
+      x: x[i] + c * lx - s * ly,
+      y: y[i] + s * lx + c * ly,
+    });
+  }
+
+  return vertices;
 }
 
 function polygonRoundRadius(i: number, sides: number, a: Float32Array, b: Float32Array) {

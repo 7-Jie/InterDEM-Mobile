@@ -348,7 +348,7 @@ export class ParallelSimController {
       const symbolicContactDamp =
         shape[i] === PARTICLE_SHAPE_KAN &&
         this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
-          ? 6
+          ? 1.5
           : 0;
       const wDamp = 1 / (1 + (wDampBase + polygonContactDamp + symbolicContactDamp) * stepDt);
       w[i] = (w[i] + alph * stepDt) * wDamp;

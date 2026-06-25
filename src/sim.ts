@@ -66,6 +66,14 @@ interface WallCandidate {
   strength: number;
 }
 
+interface SweptWallHit {
+  t: number;
+  nx: number;
+  ny: number;
+  x: number;
+  y: number;
+}
+
 export interface ContactNetworkEdge {
   id: string;
   ia: number;
@@ -96,11 +104,16 @@ const OPEN_ENDPOINT_POINT_STRENGTH = 0.22;
 const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
 const PENETRATION_BIAS_FRACTION = 0.12;
 const MAX_BIAS_SPEED_RADIUS_FRACTION = 0.35;
-const SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION = 0.22;
-const SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION = 0.35;
+const SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION = 0.3;
+const SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION = 0.65;
 const SYMBOLIC_AXIS_ACTIVE_OVERLAP_FRACTION = 0.35;
 const SYMBOLIC_AXIS_ACTIVE_ABSOLUTE_BAND = 0.02;
 const SYMBOLIC_AXIS_SAMPLE_OFFSETS = [-0.9, -0.6, -0.35, -0.18, 0.18, 0.35, 0.6, 0.9] as const;
+const SUPPORT_AXIS_LOCK_DOT = 0.85;
+const SUPPORT_AXIS_LOCK_ABSOLUTE_BAND = 0.035;
+const SUPPORT_AXIS_LOCK_OVERLAP_FRACTION = 0.12;
+const PAIR_CONTACT_RELEASE_ABSOLUTE_BAND = 0.04;
+const PAIR_CONTACT_RELEASE_RADIUS_FRACTION = 0.004;
 const MANIFOLD_ACTIVE_OVERLAP_FRACTION = 0.18;
 const MANIFOLD_ACTIVE_ABSOLUTE_BAND = 0.03;
 const MANIFOLD_MIN_NORMAL_COHERENCE = 0.25;
@@ -588,7 +601,12 @@ export class DEMSim {
         const prev = pairContacts.get(key);
         const symbolicPair = this.isSymbolic(i) || this.isSymbolic(j);
         const sharpSupportPair = symbolicPair || this.isMixedPolygonSupportPair(i, j);
-        const contact = sharpSupportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j);
+        let contact = sharpSupportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j);
+        if (!contact && prev) {
+          const retained = this.retainedPairContactHistory(i, j, prev);
+          if (retained) nextPairContacts.set(key, retained);
+          return;
+        }
         if (!contact) return;
 
         totalContacts++;
@@ -608,8 +626,8 @@ export class DEMSim {
         const vn = dvx * contact.nx + dvy * contact.ny;
         const vt = dvx * contact.tx + dvy * contact.ty;
 
-        const pairRestitution = symbolicPair ? Math.min(this.p.e, 0.12) : this.p.e;
-        const tangentialDampingScale = symbolicPair ? 2.5 : 1;
+        const pairRestitution = this.p.e;
+        const tangentialDampingScale = 1;
         const meff = (m[i] * m[j]) / Math.max(1e-6, m[i] + m[j]);
         const overlapForForce = this.pairOverlapForForce(i, j, contact.overlap);
         const contactStiffness = contactStiffnessFor(this.p, kn, kt, overlapForForce, this.particleRadius(i), this.particleRadius(j));
@@ -735,8 +753,8 @@ export class DEMSim {
           const wallKn = openEndpoint ? knw * strength : knw;
           const wallKt = openEndpoint ? ktw * strength * 0.1 : ktw;
           const wallMu = openEndpoint ? 0 : muw;
-          const wallRestitution = this.isSymbolic(i) ? Math.min(this.p.ew, 0.10) : this.p.ew;
-          const wallTangentialDampingScale = this.isSymbolic(i) ? 2.5 : 1;
+          const wallRestitution = this.p.ew;
+          const wallTangentialDampingScale = 1;
           const endpointContactStiffness = contactStiffnessFor(
             this.p,
             wallKn,
@@ -848,8 +866,8 @@ export class DEMSim {
           const vn = vcx * orientedContact.nx + vcy * orientedContact.ny;
           const vt = vcx * orientedContact.tx + vcy * orientedContact.ty;
 
-          const boundaryRestitution = this.isSymbolic(i) ? Math.min(this.p.ew, 0.10) : this.p.ew;
-          const boundaryTangentialDampingScale = this.isSymbolic(i) ? 2.5 : 1;
+          const boundaryRestitution = this.p.ew;
+          const boundaryTangentialDampingScale = 1;
           const contactStiffness = contactStiffnessFor(this.p, knw, ktw, orientedContact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
           const fnDamp = this.normalDampingForce(
             m[i],
@@ -935,6 +953,8 @@ export class DEMSim {
           vy[i] *= scale;
         }
 
+        const prevX = x[i];
+        const prevY = y[i];
         x[i] += vx[i] * stepDt + 0.5 * ax[i] * stepDt * stepDt;
         y[i] += vy[i] * stepDt + 0.5 * ay[i] * stepDt * stepDt;
 
@@ -948,12 +968,13 @@ export class DEMSim {
         const symbolicContactDamp =
           this.shape[i] === PARTICLE_SHAPE_KAN &&
           contactFx[i] * contactFx[i] + contactFy[i] * contactFy[i] > 1e-12
-            ? 6
+            ? 1.5
             : 0;
         const wDamp = 1 / (1 + Math.max(0, this.p.damp + this.p.rollingDrag + polygonContactDamp + symbolicContactDamp) * stepDt);
         w[i] = (w[i] + alph * stepDt) * wDamp;
         th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
         if (this.p.useOrientationCache) this.syncParticleOrientationCache(i);
+        this.enforceSweptWallConstraints(i, prevX, prevY);
       }
     }
 
@@ -967,6 +988,186 @@ export class DEMSim {
   private recordContactNetworkEdge(contactNetworkByKey: Map<string, ContactNetworkEdge>, key: string, edge: ContactNetworkEdge) {
     const existing = contactNetworkByKey.get(key);
     if (!existing || edge.force >= existing.force) contactNetworkByKey.set(key, edge);
+  }
+
+  private enforceSweptWallConstraints(i: number, prevX: number, prevY: number) {
+    if (this.shape[i] !== PARTICLE_SHAPE_POLYGON) return;
+    if (!Number.isFinite(prevX) || !Number.isFinite(prevY) || !Number.isFinite(this.x[i]) || !Number.isFinite(this.y[i])) return;
+    const motion = Math.hypot(this.x[i] - prevX, this.y[i] - prevY);
+    if (motion > 1e-9) {
+      const hit = this.findSweptWallHit(i, prevX, prevY);
+      if (hit) this.applySweptWallHit(i, hit);
+    }
+    this.projectPolygonOutOfWalls(i);
+    this.projectPolygonInsideBoundary(i);
+  }
+
+  private findSweptWallHit(i: number, prevX: number, prevY: number): SweptWallHit | null {
+    let best: SweptWallHit | null = null;
+    for (let widx = 0; widx < this.nWalls; widx++) {
+      if (this.wallGhost[widx] !== 0) continue;
+      const hit = this.sweptSegmentWallHit(i, prevX, prevY, this.wx0[widx], this.wy0[widx], this.wx1[widx], this.wy1[widx]);
+      if (hit && (!best || hit.t < best.t)) best = hit;
+    }
+    for (let cidx = 0; cidx < this.nCircleWalls; cidx++) {
+      if (this.circleGhost[cidx] !== 0) continue;
+      const hit = this.sweptCircleWallHit(i, prevX, prevY, this.circleX[cidx], this.circleY[cidx], this.circleR[cidx]);
+      if (hit && (!best || hit.t < best.t)) best = hit;
+    }
+    return best;
+  }
+
+  private sweptSegmentWallHit(i: number, prevX: number, prevY: number, ax: number, ay: number, bx: number, by: number): SweptWallHit | null {
+    const segx = bx - ax;
+    const segy = by - ay;
+    const segl = Math.hypot(segx, segy);
+    if (segl <= 1e-9) return null;
+
+    const ux = segx / segl;
+    const uy = segy / segl;
+    const baseNx = -uy;
+    const baseNy = ux;
+    const startSide = (prevX - ax) * baseNx + (prevY - ay) * baseNy;
+    const endSide = (this.x[i] - ax) * baseNx + (this.y[i] - ay) * baseNy;
+    if (Math.abs(startSide) <= 1e-9 || startSide * endSide > 0) return null;
+
+    const denom = startSide - endSide;
+    if (Math.abs(denom) <= 1e-12) return null;
+    const t = startSide / denom;
+    if (t <= 0 || t >= 1) return null;
+
+    const hitX = prevX + (this.x[i] - prevX) * t;
+    const hitY = prevY + (this.y[i] - prevY) * t;
+    const wallT = (hitX - ax) * ux + (hitY - ay) * uy;
+    if (wallT < 0 || wallT > segl) return null;
+
+    const side = startSide >= 0 ? 1 : -1;
+    const nx = baseNx * side;
+    const ny = baseNy * side;
+    const clearance = this.sweptWallClearance(i, nx, ny);
+    return { t, nx, ny, x: hitX + nx * clearance, y: hitY + ny * clearance };
+  }
+
+  private sweptCircleWallHit(i: number, prevX: number, prevY: number, cx: number, cy: number, radius: number): SweptWallHit | null {
+    if (radius <= 1e-9) return null;
+    const dx = this.x[i] - prevX;
+    const dy = this.y[i] - prevY;
+    const a = dx * dx + dy * dy;
+    if (a <= 1e-12) return null;
+
+    const sx = prevX - cx;
+    const sy = prevY - cy;
+    const startSigned = Math.hypot(sx, sy) - radius;
+    const endSigned = Math.hypot(this.x[i] - cx, this.y[i] - cy) - radius;
+    if (Math.abs(startSigned) <= 1e-9 || startSigned * endSigned > 0) return null;
+
+    const b = 2 * (sx * dx + sy * dy);
+    const c = sx * sx + sy * sy - radius * radius;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return null;
+
+    const sqrtDisc = Math.sqrt(disc);
+    const roots = [(-b - sqrtDisc) / (2 * a), (-b + sqrtDisc) / (2 * a)];
+    let t = Number.POSITIVE_INFINITY;
+    for (const root of roots) {
+      if (root > 0 && root < 1) t = Math.min(t, root);
+    }
+    if (!Number.isFinite(t)) return null;
+
+    const hitX = prevX + dx * t;
+    const hitY = prevY + dy * t;
+    let rx = hitX - cx;
+    let ry = hitY - cy;
+    let rl = Math.hypot(rx, ry);
+    if (rl <= 1e-9) {
+      rx = sx;
+      ry = sy;
+      rl = Math.hypot(rx, ry);
+      if (rl <= 1e-9) return null;
+    }
+
+    const side = startSigned >= 0 ? 1 : -1;
+    const nx = (rx / rl) * side;
+    const ny = (ry / rl) * side;
+    const clearance = this.sweptWallClearance(i, nx, ny);
+    return { t, nx, ny, x: hitX + nx * clearance, y: hitY + ny * clearance };
+  }
+
+  private sweptWallClearance(i: number, nx: number, ny: number) {
+    const supportRadius = this.supportRadiusAlong(i, nx, ny);
+    const eps = Math.max(0.05, Math.min(1, supportRadius * 0.01));
+    return supportRadius + Math.max(0, this.p.wallRadius) + eps;
+  }
+
+  private supportRadiusAlong(i: number, nx: number, ny: number) {
+    const p = this.supportPointWorld(i, -nx, -ny);
+    return Math.max(0.1, (this.x[i] - p.x) * nx + (this.y[i] - p.y) * ny);
+  }
+
+  private applySweptWallHit(i: number, hit: SweptWallHit) {
+    this.x[i] = hit.x;
+    this.y[i] = hit.y;
+    const vn = this.vx[i] * hit.nx + this.vy[i] * hit.ny;
+    if (vn < 0) {
+      const restitution = Math.max(0, Math.min(1, this.p.ew));
+      this.vx[i] -= (1 + restitution) * vn * hit.nx;
+      this.vy[i] -= (1 + restitution) * vn * hit.ny;
+    }
+  }
+
+  private projectPolygonOutOfWalls(i: number) {
+    if (this.nWalls <= 0 && this.nCircleWalls <= 0) return;
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false;
+      for (let widx = 0; widx < this.nWalls; widx++) {
+        if (this.wallGhost[widx] !== 0) continue;
+        const contact = this.solveWallContact(i, widx);
+        if (contact) moved = this.projectPolygonOutOfWallContact(i, contact) || moved;
+      }
+      for (let cidx = 0; cidx < this.nCircleWalls; cidx++) {
+        if (this.circleGhost[cidx] !== 0) continue;
+        const contact = this.solveCircleWallContact(i, cidx);
+        if (contact) moved = this.projectPolygonOutOfWallContact(i, contact) || moved;
+      }
+      if (!moved) return;
+    }
+  }
+
+  private projectPolygonOutOfWallContact(i: number, contact: WallContact) {
+    if (!Number.isFinite(contact.overlap) || contact.overlap <= 0) return false;
+    const eps = Math.max(0.05, Math.min(1, this.particleRadius(i) * 0.01));
+    const correction = contact.overlap + eps;
+    this.x[i] += contact.nx * correction;
+    this.y[i] += contact.ny * correction;
+    const vn = this.vx[i] * contact.nx + this.vy[i] * contact.ny;
+    if (vn < 0) {
+      const restitution = Math.max(0, Math.min(1, this.p.ew));
+      this.vx[i] -= (1 + restitution) * vn * contact.nx;
+      this.vy[i] -= (1 + restitution) * vn * contact.ny;
+    }
+    return correction > 1e-9;
+  }
+
+  private projectPolygonInsideBoundary(i: number) {
+    const boundarySegments: Array<[number, number, number, number, number, number]> = [
+      [0, 0, this.width, 0, 0, 1],
+      [this.width, 0, this.width, this.height, -1, 0],
+      [this.width, this.height, 0, this.height, 0, -1],
+      [0, this.height, 0, 0, 1, 0],
+    ];
+    for (const [ax, ay, bx, by, nx, ny] of boundarySegments) {
+      const contact = this.solveBoundaryContact(i, ax, ay, bx, by, nx, ny);
+      if (!contact || contact.overlap <= 0) continue;
+      const eps = Math.max(0.05, Math.min(1, this.particleRadius(i) * 0.01));
+      this.x[i] += contact.nx * (contact.overlap + eps);
+      this.y[i] += contact.ny * (contact.overlap + eps);
+      const vn = this.vx[i] * contact.nx + this.vy[i] * contact.ny;
+      if (vn < 0) {
+        const restitution = Math.max(0, Math.min(1, this.p.ew));
+        this.vx[i] -= (1 + restitution) * vn * contact.nx;
+        this.vy[i] -= (1 + restitution) * vn * contact.ny;
+      }
+    }
   }
 
   private ensureWallCapacity() {
@@ -1157,6 +1358,26 @@ export class DEMSim {
     };
   }
 
+  private retainedPairContactHistory(i: number, j: number, prev: ContactState): ContactState | null {
+    if (prev.nx === undefined || prev.ny === undefined) return null;
+    let nx = prev.nx;
+    let ny = prev.ny;
+    const nl = Math.hypot(nx, ny);
+    if (nl <= 1e-12) return null;
+    nx /= nl;
+    ny /= nl;
+    if ((this.x[j] - this.x[i]) * nx + (this.y[j] - this.y[i]) * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const pi = this.supportPointWorld(i, nx, ny);
+    const pj = this.supportPointWorld(j, -nx, -ny);
+    const signedOverlap = -((pj.x - pi.x) * nx + (pj.y - pi.y) * ny);
+    const releaseBand = this.pairContactReleaseBand(i, j);
+    if (signedOverlap < -releaseBand) return null;
+    return { tx: 0, ty: 0, feature: prev.feature, nx, ny };
+  }
+
   private solvePairContactSymbolicCenterline(i: number, j: number): PairContact | null {
     let nx = this.x[j] - this.x[i];
     let ny = this.y[j] - this.y[i];
@@ -1253,7 +1474,10 @@ export class DEMSim {
     const cy = this.y[j] - this.y[i];
     const cl = Math.hypot(cx, cy);
     if (cl > 1e-12) this.addSupportAxisCandidate(candidates, i, j, cx / cl, cy / cl);
-    if (prev?.nx !== undefined && prev?.ny !== undefined) this.addSupportAxisCandidate(candidates, i, j, prev.nx, prev.ny);
+    const prevCandidate = prev?.nx !== undefined && prev?.ny !== undefined
+      ? this.supportAxisCandidate(i, j, prev.nx, prev.ny)
+      : null;
+    if (prevCandidate) candidates.push(prevCandidate);
 
     for (const offset of SYMBOLIC_AXIS_SAMPLE_OFFSETS) {
       const c = Math.cos(offset);
@@ -1262,15 +1486,23 @@ export class DEMSim {
     }
 
     const merged = this.mergeSupportAxisCandidates(candidates);
-    if (!merged) return seed;
+    if (!merged) return null;
+    if (prevCandidate && this.shouldKeepPreviousSupportAxis(prevCandidate, merged, i, j)) {
+      return this.smoothSupportPairContact(i, j, this.pairContactFromCandidate(prevCandidate), prev);
+    }
     return this.smoothSupportPairContact(i, j, merged, prev);
   }
 
   private addSupportAxisCandidate(candidates: PairCandidate[], i: number, j: number, nxRaw: number, nyRaw: number) {
+    const candidate = this.supportAxisCandidate(i, j, nxRaw, nyRaw);
+    if (candidate) candidates.push(candidate);
+  }
+
+  private supportAxisCandidate(i: number, j: number, nxRaw: number, nyRaw: number): PairCandidate | null {
     let nx = nxRaw;
     let ny = nyRaw;
     const nl = Math.hypot(nx, ny);
-    if (nl <= 1e-12) return;
+    if (nl <= 1e-12) return null;
     nx /= nl;
     ny /= nl;
     if ((this.x[j] - this.x[i]) * nx + (this.y[j] - this.y[i]) * ny < 0) {
@@ -1280,8 +1512,24 @@ export class DEMSim {
     const pi = this.supportPointWorld(i, nx, ny);
     const pj = this.supportPointWorld(j, -nx, -ny);
     const overlap = -((pj.x - pi.x) * nx + (pj.y - pi.y) * ny);
-    if (overlap <= 0 || !Number.isFinite(overlap)) return;
-    candidates.push({ nx, ny, overlap, pix: pi.x, piy: pi.y, pjx: pj.x, pjy: pj.y });
+    if (overlap <= 0 || !Number.isFinite(overlap)) return null;
+    return { nx, ny, overlap, pix: pi.x, piy: pi.y, pjx: pj.x, pjy: pj.y };
+  }
+
+  private shouldKeepPreviousSupportAxis(prevCandidate: PairCandidate, merged: PairContact, i: number, j: number) {
+    const normalDot = prevCandidate.nx * merged.nx + prevCandidate.ny * merged.ny;
+    if (normalDot < SUPPORT_AXIS_LOCK_DOT) return false;
+    const minRadius = Math.min(this.particleRadius(i), this.particleRadius(j));
+    const band = Math.max(
+      SUPPORT_AXIS_LOCK_ABSOLUTE_BAND,
+      minRadius * 0.006,
+      Math.max(prevCandidate.overlap, merged.overlap) * SUPPORT_AXIS_LOCK_OVERLAP_FRACTION,
+    );
+    return prevCandidate.overlap <= merged.overlap + band;
+  }
+
+  private pairContactFromCandidate(candidate: PairCandidate): PairContact {
+    return { ...candidate, tx: -candidate.ny, ty: candidate.nx };
   }
 
   private mergeSupportAxisCandidates(candidates: PairCandidate[]): PairContact | null {
@@ -2573,6 +2821,12 @@ export class DEMSim {
     const limit = Math.max(0.75, SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION * minRadius);
     if (overlap <= limit) return overlap;
     return limit + (overlap - limit) * SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION;
+  }
+
+  private pairContactReleaseBand(i: number, j: number) {
+    const minRadius = Math.min(this.particleRadius(i), this.particleRadius(j));
+    const scale = this.isSymbolic(i) || this.isSymbolic(j) || this.isMixedPolygonSupportPair(i, j) ? 1.5 : 1;
+    return Math.max(PAIR_CONTACT_RELEASE_ABSOLUTE_BAND, minRadius * PAIR_CONTACT_RELEASE_RADIUS_FRACTION * scale);
   }
 
   private contactHistoryForNormal(prev: ContactState | undefined, nx: number, ny: number, minDot: number) {

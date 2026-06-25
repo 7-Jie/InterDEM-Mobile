@@ -1579,7 +1579,7 @@ function drawForceChains(dpr: number) {
   const visibleForces: number[] = [];
   for (const edge of displayEdges) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
-    const force = forceChainValue(edge);
+    const force = forceChainVisibleForce(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
     visibleForces.push(force);
   }
@@ -1591,7 +1591,9 @@ function drawForceChains(dpr: number) {
   const forceMin = Math.max(0, uiState.forceChainMinForce);
   const forceMax = Math.max(forceMin + 1e-9, uiState.forceChainMaxForce);
   const scale = Math.max(0.05, uiState.forceChainScale);
-  const maxWidth = Math.max(0.5, uiState.forceChainMaxWidth) * dpr;
+  const visualScale = forceChainVisualScale();
+  const strokeScale = dpr * visualScale;
+  const maxWidth = Math.max(0.5, uiState.forceChainMaxWidth) * strokeScale;
   const opacity = Math.max(0.05, Math.min(1, uiState.forceChainOpacity));
 
   octx.save();
@@ -1599,12 +1601,12 @@ function drawForceChains(dpr: number) {
   octx.lineJoin = 'round';
   for (const edge of displayEdges) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
-    const force = forceChainValue(edge);
+    const force = forceChainVisibleForce(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
     const normalizedForce = (force - forceMin) / (forceMax - forceMin);
     const t = Math.max(0, Math.min(1, normalizedForce * scale));
-    const width = Math.max(0.7 * dpr, (0.35 + t * t) * maxWidth);
-    const line = forceChainLine(edge, dpr);
+    const width = Math.max(0.55 * strokeScale, (0.35 + t * t) * maxWidth);
+    const line = forceChainLine(edge, dpr, visualScale);
     octx.globalAlpha = opacity;
     octx.strokeStyle = forceChainColor(t, uiState.forceChainColorMap);
     octx.lineWidth = width;
@@ -1666,16 +1668,33 @@ function forceChainValue(edge: { force: number; normalForce?: number; tangential
   return edge.force;
 }
 
-function forceChainLine(edge: { ax: number; ay: number; bx: number; by: number; cx: number; cy: number; nx: number; ny: number }, dpr: number) {
+function forceChainVisibleForce(edge: { force: number; normalForce?: number; tangentialForce?: number }) {
+  const selected = forceChainValue(edge);
+  if (Number.isFinite(selected) && selected > 0) return selected;
+  return Number.isFinite(edge.force) && edge.force > 0 ? edge.force : 0;
+}
+
+function forceChainVisualScale() {
+  const coarsePointer = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const compactViewport = Math.min(innerWidth, innerHeight) <= 640;
+  return coarsePointer && compactViewport ? 0.62 : 1;
+}
+
+function forceChainLine(edge: { ax: number; ay: number; bx: number; by: number; cx: number; cy: number; nx: number; ny: number }, dpr: number, visualScale = 1) {
   let dx = edge.bx - edge.ax;
   let dy = edge.by - edge.ay;
   let length = Math.hypot(dx, dy);
-  const minLength = 22 * dpr;
-  if (length < minLength) {
+  const minLength = 20 * dpr * visualScale;
+  const maxLength = visualScale < 1 ? 84 * dpr * visualScale : Number.POSITIVE_INFINITY;
+  let targetLength = Math.max(minLength, Math.min(length, maxLength));
+  if (!Number.isFinite(targetLength) || targetLength <= 1e-6) targetLength = minLength;
+  if (length < minLength || !Number.isFinite(length) || length <= 1e-6) {
     dx = edge.nx;
     dy = edge.ny;
     length = Math.max(1e-6, Math.hypot(dx, dy));
-    const half = 0.5 * minLength;
+  }
+  if (targetLength !== length) {
+    const half = 0.5 * targetLength;
     return {
       ax: edge.cx - (dx / length) * half,
       ay: edge.cy - (dy / length) * half,
@@ -1821,7 +1840,7 @@ function forceChainHiddenParticleMask() {
   if (!uiState.forceChainsEnabled || sim.contactNetwork.length === 0) return forceChainParticleMask;
   for (const edge of sim.contactNetwork) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
-    const force = forceChainValue(edge);
+    const force = forceChainVisibleForce(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
     if (edge.ia >= 0 && edge.ia < sim.n) forceChainParticleMask[edge.ia] = 1;
     if (edge.ib >= 0 && edge.ib < sim.n) forceChainParticleMask[edge.ib] = 1;
