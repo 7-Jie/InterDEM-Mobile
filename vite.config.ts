@@ -5,7 +5,17 @@ import { resolve } from 'node:path'
 export default defineConfig({
   base: '/InterDEM-Mobile/',     //  required for GitHub Pages
   server: {
-    host: true                   // optional for LAN access
+    host: true,                  // optional for LAN access
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+    },
+  },
+  preview: {
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+    },
   },
   build: {
     target: 'es2020',            // optional; fine

@@ -27,13 +27,13 @@ grid.head[h] = i;
 }
 
 
-export function forEachNeighborPair(grid: Grid, x:Float32Array, y:Float32Array, cb:(i:number,j:number)=>void){
+export function forEachNeighborPair(grid: Grid, x:Float32Array, y:Float32Array, cb:(i:number,j:number)=>void, range = 1){
 const { cols, rows, head, next } = grid;
+const r = Math.max(1, Math.min(Math.max(cols, rows), Math.ceil(range)));
 for(let cy=0; cy<rows; cy++){
 for(let cx=0; cx<cols; cx++){
-// iterate 3x3 neighborhood blocks
-for(let oy=-1; oy<=1; oy++){
-for(let ox=-1; ox<=1; ox++){
+for(let oy=-r; oy<=r; oy++){
+for(let ox=-r; ox<=r; ox++){
 const nx = cx+ox, ny = cy+oy;
 if(nx<0||ny<0||nx>=cols||ny>=rows) continue;
 let a = head[cy*cols+cx];

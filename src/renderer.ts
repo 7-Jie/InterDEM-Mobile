@@ -1,4 +1,5 @@
-import { PARTICLE_SHAPE_POLYGON, PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, clampPolygonEdges, type ParticleShape } from './sim';
+import { PARTICLE_SHAPE_KAN, PARTICLE_SHAPE_POLYGON, PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, clampPolygonEdges, type ParticleShape } from './sim';
+import { KAN_G1_RADII_F32, KAN_G3_RADII_F32, KAN_G5_RADII_F32, kanPointLocal, kanShapeIdFromParameter } from './kan-shapes';
 import { VS, FS } from './shaders';
 
 interface RenderStyle {
@@ -65,6 +66,10 @@ export class Renderer {
     this.uFill = gl.getUniformLocation(this.prog, 'uFill');
     this.uStroke = gl.getUniformLocation(this.prog, 'uStroke');
     this.uScale = gl.getUniformLocation(this.prog, 'uScale');
+    gl.useProgram(this.prog);
+    gl.uniform1fv(gl.getUniformLocation(this.prog, 'uKanG1[0]'), KAN_G1_RADII_F32);
+    gl.uniform1fv(gl.getUniformLocation(this.prog, 'uKanG3[0]'), KAN_G3_RADII_F32);
+    gl.uniform1fv(gl.getUniformLocation(this.prog, 'uKanG5[0]'), KAN_G5_RADII_F32);
     const segs = 500;
     this.segs = segs;
     const vs: number[] = [0, 0];
@@ -116,6 +121,10 @@ export class Renderer {
     gl.vertexAttribPointer(5, 1, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(5, 1);
     gl.bindVertexArray(null);
+  }
+
+  get backendLabel() {
+    return this.gl ? 'GPU WebGL2 render' : 'Canvas2D render';
   }
 
   private mkProg(vsSrc: string, fsSrc: string) {
@@ -233,7 +242,11 @@ export class Renderer {
       rot[2 * write] = Math.cos(th[i]);
       rot[2 * write + 1] = Math.sin(th[i]);
       shapeF[write] = shape[i];
-      power[write] = shape[i] === PARTICLE_SHAPE_POLYGON ? clampPolygonEdges(superellipsePower[i] || 6) : clampSuperellipsePower(superellipsePower[i] || 4);
+      power[write] = shape[i] === PARTICLE_SHAPE_POLYGON
+        ? clampPolygonEdges(superellipsePower[i] || 6)
+        : shape[i] === PARTICLE_SHAPE_KAN
+          ? kanShapeIdFromParameter(superellipsePower[i])
+          : clampSuperellipsePower(superellipsePower[i] || 4);
       write++;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos);
@@ -299,28 +312,50 @@ export class Renderer {
     const stroke = style?.stroke ?? '#2e7d32';
     const strokeW = style?.strokeW ?? 1;
     const hidden = style?.hiddenParticles;
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = strokeW;
 
-    for (let i = 0; i < n; i++) {
-      if (hidden?.[i]) continue;
-      const radius = Math.sqrt(Math.max(1e-6, a[i] * b[i]));
-      const useSphere = shape[i] === PARTICLE_SHAPE_SPHERE;
-      const rx = useSphere ? radius : a[i];
-      const ry = useSphere ? radius : b[i];
-      ctx.save();
-      ctx.translate(x[i], y[i]);
-      ctx.rotate(th[i]);
-      ctx.beginPath();
-      if (shape[i] === PARTICLE_SHAPE_POLYGON) drawRegularPolygonPath(ctx, rx, ry, clampPolygonEdges(superellipsePower[i] || 6));
-      else if (shape[i] === PARTICLE_SHAPE_SUPERELLIPSE) drawSuperellipsePath(ctx, rx, ry, clampSuperellipsePower(superellipsePower[i] || 4));
-      else ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      if (filled) ctx.fill();
-      if (strokeW > 0) ctx.stroke();
-      ctx.restore();
+    if (strokeW > 0) {
+      ctx.fillStyle = stroke;
+      for (let i = 0; i < n; i++) {
+        if (hidden?.[i]) continue;
+        fillParticlePath(ctx, x[i], y[i], a[i], b[i], th[i], shape[i], superellipsePower[i], strokeW);
+      }
+    }
+
+    if (filled) {
+      ctx.fillStyle = fill;
+      for (let i = 0; i < n; i++) {
+        if (hidden?.[i]) continue;
+        fillParticlePath(ctx, x[i], y[i], a[i], b[i], th[i], shape[i], superellipsePower[i], 0);
+      }
     }
   }
+}
+
+function fillParticlePath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  a: number,
+  b: number,
+  th: number,
+  shape: number,
+  power: number,
+  inflate: number,
+) {
+  const radius = Math.sqrt(Math.max(1e-6, a * b));
+  const useSphere = shape === PARTICLE_SHAPE_SPHERE;
+  const rx = (useSphere ? radius : a) + inflate;
+  const ry = (useSphere ? radius : b) + inflate;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(th);
+  ctx.beginPath();
+  if (shape === PARTICLE_SHAPE_POLYGON) drawRegularPolygonPath(ctx, rx, ry, clampPolygonEdges(power || 6));
+  else if (shape === PARTICLE_SHAPE_KAN) drawKanPath(ctx, rx, ry, power || 1);
+  else if (shape === PARTICLE_SHAPE_SUPERELLIPSE) drawSuperellipsePath(ctx, rx, ry, clampSuperellipsePower(power || 4));
+  else ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawRegularPolygonPath(ctx: CanvasRenderingContext2D, a: number, b: number, sides: number) {
@@ -345,6 +380,17 @@ function drawSuperellipsePath(ctx: CanvasRenderingContext2D, a: number, b: numbe
     const py = b * Math.sign(st) * Math.pow(Math.abs(st), 2 / power);
     if (k === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawKanPath(ctx: CanvasRenderingContext2D, a: number, b: number, power: number) {
+  const segments = 160;
+  for (let k = 0; k <= segments; k++) {
+    const t = (2 * Math.PI * k) / segments;
+    const p = kanPointLocal(power, t, a, b);
+    if (k === 0) ctx.moveTo(p.lx, p.ly);
+    else ctx.lineTo(p.lx, p.ly);
   }
   ctx.closePath();
 }

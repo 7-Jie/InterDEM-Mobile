@@ -682,7 +682,7 @@
         </div>
         <div class="status-card">
           <strong>Irregular Shapes</strong>
-          <span>Ellipse, superellipse, and spheropolygon contacts; SDF infrastructure for future imported shapes.</span>
+          <span>Ellipse, superellipse, spheropolygon, and Symbolic radial sand-slice contacts.</span>
         </div>
         <div class="status-card">
           <strong>CFD-DEM</strong>
@@ -875,7 +875,7 @@
       <div class="grid">
         <article class="card">
           <h3>Status</h3>
-          <p>Shows particle count, wall count, contacts, worker count, compute mode, FPS, current tool, selected wall, and wall-motion status. The same section also contains particle shape, spawn, size, and remote-compute controls.</p>
+          <p>Shows particle count, wall count, contacts, worker count, compute mode, FPS, current tool, selected wall, and wall-motion status. The same section also contains CPU thread count, WebGPU simulation, particle shape, spawn, size, and remote-compute controls.</p>
           <p>The main panel is organized as <code>DEM</code>, <code>ENV</code>, <code>CFD</code>, and <code>Post</code> layers so setup, environment, fluid coupling, and analysis stay separate.</p>
         </article>
         <article class="card">
@@ -894,7 +894,7 @@
         </article>
         <article class="card">
           <h3>Environment</h3>
-          <p>Choose <code>Ellipse</code> or <code>Sphere</code>, set gravity magnitude, drag the gravity direction arrow, switch between <code>Manual</code> and <code>Device tilt</code>, and tune spawn count and particle size distribution.</p>
+          <p>Choose <code>Sphere</code>, <code>Ellipse</code>, <code>Superellipse</code>, <code>Polygon</code>, or the <code>Symbolic G1/G3/G5</code> sand-slice shapes, set gravity magnitude, drag the gravity direction arrow, switch between <code>Manual</code> and <code>Device tilt</code>, and tune spawn count and particle size distribution.</p>
         </article>
         <article class="card">
           <h3>Wall Motion</h3>
@@ -910,11 +910,40 @@
         </article>
         <article class="card">
           <h3>Rendering</h3>
-          <p>Switch filled mode, choose colors, and tune stroke width for clearer visualization of packed or flowing particles.</p>
+          <p>Switch filled mode, choose colors, and tune stroke width for clearer visualization of packed or flowing particles. When WebGL2 is available, particles are drawn with GPU instancing.</p>
         </article>
         <article class="card">
           <h3>Force Chains</h3>
           <p>Open <code>Post</code> and keep <code>Show contact network</code> enabled to draw DEM force chains directly on the simulation canvas. The app records the contact graph from the main-thread DEM step whenever this overlay is active.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="acceleration">
+      <div class="section-header">
+        <h2><span class="en-only">Local Acceleration</span><span class="zh-only">本地加速</span></h2>
+        <span class="section-note"><span class="en-only">CPU threads and optional WebGPU integration</span><span class="zh-only">CPU 多线程与可选 WebGPU 积分</span></span>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>CPU Threads</h3>
+          <p><code>CPU threads</code> in <code>DEM / Status</code> controls the local Web Worker pool. Worker physics uses the same DEM contact functions as the single-thread solver for sphere, ellipse, superellipse, wall, circle-wall, and boundary contacts.</p>
+        </article>
+        <article class="card">
+          <h3>Shared Memory</h3>
+          <p>When the browser is cross-origin isolated, worker snapshots use <code>SharedArrayBuffer</code> to reduce copy overhead. The local Vite server and preview build include the required isolation headers.</p>
+        </article>
+        <article class="card">
+          <h3>WebGPU Simulation</h3>
+          <p><code>WebGPU simulation</code> enables optional GPU compute. For frictionless sphere-only scenes, WebGPU computes particle-particle, wall, circle-wall, boundary forces, and integration directly on the GPU. Other scenes keep the exact CPU/worker contact solver and may still use WebGPU for integration after CPU contact forces are assembled.</p>
+        </article>
+        <article class="card">
+          <h3>GPU Fallback</h3>
+          <p>Ellipse, superellipse, polygon, Symbolic radial-slice, and frictional tangential-history contacts automatically fall back to the trusted CPU/worker contact path. This keeps accuracy for the richer contact models while the GPU solver is expanded.</p>
+        </article>
+        <article class="card">
+          <h3>Accuracy Guard</h3>
+          <p>When <code>Show contact network</code> or contacted-particle hiding is active, the app uses the main-thread DEM step so the post-processing overlay receives the exact contact graph. Disable the overlay for maximum worker/WebGPU throughput.</p>
         </article>
       </div>
     </section>
@@ -1020,13 +1049,14 @@
         <span class="section-note"><span class="en-only">Choose the right shape model for the task</span><span class="zh-only">根据问题选择合适的颗粒形状</span></span>
       </div>
       <div class="zh-summary zh-only">
-        <p><code>Sphere</code> 适合大颗粒数和快速测试；<code>Ellipse</code> 能体现颗粒取向与转动；<code>Superellipse</code> 可通过指数控制颗粒棱角程度；<code>Polygon</code> 使用可选边数的规则多边形颗粒。若出现振动，应降低时间步、增加子步或减小刚度。</p>
+        <p><code>Sphere</code> 适合大颗粒数和快速测试；<code>Ellipse</code> 能体现颗粒取向与转动；<code>Superellipse</code> 可通过指数控制颗粒棱角程度；<code>Polygon</code> 使用可选边数的规则多边形颗粒；<code>Symbolic G1/G3/G5</code> 使用 CT 砂颗粒符号/径向表的二维切片。若出现振动，应降低时间步、增加子步或减小刚度。</p>
       </div>
       <ul class="list">
         <li><code>Sphere</code> mode is faster and is helpful when you want simpler contacts or larger particle counts.</li>
         <li><code>Ellipse</code> mode captures orientation and rotation effects more clearly, which is useful for anisotropic packing and flow.</li>
         <li><code>Superellipse</code> mode uses the same oriented-particle controls with a power <code>p</code>: <code>p = 2</code> matches an ellipse, <code>p &gt; 2</code> becomes boxier, and <code>1 &lt; p &lt; 2</code> becomes more diamond-like.</li>
         <li><code>Polygon</code> mode adds a regular convex spheropolygon particle with 3-64 selectable edges. The contact manifold dilates the polygon core by a small sphero radius, so point-point, point-line, and line-line features are treated as sphere-sphere, sphere-line, and capsule-capsule contacts.</li>
+        <li><code>Symbolic G1/G3/G5</code> modes use equatorial 2D slices from the precomputed Level-2D radial tables generated from CT-derived natural sand-particle geometries. The DEM solver queries a smoothed convex contact envelope for support points and local normals, while mass and inertia use the same practical area approximation as the other 2D particles.</li>
         <li>For dense polygons with 20 or more edges, InterDEM switches to the circular contact path because the particle is visually and mechanically disk-like. This avoids over-averaging many tiny edge contacts.</li>
         <li>If a configuration becomes numerically harsh, try reducing stiffness, lowering time step, or increasing substeps.</li>
       </ul>

@@ -8,6 +8,7 @@ import {
   tangentialDamping,
   type ContactState,
 } from './contact-models';
+import { isKanParticleShape, kanNormalLocal, kanPointLocal, kanShapeParameter, kanSupportPointLocal } from './kan-shapes';
 
 interface SupportPoint {
   x: number;
@@ -95,16 +96,22 @@ const OPEN_ENDPOINT_POINT_STRENGTH = 0.22;
 const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
 const PENETRATION_BIAS_FRACTION = 0.12;
 const MAX_BIAS_SPEED_RADIUS_FRACTION = 0.35;
+const SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION = 0.22;
+const SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION = 0.35;
+const SYMBOLIC_AXIS_ACTIVE_OVERLAP_FRACTION = 0.35;
+const SYMBOLIC_AXIS_ACTIVE_ABSOLUTE_BAND = 0.02;
+const SYMBOLIC_AXIS_SAMPLE_OFFSETS = [-0.9, -0.6, -0.35, -0.18, 0.18, 0.35, 0.6, 0.9] as const;
 const MANIFOLD_ACTIVE_OVERLAP_FRACTION = 0.18;
 const MANIFOLD_ACTIVE_ABSOLUTE_BAND = 0.03;
 const MANIFOLD_MIN_NORMAL_COHERENCE = 0.25;
 
-export type ParticleShape = 'ellipse' | 'sphere' | 'superellipse' | 'polygon' | 'hexagon';
+export type ParticleShape = 'ellipse' | 'sphere' | 'superellipse' | 'polygon' | 'hexagon' | 'kan-g1' | 'kan-g3' | 'kan-g5';
 export type ContactModel = 'linear' | 'hertz-mindlin' | 'hertz-mindlin-jkr';
 export const PARTICLE_SHAPE_SPHERE = 0;
 export const PARTICLE_SHAPE_ELLIPSE = 1;
 export const PARTICLE_SHAPE_SUPERELLIPSE = 2;
 export const PARTICLE_SHAPE_POLYGON = 3;
+export const PARTICLE_SHAPE_KAN = 4;
 
 export interface Params {
   particleShape: ParticleShape;
@@ -267,7 +274,11 @@ export class DEMSim {
     this.a[i] = aa;
     this.b[i] = bb;
     this.shape[i] = particleShapeCode(shape);
-    this.superellipsePower[i] = shape === 'polygon' || shape === 'hexagon' ? clampPolygonEdges(superellipsePower) : clampSuperellipsePower(superellipsePower);
+    this.superellipsePower[i] = shape === 'polygon' || shape === 'hexagon'
+      ? clampPolygonEdges(superellipsePower)
+      : isKanParticleShape(shape)
+        ? kanShapeParameter(shape)
+        : clampSuperellipsePower(superellipsePower);
     this.th[i] = Math.random() * Math.PI * 2;
     this.syncParticleOrientationCache(i);
     this.w[i] = 0;
@@ -573,13 +584,14 @@ export class DEMSim {
       const nextBoundaryContacts = new Map<number, ContactState>();
 
       forEachNeighborPair(this.grid, x, y, (i, j) => {
-        const contact = this.solvePairContact(i, j);
+        const key = this.pairKey(i, j);
+        const prev = pairContacts.get(key);
+        const symbolicPair = this.isSymbolic(i) || this.isSymbolic(j);
+        const sharpSupportPair = symbolicPair || this.isMixedPolygonSupportPair(i, j);
+        const contact = sharpSupportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j);
         if (!contact) return;
 
         totalContacts++;
-
-        const key = this.pairKey(i, j);
-        const prev = pairContacts.get(key);
 
         const rix = contact.pix - x[i];
         const riy = contact.piy - y[i];
@@ -596,32 +608,38 @@ export class DEMSim {
         const vn = dvx * contact.nx + dvy * contact.ny;
         const vt = dvx * contact.tx + dvy * contact.ty;
 
+        const pairRestitution = symbolicPair ? Math.min(this.p.e, 0.12) : this.p.e;
+        const tangentialDampingScale = symbolicPair ? 2.5 : 1;
         const meff = (m[i] * m[j]) / Math.max(1e-6, m[i] + m[j]);
-        const contactStiffness = contactStiffnessFor(this.p, kn, kt, contact.overlap, this.particleRadius(i), this.particleRadius(j));
+        const overlapForForce = this.pairOverlapForForce(i, j, contact.overlap);
+        const contactStiffness = contactStiffnessFor(this.p, kn, kt, overlapForForce, this.particleRadius(i), this.particleRadius(j));
         const fnDamp = this.normalDampingForce(
           meff,
           contactStiffness.kn,
-          this.p.e,
+          pairRestitution,
           vn,
-          contact.overlap,
+          overlapForForce,
           stepDt,
           Math.min(this.particleRadius(i), this.particleRadius(j)),
         );
         const normalForce = normalContactForce(contactStiffness, fnDamp);
         const Fn = normalForce.fn;
+        const tangentialPrev = sharpSupportPair ? this.contactHistoryForNormal(prev, contact.nx, contact.ny, 0.92) : prev;
 
         const tangential = resolveTangentialContact(
-          prev,
+          tangentialPrev,
           0,
           contact.tx,
           contact.ty,
           vt,
           stepDt,
           contactStiffness.kt,
-          tangentialDamping(meff, contactStiffness.kt, this.p.e),
+          tangentialDamping(meff, contactStiffness.kt, pairRestitution) * tangentialDampingScale,
           mu * normalForce.frictionNormal,
         );
 
+        tangential.state.nx = contact.nx;
+        tangential.state.ny = contact.ny;
         nextPairContacts.set(key, tangential.state);
 
         const Fx = Fn * contact.nx + tangential.force * contact.tx;
@@ -659,7 +677,7 @@ export class DEMSim {
             kind: 'particle',
           },
         );
-      });
+      }, this.broadPhaseNeighborRange());
 
       for (let i = 0; i < n; i++) {
         const groupedWallContacts = new Map<number, { wallIndex: number; contacts: WallContact[] }>();
@@ -717,6 +735,8 @@ export class DEMSim {
           const wallKn = openEndpoint ? knw * strength : knw;
           const wallKt = openEndpoint ? ktw * strength * 0.1 : ktw;
           const wallMu = openEndpoint ? 0 : muw;
+          const wallRestitution = this.isSymbolic(i) ? Math.min(this.p.ew, 0.10) : this.p.ew;
+          const wallTangentialDampingScale = this.isSymbolic(i) ? 2.5 : 1;
           const endpointContactStiffness = contactStiffnessFor(
             this.p,
             wallKn,
@@ -725,11 +745,11 @@ export class DEMSim {
             this.particleRadius(i),
             Number.POSITIVE_INFINITY,
           );
-          const contactCt = tangentialDamping(m[i], endpointContactStiffness.kt, this.p.ew);
+          const contactCt = tangentialDamping(m[i], endpointContactStiffness.kt, wallRestitution) * wallTangentialDampingScale;
           const fnDamp = this.normalDampingForce(
             m[i],
             endpointContactStiffness.kn,
-            this.p.ew,
+            wallRestitution,
             vn,
             openEndpoint ? overlapForForce * Math.min(0.25, strength) : overlapForForce,
             stepDt,
@@ -737,9 +757,10 @@ export class DEMSim {
           );
           const normalForce = normalContactForce(endpointContactStiffness, fnDamp);
           const Fn = normalForce.fn;
+          const tangentialPrev = this.isSymbolic(i) ? this.contactHistoryForNormal(prev, contact.nx, contact.ny, 0.92) : prev;
 
           const tangential = resolveTangentialContact(
-            prev,
+            tangentialPrev,
             contact.feature,
             contact.tx,
             contact.ty,
@@ -827,11 +848,13 @@ export class DEMSim {
           const vn = vcx * orientedContact.nx + vcy * orientedContact.ny;
           const vt = vcx * orientedContact.tx + vcy * orientedContact.ty;
 
+          const boundaryRestitution = this.isSymbolic(i) ? Math.min(this.p.ew, 0.10) : this.p.ew;
+          const boundaryTangentialDampingScale = this.isSymbolic(i) ? 2.5 : 1;
           const contactStiffness = contactStiffnessFor(this.p, knw, ktw, orientedContact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
           const fnDamp = this.normalDampingForce(
             m[i],
             contactStiffness.kn,
-            this.p.ew,
+            boundaryRestitution,
             vn,
             orientedContact.overlap,
             stepDt,
@@ -839,16 +862,19 @@ export class DEMSim {
           );
           const normalForce = normalContactForce(contactStiffness, fnDamp);
           const Fn = normalForce.fn;
+          const tangentialPrev = this.isSymbolic(i)
+            ? this.contactHistoryForNormal(prev, orientedContact.nx, orientedContact.ny, 0.92)
+            : prev;
 
           const tangential = resolveTangentialContact(
-            prev,
+            tangentialPrev,
             orientedContact.feature,
             orientedContact.tx,
             orientedContact.ty,
             vt,
             stepDt,
             contactStiffness.kt,
-            tangentialDamping(m[i], contactStiffness.kt, this.p.ew),
+            tangentialDamping(m[i], contactStiffness.kt, boundaryRestitution) * boundaryTangentialDampingScale,
             muw * normalForce.frictionNormal,
           );
 
@@ -919,7 +945,12 @@ export class DEMSim {
           contactFx[i] * contactFx[i] + contactFy[i] * contactFy[i] > 1e-12
             ? 6
             : 0;
-        const wDamp = 1 / (1 + Math.max(0, this.p.damp + this.p.rollingDrag + polygonContactDamp) * stepDt);
+        const symbolicContactDamp =
+          this.shape[i] === PARTICLE_SHAPE_KAN &&
+          contactFx[i] * contactFx[i] + contactFy[i] * contactFy[i] > 1e-12
+            ? 6
+            : 0;
+        const wDamp = 1 / (1 + Math.max(0, this.p.damp + this.p.rollingDrag + polygonContactDamp + symbolicContactDamp) * stepDt);
         w[i] = (w[i] + alph * stepDt) * wDamp;
         th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
         if (this.p.useOrientationCache) this.syncParticleOrientationCache(i);
@@ -1064,12 +1095,29 @@ export class DEMSim {
     return Math.sqrt(Math.max(1e-6, this.a[i] * this.b[i]));
   }
 
+  private particleBroadRadius(i: number) {
+    const base = this.isSphere(i) ? this.particleRadius(i) : Math.max(this.a[i], this.b[i]);
+    return this.isSymbolic(i) ? base * 1.35 : base * 1.05;
+  }
+
+  private broadPhaseNeighborRange() {
+    let maxRadius = 1;
+    for (let i = 0; i < this.n; i++) maxRadius = Math.max(maxRadius, this.particleBroadRadius(i));
+    return Math.ceil((2 * maxRadius) / Math.max(1, this.p.cell));
+  }
+
   private solvePairContact(i: number, j: number): PairContact | null {
     if (this.isSphere(i) && this.isSphere(j)) {
       return this.solvePairContactSphere(i, j);
     }
     if ((this.isSphere(i) || this.isCircularPolygon(i)) && (this.isSphere(j) || this.isCircularPolygon(j))) {
       return this.solvePairContactSphere(i, j);
+    }
+    if (this.isSymbolic(i) || this.isSymbolic(j)) {
+      return this.solvePairContactSupportManifold(i, j);
+    }
+    if (this.isMixedPolygonSupportPair(i, j)) {
+      return this.solvePairContactSupportManifold(i, j);
     }
     if (this.shape[i] === PARTICLE_SHAPE_POLYGON && this.shape[j] === PARTICLE_SHAPE_POLYGON) {
       if (this.isCircularPolygon(i) || this.isCircularPolygon(j)) return this.solvePairContactEllipse(i, j);
@@ -1106,6 +1154,37 @@ export class DEMSim {
       piy: this.y[i] + ny * ri,
       pjx: this.x[j] - nx * rj,
       pjy: this.y[j] - ny * rj,
+    };
+  }
+
+  private solvePairContactSymbolicCenterline(i: number, j: number): PairContact | null {
+    let nx = this.x[j] - this.x[i];
+    let ny = this.y[j] - this.y[i];
+    let dist = Math.hypot(nx, ny);
+    if (dist <= 1e-12) {
+      nx = 1;
+      ny = 0;
+      dist = 1;
+    } else {
+      nx /= dist;
+      ny /= dist;
+    }
+
+    const pi = this.symbolicRadialPointWorld(i, nx, ny);
+    const pj = this.symbolicRadialPointWorld(j, -nx, -ny);
+    const overlap = (pi.x - pj.x) * nx + (pi.y - pj.y) * ny;
+    if (overlap <= 0) return null;
+
+    return {
+      nx,
+      ny,
+      tx: -ny,
+      ty: nx,
+      overlap,
+      pix: pi.x,
+      piy: pi.y,
+      pjx: pj.x,
+      pjy: pj.y,
     };
   }
 
@@ -1162,6 +1241,110 @@ export class DEMSim {
       pjx: pj.x,
       pjy: pj.y,
     };
+  }
+
+  private solvePairContactSupportManifold(i: number, j: number, prev?: ContactState): PairContact | null {
+    const seed = this.solvePairContactEllipse(i, j) ?? this.solvePairContactSymbolicCenterline(i, j);
+    if (!seed) return null;
+
+    const candidates: PairCandidate[] = [];
+    this.addSupportAxisCandidate(candidates, i, j, seed.nx, seed.ny);
+    const cx = this.x[j] - this.x[i];
+    const cy = this.y[j] - this.y[i];
+    const cl = Math.hypot(cx, cy);
+    if (cl > 1e-12) this.addSupportAxisCandidate(candidates, i, j, cx / cl, cy / cl);
+    if (prev?.nx !== undefined && prev?.ny !== undefined) this.addSupportAxisCandidate(candidates, i, j, prev.nx, prev.ny);
+
+    for (const offset of SYMBOLIC_AXIS_SAMPLE_OFFSETS) {
+      const c = Math.cos(offset);
+      const s = Math.sin(offset);
+      this.addSupportAxisCandidate(candidates, i, j, seed.nx * c - seed.ny * s, seed.nx * s + seed.ny * c);
+    }
+
+    const merged = this.mergeSupportAxisCandidates(candidates);
+    if (!merged) return seed;
+    return this.smoothSupportPairContact(i, j, merged, prev);
+  }
+
+  private addSupportAxisCandidate(candidates: PairCandidate[], i: number, j: number, nxRaw: number, nyRaw: number) {
+    let nx = nxRaw;
+    let ny = nyRaw;
+    const nl = Math.hypot(nx, ny);
+    if (nl <= 1e-12) return;
+    nx /= nl;
+    ny /= nl;
+    if ((this.x[j] - this.x[i]) * nx + (this.y[j] - this.y[i]) * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const pi = this.supportPointWorld(i, nx, ny);
+    const pj = this.supportPointWorld(j, -nx, -ny);
+    const overlap = -((pj.x - pi.x) * nx + (pj.y - pi.y) * ny);
+    if (overlap <= 0 || !Number.isFinite(overlap)) return;
+    candidates.push({ nx, ny, overlap, pix: pi.x, piy: pi.y, pjx: pj.x, pjy: pj.y });
+  }
+
+  private mergeSupportAxisCandidates(candidates: PairCandidate[]): PairContact | null {
+    if (candidates.length <= 0) return null;
+    let best = candidates[0];
+    for (const candidate of candidates) {
+      if (candidate.overlap < best.overlap) best = candidate;
+    }
+    const band = Math.max(SYMBOLIC_AXIS_ACTIVE_ABSOLUTE_BAND, best.overlap * SYMBOLIC_AXIS_ACTIVE_OVERLAP_FRACTION);
+    let sumW = 0;
+    let nx = 0;
+    let ny = 0;
+    let pix = 0;
+    let piy = 0;
+    let pjx = 0;
+    let pjy = 0;
+    for (const candidate of candidates) {
+      const delta = candidate.overlap - best.overlap;
+      if (delta < -1e-9 || delta > band) continue;
+      const w = Math.max(1e-6, band - delta + band * 0.1);
+      sumW += w;
+      nx += candidate.nx * w;
+      ny += candidate.ny * w;
+      pix += candidate.pix * w;
+      piy += candidate.piy * w;
+      pjx += candidate.pjx * w;
+      pjy += candidate.pjy * w;
+    }
+    const nl = Math.hypot(nx, ny);
+    if (sumW <= 1e-12 || nl <= 1e-12 || nl / sumW < MANIFOLD_MIN_NORMAL_COHERENCE) {
+      return { ...best, tx: -best.ny, ty: best.nx };
+    }
+    const nnx = nx / nl;
+    const nny = ny / nl;
+    return {
+      nx: nnx,
+      ny: nny,
+      tx: -nny,
+      ty: nnx,
+      overlap: best.overlap,
+      pix: pix / sumW,
+      piy: piy / sumW,
+      pjx: pjx / sumW,
+      pjy: pjy / sumW,
+    };
+  }
+
+  private smoothSupportPairContact(i: number, j: number, contact: PairContact, prev: ContactState | undefined) {
+    if (!prev || prev.nx === undefined || prev.ny === undefined) return contact;
+    const dot = contact.nx * prev.nx + contact.ny * prev.ny;
+    if (dot <= 0.45) return contact;
+    const blend = 0.35;
+    const nxRaw = contact.nx * (1 - blend) + prev.nx * blend;
+    const nyRaw = contact.ny * (1 - blend) + prev.ny * blend;
+    const len = Math.hypot(nxRaw, nyRaw);
+    if (len <= 1e-12) return contact;
+    const nx = nxRaw / len;
+    const ny = nyRaw / len;
+    const pi = this.supportPointWorld(i, nx, ny);
+    const pj = this.supportPointWorld(j, -nx, -ny);
+    const overlap = -((pj.x - pi.x) * nx + (pj.y - pi.y) * ny);
+    if (overlap <= 0) return contact;
+    return { nx, ny, tx: -ny, ty: nx, overlap, pix: pi.x, piy: pi.y, pjx: pj.x, pjy: pj.y };
   }
 
   private solvePairContactPolygons(i: number, j: number): PairContact | null {
@@ -2087,9 +2270,10 @@ export class DEMSim {
     dt: number,
     radius: number,
   ) {
+    const responseTime = Math.max(dt, Math.PI * Math.sqrt(Math.max(1e-6, mEff) / Math.max(1, stiffness)));
     const bias = Math.min(
-      Math.max(0, overlap) * PENETRATION_BIAS_FRACTION / Math.max(1e-9, dt),
-      Math.max(1, radius) * MAX_BIAS_SPEED_RADIUS_FRACTION / Math.max(1e-9, dt),
+      Math.max(0, overlap) * PENETRATION_BIAS_FRACTION / Math.max(1e-9, responseTime),
+      Math.max(1, radius) * MAX_BIAS_SPEED_RADIUS_FRACTION / Math.max(1e-9, responseTime),
     );
     const biasedNormalVelocity = normalVelocity - bias;
     return biasedNormalVelocity < 0 ? -dampingC(mEff, stiffness, restitution) * biasedNormalVelocity : 0;
@@ -2370,6 +2554,32 @@ export class DEMSim {
     return this.shape[i] === PARTICLE_SHAPE_POLYGON && this.polygonEdges(i) >= POLYGON_CIRCULAR_CONTACT_EDGES;
   }
 
+  private isSymbolic(i: number) {
+    return this.shape[i] === PARTICLE_SHAPE_KAN;
+  }
+
+  private isSharpSupportParticle(i: number) {
+    return this.isSymbolic(i) || (this.shape[i] === PARTICLE_SHAPE_POLYGON && !this.isCircularPolygon(i));
+  }
+
+  private isMixedPolygonSupportPair(i: number, j: number) {
+    if (this.shape[i] === PARTICLE_SHAPE_POLYGON && this.shape[j] === PARTICLE_SHAPE_POLYGON) return false;
+    return this.isSharpSupportParticle(i) || this.isSharpSupportParticle(j);
+  }
+
+  private pairOverlapForForce(i: number, j: number, overlap: number) {
+    if (!this.isSymbolic(i) && !this.isSymbolic(j)) return overlap;
+    const minRadius = Math.min(this.particleRadius(i), this.particleRadius(j));
+    const limit = Math.max(0.75, SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION * minRadius);
+    if (overlap <= limit) return overlap;
+    return limit + (overlap - limit) * SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION;
+  }
+
+  private contactHistoryForNormal(prev: ContactState | undefined, nx: number, ny: number, minDot: number) {
+    if (!prev || prev.nx === undefined || prev.ny === undefined) return prev;
+    return prev.nx * nx + prev.ny * ny >= minDot ? prev : undefined;
+  }
+
   private shapePower(i: number) {
     if (this.shape[i] !== PARTICLE_SHAPE_SUPERELLIPSE) return 2;
     return clampSuperellipsePower(this.superellipsePower[i]);
@@ -2380,6 +2590,7 @@ export class DEMSim {
   }
 
   private shapeParameter(shape: ParticleShape) {
+    if (isKanParticleShape(shape)) return kanShapeParameter(shape);
     return shape === 'polygon' || shape === 'hexagon' ? this.p.polygonEdges : this.p.superellipsePower;
   }
 
@@ -2409,6 +2620,16 @@ export class DEMSim {
 
     const dlx = c * dirx + s * diry;
     const dly = -s * dirx + c * diry;
+    if (this.shape[i] === PARTICLE_SHAPE_KAN) {
+      const { lx, ly } = kanSupportPointLocal(this.superellipsePower[i], dlx, dly, this.a[i], this.b[i]);
+      return {
+        x: this.x[i] + c * lx - s * ly,
+        y: this.y[i] + s * lx + c * ly,
+        lx,
+        ly,
+      };
+    }
+
     const p = this.shapePower(i);
     const ux = this.a[i] * dlx;
     const uy = this.b[i] * dly;
@@ -2433,11 +2654,35 @@ export class DEMSim {
     };
   }
 
+  private symbolicRadialPointWorld(i: number, dirx: number, diry: number): SupportPoint {
+    if (this.shape[i] !== PARTICLE_SHAPE_KAN) return this.supportPointWorld(i, dirx, diry);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
+    const dlx = c * dirx + s * diry;
+    const dly = -s * dirx + c * diry;
+    const angle = Math.atan2(this.a[i] * dly, this.b[i] * dlx);
+    const p = kanPointLocal(this.superellipsePower[i], angle, this.a[i], this.b[i]);
+    return {
+      x: this.x[i] + c * p.lx - s * p.ly,
+      y: this.y[i] + s * p.lx + c * p.ly,
+      lx: p.lx,
+      ly: p.ly,
+    };
+  }
+
   private surfaceNormalWorld(i: number, lx: number, ly: number) {
     if (this.shape[i] === PARTICLE_SHAPE_POLYGON) return this.polygonNormalWorld(i, lx, ly);
 
     const c = this.orientationCos(i);
     const s = this.orientationSin(i);
+    if (this.shape[i] === PARTICLE_SHAPE_KAN) {
+      const local = kanNormalLocal(this.superellipsePower[i], lx, ly, this.a[i], this.b[i]);
+      const nx = c * local.x - s * local.y;
+      const ny = s * local.x + c * local.y;
+      const nl = Math.hypot(nx, ny);
+      return { x: nx / Math.max(1e-12, nl), y: ny / Math.max(1e-12, nl) };
+    }
+
     const p = this.shapePower(i);
     const sx = lx / Math.max(1e-12, this.a[i]);
     const sy = ly / Math.max(1e-12, this.b[i]);
@@ -2574,6 +2819,7 @@ export function particleShapeCode(shape: ParticleShape) {
   if (shape === 'sphere') return PARTICLE_SHAPE_SPHERE;
   if (shape === 'superellipse') return PARTICLE_SHAPE_SUPERELLIPSE;
   if (shape === 'polygon' || shape === 'hexagon') return PARTICLE_SHAPE_POLYGON;
+  if (isKanParticleShape(shape)) return PARTICLE_SHAPE_KAN;
   return PARTICLE_SHAPE_ELLIPSE;
 }
 

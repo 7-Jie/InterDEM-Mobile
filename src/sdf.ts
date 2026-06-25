@@ -1,9 +1,12 @@
+import { kanNormalLocal, kanPointLocal } from './kan-shapes';
+
 const PARTICLE_SHAPE_SPHERE = 0;
 const PARTICLE_SHAPE_ELLIPSE = 1;
 const PARTICLE_SHAPE_SUPERELLIPSE = 2;
 const PARTICLE_SHAPE_POLYGON = 3;
+const PARTICLE_SHAPE_KAN = 4;
 
-export type ShapeModel = 'sphere' | 'ellipse' | 'superellipse' | 'polygon' | 'sampled-sdf';
+export type ShapeModel = 'sphere' | 'ellipse' | 'superellipse' | 'polygon' | 'kan-radial' | 'sampled-sdf';
 
 export interface LevelSetSample {
   distance: number;
@@ -31,6 +34,7 @@ export function shapeModelFromCode(shape: number): ShapeModel {
   if (shape === PARTICLE_SHAPE_SPHERE) return 'sphere';
   if (shape === PARTICLE_SHAPE_SUPERELLIPSE) return 'superellipse';
   if (shape === PARTICLE_SHAPE_POLYGON) return 'polygon';
+  if (shape === PARTICLE_SHAPE_KAN) return 'kan-radial';
   if (shape === PARTICLE_SHAPE_ELLIPSE) return 'ellipse';
   return 'sampled-sdf';
 }
@@ -43,6 +47,14 @@ export function sampleShapeSDFLocal(shape: ShapeSDFInput, lx: number, ly: number
     const d = Math.hypot(lx, ly);
     const inv = d > 1e-12 ? 1 / d : 1;
     return { distance: d - r, nx: lx * inv, ny: ly * inv };
+  }
+  if (shape.shape === PARTICLE_SHAPE_KAN) {
+    const angle = Math.atan2(ly / b, lx / a);
+    const boundary = kanPointLocal(shape.superellipsePower, angle, a, b);
+    const pointRadius = Math.hypot(lx, ly);
+    const boundaryRadius = Math.hypot(boundary.lx, boundary.ly);
+    const normal = kanNormalLocal(shape.superellipsePower, boundary.lx, boundary.ly, a, b);
+    return { distance: pointRadius - boundaryRadius, nx: normal.x, ny: normal.y };
   }
 
   const power = shape.shape === PARTICLE_SHAPE_SUPERELLIPSE ? clamp(shape.superellipsePower, 1.1, 8) : 2;
@@ -109,8 +121,14 @@ export function buildAnalyticNarrowBand(shape: ShapeSDFInput, samples = 96, band
     const t = (i / samples) * Math.PI * 2;
     const ct = Math.cos(t);
     const st = Math.sin(t);
-    const lx = a * Math.sign(ct) * Math.pow(Math.abs(ct), 2 / power);
-    const ly = b * Math.sign(st) * Math.pow(Math.abs(st), 2 / power);
+    const point = shape.shape === PARTICLE_SHAPE_KAN
+      ? kanPointLocal(shape.superellipsePower, t, a, b)
+      : {
+          lx: a * Math.sign(ct) * Math.pow(Math.abs(ct), 2 / power),
+          ly: b * Math.sign(st) * Math.pow(Math.abs(st), 2 / power),
+        };
+    const lx = point.lx;
+    const ly = point.ly;
     const normal = sampleShapeSDFLocal(shape, lx, ly);
     result.push({ x: lx - normal.nx * band, y: ly - normal.ny * band, distance: -band, nx: normal.nx, ny: normal.ny });
     result.push({ x: lx, y: ly, distance: 0, nx: normal.nx, ny: normal.ny });

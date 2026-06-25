@@ -7,11 +7,14 @@ type LayerId = 'dem' | 'env' | 'cfd' | 'post';
 export interface UIState {
   particleShape: ParticleShape;
   spawnParticleShape: ParticleShape;
+  symbolicParticleShape: ParticleShape;
   contactModel: ContactModel;
   particleDensity: number;
   superellipsePower: number;
   polygonEdges: number;
   useOrientationCache: boolean;
+  localCpuThreads: number;
+  useWebGpuSimulation: boolean;
   remoteComputeUrl: string;
   cfdEnabled: boolean;
   cfdVofEnabled: boolean;
@@ -291,6 +294,10 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   makeStat(statsGrid, 'Selected wall', 'selectedWall');
   makeStat(statsGrid, 'Wall motion', 'wallMotion');
 
+  makeSubheading(statsSection.body, 'Acceleration');
+  mkRange(statsSection.body, 'CPU threads', 1, maxUiThreads(), 1, 'localCpuThreads', formatInteger);
+  mkCheck(statsSection.body, 'WebGPU simulation', 'useWebGpuSimulation');
+
   const contactSection = makeSection('Contact Model');
   demLayer.body.appendChild(contactSection.wrap);
   mkSelect(contactSection.body, 'Model', 'contactModel', [
@@ -338,6 +345,11 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     { label: 'Ellipse', value: 'ellipse' },
     { label: 'Superellipse', value: 'superellipse' },
     { label: 'Polygon', value: 'polygon' },
+  ]);
+  mkSelect(generatorSection.body, 'Symbolic', 'symbolicParticleShape', [
+    { label: 'Symbolic G1', value: 'kan-g1' },
+    { label: 'Symbolic G3', value: 'kan-g3' },
+    { label: 'Symbolic G5', value: 'kan-g5' },
   ]);
   mkRange(generatorSection.body, 'Superellipse power', 1.1, 8, 0.1, 'superellipsePower', formatFixed1, false);
   mkRangeWithNumber(generatorSection.body, 'Polygon edges', 3, 64, 1, 'polygonEdges', formatInteger);
@@ -1210,11 +1222,23 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       el.value = option.value;
       input.appendChild(el);
     }
+    const symbolicDisplayOption = document.createElement('option');
+    symbolicDisplayOption.textContent = 'Symbolic';
+    symbolicDisplayOption.value = '__symbolic__';
+    symbolicDisplayOption.disabled = true;
     wrap.appendChild(input);
 
     const sync = () => {
-      input.value = state[key];
-      value.textContent = options.find((option) => option.value === state[key])?.label ?? String(state[key]);
+      const stateValue = String(state[key]);
+      const option = options.find((item) => item.value === state[key]);
+      if (!option && (key === 'particleShape' || key === 'spawnParticleShape') && stateValue.startsWith('kan-')) {
+        if (!symbolicDisplayOption.parentElement) input.appendChild(symbolicDisplayOption);
+        input.value = symbolicDisplayOption.value;
+        value.textContent = 'Symbolic';
+        return;
+      }
+      input.value = stateValue;
+      value.textContent = option?.label ?? stateValue;
     };
 
     input.addEventListener('input', () => {
@@ -1664,6 +1688,7 @@ type NumericKey =
   | 'cell'
   | 'maxSpeed'
   | 'wallRadius'
+  | 'localCpuThreads'
   | 'particleDensity'
   | 'superellipsePower'
   | 'polygonEdges'
@@ -1715,6 +1740,7 @@ type VectorKey = 'wallMotionDirX' | 'wallMotionDirY' | 'gravityDirX' | 'gravityD
 type SelectKey =
   | 'particleShape'
   | 'spawnParticleShape'
+  | 'symbolicParticleShape'
   | 'contactModel'
   | 'cfdView'
   | 'cfdSolverMode'
@@ -1741,6 +1767,7 @@ type BooleanKey =
   | 'forceChainsEnabled'
   | 'forceChainWallContacts'
   | 'forceChainHideParticles'
+  | 'useWebGpuSimulation'
   | 'useOrientationCache';
 type ColorKey = 'fill' | 'stroke' | 'forceChainCustomColor';
 type TextKey = 'remoteComputeUrl';
@@ -1834,4 +1861,9 @@ function clampNumber(value: number, min: number, max: number, step: number) {
 function roundToStep(value: number, step: number) {
   if (step <= 0) return value;
   return Math.round(value / step) * step;
+}
+
+function maxUiThreads() {
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 8 : 8;
+  return Math.max(2, Math.min(128, cores));
 }

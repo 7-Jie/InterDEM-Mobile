@@ -1,10 +1,16 @@
 import { Renderer } from './renderer';
 import { CFDVOFSim, dragCoefficient, type CFDDragLaw, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
 import { ResolvedLBM2DSim } from './resolved-cfd';
-import { DEMSim, Params, type ContactNetworkEdge } from './sim';
+import {
+  DEMSim,
+  Params,
+  type ContactNetworkEdge,
+} from './sim';
 import { RemoteSimController } from './remote-sim';
 import { mountUI, type PostVariable, type PythonPreset, type UIDeviceGravityStatus, type UIState } from './ui';
 import { VALIDATION_CASES, summarizeValidation, type ValidationCaseId } from './validation';
+import { ParallelSimController } from './parallel-sim';
+import { isKanParticleShape, kanShapeParameter } from './kan-shapes';
 
 type Tool = 'gen' | 'drag-particle' | 'drag-wall' | 'pen-line' | 'pen-rect' | 'pen-circle' | 'pen-tri' | 'del-wall' | 'del-particle';
 type WallMotionMode = 'idle' | 'running' | 'paused';
@@ -161,6 +167,8 @@ interface HopperPresetOptions {
 
 interface SimRunner {
   activeWorkerCount: number;
+  accelerationLabel?: string;
+  dispose?(): void;
   step(): Promise<void>;
 }
 
@@ -224,11 +232,14 @@ const sim = new DEMSim(
 const uiState: UIState = {
   particleShape: params.particleShape,
   spawnParticleShape: 'ellipse',
+  symbolicParticleShape: 'kan-g1',
   contactModel: params.contactModel,
   particleDensity: params.particleDensity,
   superellipsePower: params.superellipsePower,
   polygonEdges: params.polygonEdges,
   useOrientationCache: params.useOrientationCache,
+  localCpuThreads: recommendedWorkerCount(),
+  useWebGpuSimulation: false,
   remoteComputeUrl: '',
   cfdEnabled: false,
   cfdVofEnabled: true,
@@ -328,6 +339,7 @@ const uiState: UIState = {
   pythonScript: "set_shape('ellipse')\nspawn(25)\nplot('particle-speed')",
   pythonPreset: 'custom',
 };
+let lastSymbolicParticleShape = uiState.symbolicParticleShape;
 
 const ui = mountUI(uiRoot, uiState, handleUIChange, {
   onWallMotionToggle: toggleSelectedWallMotion,
@@ -359,7 +371,9 @@ const renderer = new Renderer(canvas);
 const forceChainParticleMask = new Uint8Array(sim.maxN);
 const cfd = new CFDVOFSim();
 const resolvedCfd = new ResolvedLBM2DSim();
-const localSimRunner: SimRunner = createSimRunner();
+let localRunnerCpuThreads = 0;
+let localRunnerUseWebGPU = false;
+let localSimRunner: SimRunner = createSimRunner();
 const remoteSimRunner = new RemoteSimController(sim);
 
 const pointer = { active: false, x: 0, y: 0 };
@@ -505,6 +519,10 @@ for (const button of Array.from(document.querySelectorAll('[data-gen-shape]')) a
     const shape = button.dataset.genShape as UIState['particleShape'];
     uiState.particleShape = shape;
     uiState.spawnParticleShape = shape;
+    if (isKanParticleShape(shape)) {
+      uiState.symbolicParticleShape = shape;
+      lastSymbolicParticleShape = shape;
+    }
     setTool('gen');
     applyUIToParams();
     ui.sync();
@@ -714,6 +732,20 @@ function applyUIToParams() {
 }
 
 function handleUIChange() {
+  if (uiState.symbolicParticleShape !== lastSymbolicParticleShape) {
+    uiState.particleShape = uiState.symbolicParticleShape;
+    uiState.spawnParticleShape = uiState.symbolicParticleShape;
+    lastSymbolicParticleShape = uiState.symbolicParticleShape;
+  } else if (isKanParticleShape(uiState.particleShape)) {
+    uiState.symbolicParticleShape = uiState.particleShape;
+    lastSymbolicParticleShape = uiState.particleShape;
+  }
+  const requestedThreads = clampWorkerCount(uiState.localCpuThreads);
+  if (requestedThreads !== uiState.localCpuThreads) uiState.localCpuThreads = requestedThreads;
+  if (requestedThreads !== localRunnerCpuThreads || uiState.useWebGpuSimulation !== localRunnerUseWebGPU) {
+    localSimRunner.dispose?.();
+    localSimRunner = createSimRunner();
+  }
   if (uiState.gravityControlMode === 'manual') {
     deviceGravity.stop();
   } else {
@@ -725,12 +757,63 @@ function handleUIChange() {
 }
 
 function createSimRunner(): SimRunner {
-  return {
-    activeWorkerCount: 0,
-    async step() {
-      sim.step();
-    },
-  };
+  try {
+    localRunnerCpuThreads = clampWorkerCount(uiState.localCpuThreads);
+    localRunnerUseWebGPU = uiState.useWebGpuSimulation;
+    const parallel = new ParallelSimController(sim, {
+      workerCount: localRunnerCpuThreads,
+      useWebGPU: localRunnerUseWebGPU,
+    });
+    return {
+      get activeWorkerCount() {
+        return shouldUseMainThreadContactNetwork() ? 0 : parallel.activeWorkerCount;
+      },
+      get accelerationLabel() {
+        return shouldUseMainThreadContactNetwork() ? 'CPU contact network' : parallel.accelerationLabel;
+      },
+      dispose() {
+        parallel.dispose();
+      },
+      async step() {
+        if (shouldUseMainThreadContactNetwork()) {
+          sim.step();
+          return;
+        }
+        await parallel.step();
+      },
+    };
+  } catch (error) {
+    console.warn('[ParallelSim] Falling back to single-thread mode:', error);
+    return {
+      activeWorkerCount: 0,
+      accelerationLabel: 'Single CPU',
+      async step() {
+        sim.step();
+      },
+    };
+  }
+}
+
+function shouldUseMainThreadContactNetwork() {
+  return uiState.forceChainsEnabled || uiState.forceChainHideParticles;
+}
+
+function recommendedWorkerCount(): number {
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 1 : 1;
+  return clampWorkerCount(Math.max(1, cores - 1));
+}
+
+function clampWorkerCount(value: number): number {
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 1 : 1;
+  const maxThreads = Math.max(1, Math.min(128, cores));
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(1, Math.min(maxThreads, Math.round(value)));
+}
+
+function webGpuStatusLabel() {
+  if (!uiState.useWebGpuSimulation) return 'WebGPU off';
+  if (typeof navigator === 'undefined' || !(navigator as any).gpu) return 'WebGPU unavailable';
+  return 'WebGPU requested';
 }
 
 function createDeviceGravityController() {
@@ -1002,11 +1085,12 @@ function clamp(value: number, min: number, max: number) {
 }
 
 function workerCountLabel() {
-  return localSimRunner.activeWorkerCount > 0 ? String(localSimRunner.activeWorkerCount) : 'Single';
+  return localSimRunner.accelerationLabel ?? (localSimRunner.activeWorkerCount > 0 ? String(localSimRunner.activeWorkerCount) : 'Single CPU');
 }
 
 function computeLabel() {
-  return remoteSimRunner.status.label;
+  const local = `${workerCountLabel()} + ${renderer.backendLabel} + ${webGpuStatusLabel()}`;
+  return remoteSimRunner.status.enabled ? `${remoteSimRunner.status.label} / ${local}` : local;
 }
 
 function workerDisplayLabel() {
@@ -1015,7 +1099,7 @@ function workerDisplayLabel() {
     const n = remoteStatus.remoteWorkerCount ?? 'unknown';
     return `Remote CPUs: ${n}`;
   }
-  return workerCountLabel();
+  return localSimRunner.activeWorkerCount > 0 ? String(localSimRunner.activeWorkerCount) : 'Single';
 }
 
 function seedParticles(count: number) {
@@ -1100,7 +1184,7 @@ function particleSeedSpacing(shape: UIState['particleShape'], radius: number) {
 }
 
 function relaxedSpawnPosition(px: number, py: number, radius: number, shape: UIState['particleShape']) {
-  const clearanceScale = shape === 'polygon' || shape === 'hexagon' ? 1.08 : 1.02;
+  const clearanceScale = shape === 'polygon' || shape === 'hexagon' || isKanParticleShape(shape) ? 1.08 : 1.02;
   const fits = (x: number, y: number) => {
     if (x < radius || x > canvas.width - radius || y < radius || y > canvas.height - radius) return false;
     for (let i = 0; i < sim.n; i++) {
@@ -1136,11 +1220,11 @@ function addParticle(px: number, py: number, shape = uiState.particleShape) {
   const before = sim.n;
   const base = uiState.radius;
   const jitter = uiState.radiusJitter;
-  if (shape === 'sphere' || shape === 'polygon' || shape === 'hexagon') {
+  if (shape === 'sphere' || shape === 'polygon' || shape === 'hexagon' || isKanParticleShape(shape)) {
     const scale = 1 + (Math.random() * 2 - 1) * jitter;
     const radius = Math.max(3, base * scale);
     const polygonEdges = shape === 'hexagon' ? 6 : uiState.polygonEdges;
-    const shapeParam = shape === 'sphere' ? uiState.superellipsePower : polygonEdges;
+    const shapeParam = isKanParticleShape(shape) ? kanShapeParameter(shape) : shape === 'sphere' ? uiState.superellipsePower : polygonEdges;
     const p = relaxedSpawnPosition(px, py, radius, shape);
     sim.add(p.x, p.y, radius, radius, shape === 'hexagon' ? 'polygon' : shape, shapeParam);
     return sim.n > before ? sim.n - 1 : -1;
@@ -2023,7 +2107,7 @@ function runPythonControlScript(script: string) {
       applyUIToParams();
       continue;
     }
-    match = line.match(/^set_shape\(['"]?(sphere|ellipse|superellipse|polygon|hexagon)['"]?\)$/);
+    match = line.match(/^set_shape\(['"]?(sphere|ellipse|superellipse|polygon|hexagon|kan-g1|kan-g3|kan-g5)['"]?\)$/);
     if (match) {
       uiState.particleShape = match[1] === 'hexagon' ? 'polygon' : (match[1] as UIState['particleShape']);
       if (match[1] === 'hexagon') uiState.polygonEdges = 6;
@@ -3512,7 +3596,13 @@ function syncToolSummaries() {
         ? 'Gen Ellipse'
         : uiState.particleShape === 'polygon'
           ? `Gen ${Math.round(clamp(uiState.polygonEdges, 3, 64))}-gon`
-          : 'Gen Superellipse';
+          : uiState.particleShape === 'kan-g1'
+            ? 'Gen Symbolic G1'
+            : uiState.particleShape === 'kan-g3'
+              ? 'Gen Symbolic G3'
+              : uiState.particleShape === 'kan-g5'
+                ? 'Gen Symbolic G5'
+                : 'Gen Superellipse';
   dragSummaryBtn.classList.toggle('active', currentTool === 'drag-particle' || currentTool === 'drag-wall');
   drawSummaryBtn.classList.toggle(
     'active',

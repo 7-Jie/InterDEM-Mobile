@@ -1,9 +1,16 @@
-import { DEMSim, PARTICLE_SHAPE_POLYGON } from './sim';
+import { DEMSim, PARTICLE_SHAPE_KAN, PARTICLE_SHAPE_POLYGON } from './sim';
 import { estimateContactDiagnostics } from './contact-models';
+import { WebGPUSimIntegrator } from './webgpu-sim';
+import { WebGPUSphereForceSolver } from './webgpu-sphere-forces';
 
 const DEFAULT_WORKER_CAP = 12;
 const ABSOLUTE_WORKER_CAP = 128;
 const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
+
+export interface ParallelSimOptions {
+  workerCount?: number;
+  useWebGPU?: boolean;
+}
 
 interface WorkerResult {
   type: 'result';
@@ -19,22 +26,37 @@ export class ParallelSimController {
   private requestId = 0;
   private inFlight: Promise<void> | null = null;
   private workerFailureReason: string | null = null;
+  private sharedSnapshot: SharedSnapshotBuffers | null = null;
+  private gpuIntegrator: WebGPUSimIntegrator | null = null;
+  private gpuSphereForceSolver: WebGPUSphereForceSolver | null = null;
+  private lastStepBackend = 'CPU';
+  readonly usesSharedMemory: boolean;
 
-  constructor(public readonly sim: DEMSim) {
+  constructor(public readonly sim: DEMSim, private readonly options: ParallelSimOptions = {}) {
     const concurrency = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 1 : 1;
-    const requestedWorkers = this.readRequestedWorkerCount();
+    const requestedWorkers = options.workerCount ?? this.readRequestedWorkerCount();
     const workerCap = Math.min(
       ABSOLUTE_WORKER_CAP,
       requestedWorkers ?? DEFAULT_WORKER_CAP,
       Math.max(1, concurrency - 1),
     );
     const workerCount = Math.max(1, workerCap);
+    this.usesSharedMemory = canUseSharedMemory();
+    if (this.usesSharedMemory) {
+      this.sharedSnapshot = new SharedSnapshotBuffers(this.sim.maxN, this.sim.wx0.length, this.sim.circleX.length);
+    }
+    if (options.useWebGPU) {
+      this.gpuIntegrator = new WebGPUSimIntegrator();
+      this.gpuSphereForceSolver = new WebGPUSphereForceSolver();
+    }
     if (typeof Worker === 'undefined' || workerCount <= 1) return;
     try {
       for (let i = 0; i < workerCount; i++) {
         this.workers.push(new Worker(new URL('./physics-worker.ts', import.meta.url), { type: 'module' }));
       }
-      console.info(`[ParallelSim] Using ${workerCount} workers (hardwareConcurrency=${concurrency})`);
+      console.info(
+        `[ParallelSim] Using ${workerCount} workers (hardwareConcurrency=${concurrency}, sharedMemory=${this.usesSharedMemory}, webGPU=${!!this.gpuIntegrator})`,
+      );
     } catch (error) {
       this.disableWorkers(error instanceof Error ? error.message : 'worker startup failed');
     }
@@ -42,6 +64,14 @@ export class ParallelSimController {
 
   get activeWorkerCount() {
     return this.workers.length;
+  }
+
+  get accelerationLabel() {
+    if (this.lastStepBackend.startsWith('WebGPU sphere force')) return this.lastStepBackend;
+    if (this.workers.length <= 0) return 'Single CPU';
+    const memory = this.usesSharedMemory ? ', shared memory' : '';
+    const gpu = this.gpuIntegrator ? `, ${this.lastStepBackend}` : '';
+    return `${this.workers.length} CPU threads${memory}${gpu}`;
   }
 
   async step() {
@@ -57,6 +87,8 @@ export class ParallelSimController {
   dispose() {
     for (const worker of this.workers) worker.terminate();
     this.workers = [];
+    this.gpuIntegrator?.dispose?.();
+    this.gpuSphereForceSolver?.dispose();
   }
 
   private readRequestedWorkerCount() {
@@ -69,17 +101,23 @@ export class ParallelSimController {
   }
 
   private async runStep() {
-    if (this.workers.length === 0) {
-      this.sim.step();
-      return;
-    }
-
     if (this.sim.n === 0) {
       this.sim.contactCount = 0;
       return;
     }
 
+    if (this.gpuSphereForceSolver?.canSolve(this.sim)) {
+      const usedGpu = await this.runGpuSphereForceStep();
+      if (usedGpu) return;
+    }
+
+    if (this.workers.length === 0) {
+      this.sim.step();
+      return;
+    }
+
     if (this.hasPolygonParticles()) {
+      this.lastStepBackend = 'CPU polygon contacts';
       this.sim.step();
       return;
     }
@@ -122,16 +160,39 @@ export class ParallelSimController {
         this.sim.contactFy[i] = fy[i];
       }
 
-      this.integrate(stepParticleCount, fx, fy, torque, stepDt);
+      await this.integrate(stepParticleCount, fx, fy, torque, stepDt);
     }
 
     this.sim.contactCount = totalContacts;
+  }
+
+  private async runGpuSphereForceStep() {
+    if (!this.gpuSphereForceSolver) return false;
+    const substeps = this.effectiveSubsteps();
+    const stepDt = this.sim.p.dt / substeps;
+    let totalContacts = 0;
+    for (let s = 0; s < substeps; s++) {
+      const result = await this.gpuSphereForceSolver.step(this.sim, stepDt, this.sim.n);
+      if (!result.usedGpu) {
+        if (s === 0) return false;
+        this.lastStepBackend = 'WebGPU sphere force partial';
+        this.sim.contactCount = totalContacts;
+        this.sim.contactNetwork = [];
+        return true;
+      }
+      totalContacts += result.contactCount;
+    }
+    this.sim.contactCount = totalContacts;
+    this.sim.contactNetwork = [];
+    this.lastStepBackend = this.gpuSphereForceSolver.statusLabel;
+    return true;
   }
 
   private makeSnapshot(substeps = Math.max(1, Math.round(this.sim.p.substeps))) {
     const n = this.sim.n;
     const nWalls = this.sim.nWalls;
     const nCircleWalls = this.sim.nCircleWalls;
+    if (this.sharedSnapshot) return this.sharedSnapshot.capture(this.sim, n, nWalls, nCircleWalls, substeps);
     return {
       n,
       maxN: this.sim.maxN,
@@ -235,7 +296,20 @@ export class ParallelSimController {
     console.warn(`[ParallelSim] Falling back to single-thread mode: ${reason}`);
   }
 
-  private integrate(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number) {
+  private async integrate(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number) {
+    if (this.gpuIntegrator) {
+      const usedGpu = await this.gpuIntegrator.integrate(this.sim, fx, fy, torque, stepDt, stepParticleCount);
+      if (usedGpu) {
+        this.lastStepBackend = this.gpuIntegrator.statusLabel;
+        return;
+      }
+      this.lastStepBackend = 'CPU integration';
+    }
+    this.integrateCPU(stepParticleCount, fx, fy, torque, stepDt);
+  }
+
+  private integrateCPU(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number) {
+    this.lastStepBackend = 'CPU integration';
     const { x, y, vx, vy, ax, ay, w, th, m, I, a, b, shape } = this.sim;
     const damp = Math.max(0, this.sim.p.damp);
     const maxSpeed = Math.max(1, this.sim.p.maxSpeed);
@@ -271,7 +345,12 @@ export class ParallelSimController {
         this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
           ? 6
           : 0;
-      const wDamp = 1 / (1 + (wDampBase + polygonContactDamp) * stepDt);
+      const symbolicContactDamp =
+        shape[i] === PARTICLE_SHAPE_KAN &&
+        this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
+          ? 6
+          : 0;
+      const wDamp = 1 / (1 + (wDampBase + polygonContactDamp + symbolicContactDamp) * stepDt);
       w[i] = (w[i] + alph * stepDt) * wDamp;
       th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
 
@@ -284,4 +363,145 @@ export class ParallelSimController {
       }
     }
   }
+}
+
+function canUseSharedMemory() {
+  return (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    typeof crossOriginIsolated !== 'undefined' &&
+    crossOriginIsolated === true
+  );
+}
+
+class SharedSnapshotBuffers {
+  readonly x: Float32Array;
+  readonly y: Float32Array;
+  readonly vx: Float32Array;
+  readonly vy: Float32Array;
+  readonly a: Float32Array;
+  readonly b: Float32Array;
+  readonly shape: Uint8Array;
+  readonly superellipsePower: Float32Array;
+  readonly th: Float32Array;
+  readonly w: Float32Array;
+  readonly m: Float32Array;
+  readonly wx0: Float32Array;
+  readonly wy0: Float32Array;
+  readonly wx1: Float32Array;
+  readonly wy1: Float32Array;
+  readonly wallGroup: Int32Array;
+  readonly wallGhost: Uint8Array;
+  readonly wallEndpointMask: Uint8Array;
+  readonly wallEndpointScaleStart: Float32Array;
+  readonly wallEndpointScaleEnd: Float32Array;
+  readonly circleX: Float32Array;
+  readonly circleY: Float32Array;
+  readonly circleR: Float32Array;
+  readonly circleGroup: Int32Array;
+  readonly circleGhost: Uint8Array;
+
+  constructor(maxN: number, maxWalls: number, maxCircleWalls: number) {
+    this.x = sharedFloat32(maxN);
+    this.y = sharedFloat32(maxN);
+    this.vx = sharedFloat32(maxN);
+    this.vy = sharedFloat32(maxN);
+    this.a = sharedFloat32(maxN);
+    this.b = sharedFloat32(maxN);
+    this.shape = sharedUint8(maxN);
+    this.superellipsePower = sharedFloat32(maxN);
+    this.th = sharedFloat32(maxN);
+    this.w = sharedFloat32(maxN);
+    this.m = sharedFloat32(maxN);
+    this.wx0 = sharedFloat32(maxWalls);
+    this.wy0 = sharedFloat32(maxWalls);
+    this.wx1 = sharedFloat32(maxWalls);
+    this.wy1 = sharedFloat32(maxWalls);
+    this.wallGroup = sharedInt32(maxWalls);
+    this.wallGhost = sharedUint8(maxWalls);
+    this.wallEndpointMask = sharedUint8(maxWalls);
+    this.wallEndpointScaleStart = sharedFloat32(maxWalls);
+    this.wallEndpointScaleEnd = sharedFloat32(maxWalls);
+    this.circleX = sharedFloat32(maxCircleWalls);
+    this.circleY = sharedFloat32(maxCircleWalls);
+    this.circleR = sharedFloat32(maxCircleWalls);
+    this.circleGroup = sharedInt32(maxCircleWalls);
+    this.circleGhost = sharedUint8(maxCircleWalls);
+  }
+
+  capture(sim: DEMSim, n: number, nWalls: number, nCircleWalls: number, substeps: number) {
+    this.x.set(sim.x.subarray(0, n));
+    this.y.set(sim.y.subarray(0, n));
+    this.vx.set(sim.vx.subarray(0, n));
+    this.vy.set(sim.vy.subarray(0, n));
+    this.a.set(sim.a.subarray(0, n));
+    this.b.set(sim.b.subarray(0, n));
+    this.shape.set(sim.shape.subarray(0, n));
+    this.superellipsePower.set(sim.superellipsePower.subarray(0, n));
+    this.th.set(sim.th.subarray(0, n));
+    this.w.set(sim.w.subarray(0, n));
+    this.m.set(sim.m.subarray(0, n));
+    this.wx0.set(sim.wx0.subarray(0, nWalls));
+    this.wy0.set(sim.wy0.subarray(0, nWalls));
+    this.wx1.set(sim.wx1.subarray(0, nWalls));
+    this.wy1.set(sim.wy1.subarray(0, nWalls));
+    this.wallGroup.set(sim.wallGroup.subarray(0, nWalls));
+    this.wallGhost.set(sim.wallGhost.subarray(0, nWalls));
+    this.wallEndpointMask.set(sim.wallEndpointMask.subarray(0, nWalls));
+    this.wallEndpointScaleStart.set(sim.wallEndpointScaleStart.subarray(0, nWalls));
+    this.wallEndpointScaleEnd.set(sim.wallEndpointScaleEnd.subarray(0, nWalls));
+    this.circleX.set(sim.circleX.subarray(0, nCircleWalls));
+    this.circleY.set(sim.circleY.subarray(0, nCircleWalls));
+    this.circleR.set(sim.circleR.subarray(0, nCircleWalls));
+    this.circleGroup.set(sim.circleGroup.subarray(0, nCircleWalls));
+    this.circleGhost.set(sim.circleGhost.subarray(0, nCircleWalls));
+
+    return {
+      n,
+      maxN: sim.maxN,
+      width: sim.width,
+      height: sim.height,
+      nWalls,
+      nCircleWalls,
+      params: { ...sim.p, substeps },
+      wallRevision: sim.wallRevision,
+      stateRevision: sim.stateRevision,
+      x: this.x.subarray(0, n),
+      y: this.y.subarray(0, n),
+      vx: this.vx.subarray(0, n),
+      vy: this.vy.subarray(0, n),
+      a: this.a.subarray(0, n),
+      b: this.b.subarray(0, n),
+      shape: this.shape.subarray(0, n),
+      superellipsePower: this.superellipsePower.subarray(0, n),
+      th: this.th.subarray(0, n),
+      w: this.w.subarray(0, n),
+      m: this.m.subarray(0, n),
+      wx0: this.wx0.subarray(0, nWalls),
+      wy0: this.wy0.subarray(0, nWalls),
+      wx1: this.wx1.subarray(0, nWalls),
+      wy1: this.wy1.subarray(0, nWalls),
+      wallGroup: this.wallGroup.subarray(0, nWalls),
+      wallGhost: this.wallGhost.subarray(0, nWalls),
+      wallEndpointMask: this.wallEndpointMask.subarray(0, nWalls),
+      wallEndpointScaleStart: this.wallEndpointScaleStart.subarray(0, nWalls),
+      wallEndpointScaleEnd: this.wallEndpointScaleEnd.subarray(0, nWalls),
+      circleX: this.circleX.subarray(0, nCircleWalls),
+      circleY: this.circleY.subarray(0, nCircleWalls),
+      circleR: this.circleR.subarray(0, nCircleWalls),
+      circleGroup: this.circleGroup.subarray(0, nCircleWalls),
+      circleGhost: this.circleGhost.subarray(0, nCircleWalls),
+    };
+  }
+}
+
+function sharedFloat32(length: number) {
+  return new Float32Array(new SharedArrayBuffer(Math.max(1, length) * Float32Array.BYTES_PER_ELEMENT));
+}
+
+function sharedInt32(length: number) {
+  return new Int32Array(new SharedArrayBuffer(Math.max(1, length) * Int32Array.BYTES_PER_ELEMENT));
+}
+
+function sharedUint8(length: number) {
+  return new Uint8Array(new SharedArrayBuffer(Math.max(1, length) * Uint8Array.BYTES_PER_ELEMENT));
 }
