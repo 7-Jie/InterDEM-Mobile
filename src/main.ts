@@ -179,10 +179,10 @@ const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const overlay = document.getElementById('overlay') as HTMLCanvasElement;
 const hint = document.getElementById('hint') as HTMLSpanElement;
 const deviceGravityBtn = document.getElementById('btn-device-gravity') as HTMLButtonElement;
-const dragSummaryBtn = document.getElementById('btn-drag-summary') as HTMLButtonElement;
-const drawSummaryBtn = document.getElementById('btn-draw-summary') as HTMLButtonElement;
-const delSummaryBtn = document.getElementById('btn-del-summary') as HTMLButtonElement;
-const genSummaryBtn = document.getElementById('btn-gen-summary') as HTMLButtonElement;
+const dragSummaryBtn = document.getElementById('btn-drag-summary') as HTMLElement;
+const drawSummaryBtn = document.getElementById('btn-draw-summary') as HTMLElement;
+const delSummaryBtn = document.getElementById('btn-del-summary') as HTMLElement;
+const genSummaryBtn = document.getElementById('btn-gen-summary') as HTMLElement;
 const playBtn = document.getElementById('btn-play') as HTMLButtonElement;
 const stepBtn = document.getElementById('btn-step') as HTMLButtonElement;
 const spawnBtn = document.getElementById('btn-spawn') as HTMLButtonElement;
@@ -438,6 +438,9 @@ let selectedWallGroupId = -1;
 const selectedWallGroupIds = new Set<number>();
 let penStart: [number, number] | null = null;
 let currentTool: Tool = 'gen';
+let lastDrawTool: Tool = 'pen-line';
+let lastDragTool: Tool = 'drag-particle';
+let lastDeleteTool: Tool = 'del-wall';
 let accumulator = 0;
 let simTime = 0;
 let fps = 60;
@@ -3510,10 +3513,120 @@ function selectedWallMotionLabel() {
   return parts.length > 0 ? parts.join(' | ') : 'Ready';
 }
 
-function setIconButton(button: HTMLButtonElement, label: string, icon: string) {
+function setIconButton(button: HTMLElement, label: string, icon: string) {
   button.innerHTML = icon;
   button.setAttribute('aria-label', label);
   button.title = label;
+}
+
+function iconSvg(body: string, extraClass = '') {
+  const className = extraClass ? `btn-icon ${extraClass}` : 'btn-icon';
+  return `<span class="${className}" aria-hidden="true"><svg viewBox="0 0 24 24">${body}</svg></span>`;
+}
+
+function safeSvgColor(value: string, fallback: string) {
+  return /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : fallback;
+}
+
+function particleIcon(shape: UIState['particleShape']) {
+  const fill = uiState.filled ? safeSvgColor(uiState.fill, '#173f14') : 'none';
+  const stroke = safeSvgColor(uiState.stroke, '#7cff5b');
+  const common = `fill="${fill}" stroke="${stroke}" stroke-width="1.8"`;
+  if (shape === 'sphere') {
+    return iconSvg(`<circle cx="12" cy="12" r="6.3" ${common}></circle>`, 'particle-icon');
+  }
+  if (shape === 'ellipse') {
+    return iconSvg(`<ellipse cx="12" cy="12" rx="7.1" ry="4.8" transform="rotate(-18 12 12)" ${common}></ellipse>`, 'particle-icon');
+  }
+  if (shape === 'superellipse') {
+    return iconSvg(`<path d="${superellipseIconPath(12, 12, 7.2, 5.2, uiState.superellipsePower)}" ${common}></path>`, 'particle-icon');
+  }
+  if (shape === 'polygon') {
+    return iconSvg(`<polygon points="${polygonIconPoints(Math.round(clamp(uiState.polygonEdges, 3, 64)), 12, 12, 7.1)}" ${common}></polygon>`, 'particle-icon');
+  }
+  return iconSvg(`<path d="${symbolicIconPath(shape)}" ${common}></path>`, 'particle-icon');
+}
+
+function superellipseIconPath(cx: number, cy: number, a: number, b: number, power: number) {
+  const p = clamp(power, 1.1, 8);
+  const segments = 56;
+  let path = '';
+  for (let i = 0; i <= segments; i++) {
+    const t = (i / segments) * Math.PI * 2;
+    const ct = Math.cos(t);
+    const st = Math.sin(t);
+    const x = cx + a * Math.sign(ct) * Math.abs(ct) ** (2 / p);
+    const y = cy + b * Math.sign(st) * Math.abs(st) ** (2 / p);
+    path += `${i === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)} `;
+  }
+  return `${path}Z`;
+}
+
+function polygonIconPoints(edges: number, cx: number, cy: number, radius: number) {
+  const count = Math.max(3, Math.min(64, edges));
+  const points: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const angle = -Math.PI / 2 + (i / count) * Math.PI * 2;
+    points.push(`${(cx + Math.cos(angle) * radius).toFixed(2)},${(cy + Math.sin(angle) * radius).toFixed(2)}`);
+  }
+  return points.join(' ');
+}
+
+function symbolicIconPath(shape: UIState['particleShape']) {
+  if (shape === 'kan-g3') return 'M12 4.3L15.9 5.8L18.6 9.6L16.4 13.2L17.8 18L12.7 19.6L8.9 17.1L5.5 18.3L4.7 12.9L6.9 9.9L6.1 6.2Z';
+  if (shape === 'kan-g5') return 'M12 4.1L15.3 6.2L19 5.8L17.8 10.1L20.1 13.4L16.1 15.1L14.8 19.6L11.2 16.9L6.8 18.5L7.1 14L4.2 10.9L8.2 9.4L8.6 5.4Z';
+  return 'M12 4.5L16.4 6.1L18.5 10.7L16.8 15.2L13.1 19.2L8.5 17.9L5.4 14.1L5.9 9.1L8.7 5.8Z';
+}
+
+function particleLabel(shape: UIState['particleShape']) {
+  if (shape === 'polygon') return `${Math.round(clamp(uiState.polygonEdges, 3, 64))}-gon`;
+  if (shape === 'kan-g1') return 'Symbolic G1';
+  if (shape === 'kan-g3') return 'Symbolic G3';
+  if (shape === 'kan-g5') return 'Symbolic G5';
+  if (shape === 'superellipse') return 'Superellipse';
+  if (shape === 'ellipse') return 'Ellipse';
+  return 'Sphere';
+}
+
+function drawIcon(tool: Tool) {
+  const geometry =
+    tool === 'pen-rect'
+      ? '<rect x="4.8" y="4.7" width="10.2" height="7.2" rx="0.8"></rect>'
+      : tool === 'pen-circle'
+        ? '<circle cx="10.2" cy="8.2" r="4.2"></circle>'
+        : tool === 'pen-tri'
+          ? '<path d="M10.4 4.4L16 12.3H4.8Z"></path>'
+          : '<path d="M4.5 7.2h11.5"></path>';
+  return iconSvg(`
+    <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      ${geometry}
+      <path d="M7 18.2l8.3-8.3 3 3L10 21H7v-2.8z"></path>
+      <path d="M15.9 9.3l1.2-1.2 3 3-1.2 1.2"></path>
+    </g>`);
+}
+
+function dragIcon(tool: Tool) {
+  const object =
+    tool === 'drag-wall'
+      ? '<path d="M14.1 6.1h6.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"></path>'
+      : '<circle cx="17.3" cy="7.4" r="3.1" fill="rgba(124,255,91,0.16)" stroke="currentColor" stroke-width="1.7"></circle>';
+  return iconSvg(`
+    ${object}
+    <g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7.2 12.5V6.2a1.15 1.15 0 0 1 2.3 0v5.3"></path>
+      <path d="M9.5 11V5.5a1.15 1.15 0 0 1 2.3 0v6.1"></path>
+      <path d="M11.8 11.6V6.7a1.15 1.15 0 0 1 2.3 0v6"></path>
+      <path d="M14.1 12.7V9.2a1.15 1.15 0 0 1 2.3 0v6.1c0 3.1-1.9 5-5 5h-.7c-2.6 0-4-1.1-5.3-3.5l-1-1.9a1.25 1.25 0 0 1 2.1-1.3l1 1.5"></path>
+    </g>`);
+}
+
+function deleteIcon() {
+  return iconSvg(`
+    <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="8.2"></circle>
+      <path d="M9 9l6 6"></path>
+      <path d="M15 9l-6 6"></path>
+    </g>`);
 }
 
 function syncPlaybackButtons() {
@@ -3686,6 +3799,9 @@ function updateTopControlsHideOffset() {
 
 function setTool(tool: Tool) {
   currentTool = tool;
+  if (tool === 'pen-line' || tool === 'pen-rect' || tool === 'pen-circle' || tool === 'pen-tri') lastDrawTool = tool;
+  if (tool === 'drag-particle' || tool === 'drag-wall') lastDragTool = tool;
+  if (tool === 'del-wall' || tool === 'del-particle') lastDeleteTool = tool;
   for (const button of Array.from(document.querySelectorAll('#toolbar [data-tool]')) as HTMLButtonElement[]) {
     button.classList.toggle('active', button.dataset.tool === tool);
   }
@@ -3734,26 +3850,19 @@ function toolHint(tool: Tool) {
 
 function syncToolSummaries() {
   genSummaryBtn.classList.toggle('active', currentTool === 'gen');
-  genSummaryBtn.textContent =
-    uiState.particleShape === 'sphere'
-      ? 'Gen Sphere'
-      : uiState.particleShape === 'ellipse'
-        ? 'Gen Ellipse'
-        : uiState.particleShape === 'polygon'
-          ? `Gen ${Math.round(clamp(uiState.polygonEdges, 3, 64))}-gon`
-          : uiState.particleShape === 'kan-g1'
-            ? 'Gen Symbolic G1'
-            : uiState.particleShape === 'kan-g3'
-              ? 'Gen Symbolic G3'
-              : uiState.particleShape === 'kan-g5'
-                ? 'Gen Symbolic G5'
-                : 'Gen Superellipse';
+  setIconButton(genSummaryBtn, `Generate ${particleLabel(uiState.particleShape)}`, particleIcon(uiState.particleShape));
+  for (const button of Array.from(document.querySelectorAll('#toolbar [data-gen-shape]')) as HTMLButtonElement[]) {
+    button.classList.toggle('active', button.dataset.genShape === uiState.particleShape);
+  }
   dragSummaryBtn.classList.toggle('active', currentTool === 'drag-particle' || currentTool === 'drag-wall');
+  setIconButton(dragSummaryBtn, toolLabel(lastDragTool), dragIcon(lastDragTool));
   drawSummaryBtn.classList.toggle(
     'active',
     currentTool === 'pen-line' || currentTool === 'pen-rect' || currentTool === 'pen-circle' || currentTool === 'pen-tri',
   );
+  setIconButton(drawSummaryBtn, toolLabel(lastDrawTool), drawIcon(lastDrawTool));
   delSummaryBtn.classList.toggle('active', currentTool === 'del-wall' || currentTool === 'del-particle');
+  setIconButton(delSummaryBtn, toolLabel(lastDeleteTool), deleteIcon());
   updateTopControlsHideOffset();
 }
 
