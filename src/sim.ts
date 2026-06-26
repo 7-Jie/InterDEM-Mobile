@@ -8,13 +8,33 @@ import {
   tangentialDamping,
   type ContactState,
 } from './contact-models';
-import { isKanParticleShape, kanNormalLocal, kanPointLocal, kanShapeParameter, kanSupportPointLocal } from './kan-shapes';
+import {
+  isKanParticleShape,
+  kanBoundarySupportPointLocal,
+  kanImplicitLocal,
+  kanNormalLocal,
+  kanPointLocal,
+  kanProjectLocal,
+  kanShapeParameter,
+  kanSupportPointLocal,
+} from './kan-shapes';
 
 interface SupportPoint {
   x: number;
   y: number;
   lx: number;
   ly: number;
+}
+
+interface ShapeProjection {
+  x: number;
+  y: number;
+  lx: number;
+  ly: number;
+  value: number;
+  nx: number;
+  ny: number;
+  distance: number;
 }
 
 interface PairContact {
@@ -27,6 +47,7 @@ interface PairContact {
   piy: number;
   pjx: number;
   pjy: number;
+  feature?: number;
 }
 
 interface WallContact {
@@ -54,6 +75,7 @@ interface PairCandidate {
   piy: number;
   pjx: number;
   pjy: number;
+  feature?: number;
 }
 
 interface WallCandidate {
@@ -106,12 +128,25 @@ const PENETRATION_BIAS_FRACTION = 0.12;
 const MAX_BIAS_SPEED_RADIUS_FRACTION = 0.35;
 const SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION = 0.3;
 const SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION = 0.65;
+const POLYGON_OVERLAP_LINEAR_LIMIT_FRACTION = 0.08;
+const POLYGON_OVERLAP_EXTRA_FORCE_FRACTION = 0.22;
 const SYMBOLIC_AXIS_ACTIVE_OVERLAP_FRACTION = 0.35;
 const SYMBOLIC_AXIS_ACTIVE_ABSOLUTE_BAND = 0.02;
 const SYMBOLIC_AXIS_SAMPLE_OFFSETS = [-0.9, -0.6, -0.35, -0.18, 0.18, 0.35, 0.6, 0.9] as const;
+const SYMBOLIC_GRADIENT_ANGLE_OFFSETS = [-0.32, -0.16, 0, 0.16, 0.32] as const;
 const SUPPORT_AXIS_LOCK_DOT = 0.85;
 const SUPPORT_AXIS_LOCK_ABSOLUTE_BAND = 0.035;
 const SUPPORT_AXIS_LOCK_OVERLAP_FRACTION = 0.12;
+const POLYGON_CONTACT_ANGULAR_DAMPING = 0.6;
+const SYMBOLIC_CONTACT_ANGULAR_DAMPING = 1.5;
+const POLYGON_VERTEX_DEPIN_TORQUE_FRACTION = 0.03;
+const POLYGON_VERTEX_DEPIN_MAX_OMEGA = 0.2;
+const POLYGON_PROJECTION_SLOP_FRACTION = 0.04;
+const POLYGON_CONTACT_SKIN_FRACTION = 0.008;
+const POLYGON_CONTACT_SKIN_MIN = 0.12;
+const POLYGON_CONTACT_SKIN_MAX = 0.3;
+const POLYGON_DEGENERATE_PAIR_DISTANCE_FRACTION = 0.002;
+const FRICTION_TO_ROLLING_RESISTANCE = 0.2;
 const PAIR_CONTACT_RELEASE_ABSOLUTE_BAND = 0.04;
 const PAIR_CONTACT_RELEASE_RADIUS_FRACTION = 0.004;
 const MANIFOLD_ACTIVE_OVERLAP_FRACTION = 0.18;
@@ -120,6 +155,7 @@ const MANIFOLD_MIN_NORMAL_COHERENCE = 0.25;
 
 export type ParticleShape = 'ellipse' | 'sphere' | 'superellipse' | 'polygon' | 'hexagon' | 'kan-g1' | 'kan-g3' | 'kan-g5';
 export type ContactModel = 'linear' | 'hertz-mindlin' | 'hertz-mindlin-jkr';
+export type ContactAlgorithm = 'auto' | 'support-manifold' | 'symbolic-gradient';
 export const PARTICLE_SHAPE_SPHERE = 0;
 export const PARTICLE_SHAPE_ELLIPSE = 1;
 export const PARTICLE_SHAPE_SUPERELLIPSE = 2;
@@ -129,6 +165,7 @@ export const PARTICLE_SHAPE_KAN = 4;
 export interface Params {
   particleShape: ParticleShape;
   contactModel: ContactModel;
+  contactAlgorithm: ContactAlgorithm;
   particleDensity: number;
   superellipsePower: number;
   polygonEdges: number;
@@ -192,6 +229,8 @@ export class DEMSim {
   fy: Float32Array;
   contactFx: Float32Array;
   contactFy: Float32Array;
+  wallContactFx: Float32Array;
+  wallContactFy: Float32Array;
   T: Float32Array;
 
   n = 0;
@@ -236,6 +275,8 @@ export class DEMSim {
     this.fy = mk(maxN);
     this.contactFx = mk(maxN);
     this.contactFy = mk(maxN);
+    this.wallContactFx = mk(maxN);
+    this.wallContactFy = mk(maxN);
     this.T = mk(maxN);
 
     this.grid = makeGrid(width, height, p.cell, maxN);
@@ -273,6 +314,12 @@ export class DEMSim {
     this.p.particleDensity = Math.max(0.01, density);
     for (let i = 0; i < this.n; i++) this.updateMassProperties(i);
     this.invalidateContactHistory();
+  }
+
+  setParticleOrientation(idx: number, theta: number) {
+    if (idx < 0 || idx >= this.n || !Number.isFinite(theta)) return;
+    this.th[idx] = theta;
+    this.syncParticleOrientationCache(idx);
   }
 
   add(px: number, py: number, aa: number, bb: number, shape = this.p.particleShape, superellipsePower = this.shapeParameter(shape)) {
@@ -341,6 +388,8 @@ export class DEMSim {
       this.fy[idx] = this.fy[last];
       this.contactFx[idx] = this.contactFx[last];
       this.contactFy[idx] = this.contactFy[last];
+      this.wallContactFx[idx] = this.wallContactFx[last];
+      this.wallContactFy[idx] = this.wallContactFy[last];
       this.T[idx] = this.T[last];
     }
     this.n--;
@@ -576,6 +625,7 @@ export class DEMSim {
     let boundaryContacts = this.boundaryContacts;
     let totalContacts = 0;
     const contactNetworkByKey = new Map<string, ContactNetworkEdge>();
+    const rollingTorqueLimit = new Float32Array(n);
 
     for (let s = 0; s < substeps; s++) {
       this.syncOrientationCache();
@@ -583,7 +633,10 @@ export class DEMSim {
       fy.fill(0, 0, n);
       contactFx.fill(0, 0, n);
       contactFy.fill(0, 0, n);
+      this.wallContactFx.fill(0, 0, n);
+      this.wallContactFy.fill(0, 0, n);
       T.fill(0, 0, n);
+      rollingTorqueLimit.fill(0, 0, n);
 
       for (let i = 0; i < n; i++) {
         fx[i] += this.p.gx * m[i];
@@ -599,9 +652,7 @@ export class DEMSim {
       forEachNeighborPair(this.grid, x, y, (i, j) => {
         const key = this.pairKey(i, j);
         const prev = pairContacts.get(key);
-        const symbolicPair = this.isSymbolic(i) || this.isSymbolic(j);
-        const sharpSupportPair = symbolicPair || this.isMixedPolygonSupportPair(i, j);
-        let contact = sharpSupportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j);
+        const contact = this.solvePairContactByAlgorithm(i, j, prev);
         if (!contact && prev) {
           const retained = this.retainedPairContactHistory(i, j, prev);
           if (retained) nextPairContacts.set(key, retained);
@@ -642,11 +693,15 @@ export class DEMSim {
         );
         const normalForce = normalContactForce(contactStiffness, fnDamp);
         const Fn = normalForce.fn;
-        const tangentialPrev = sharpSupportPair ? this.contactHistoryForNormal(prev, contact.nx, contact.ny, 0.92) : prev;
+        const pairRollingLimit = this.contactRollingTorqueLimit(mu, normalForce.frictionNormal, Math.min(this.particleRadius(i), this.particleRadius(j)));
+        rollingTorqueLimit[i] += pairRollingLimit;
+        rollingTorqueLimit[j] += pairRollingLimit;
+        const historyAlignedPair = this.isSymbolic(i) || this.isSymbolic(j) || this.isMixedPolygonSupportPair(i, j);
+        const tangentialPrev = historyAlignedPair ? this.contactHistoryForNormal(prev, contact.nx, contact.ny, 0.92) : prev;
 
         const tangential = resolveTangentialContact(
           tangentialPrev,
-          0,
+          contact.feature ?? 0,
           contact.tx,
           contact.ty,
           vt,
@@ -654,6 +709,10 @@ export class DEMSim {
           contactStiffness.kt,
           tangentialDamping(meff, contactStiffness.kt, pairRestitution) * tangentialDampingScale,
           mu * normalForce.frictionNormal,
+          {
+            effectiveMass: this.tangentialEffectiveMassPair(i, j, rix, riy, rjx, rjy, contact.tx, contact.ty),
+            staticVelocityThreshold: this.staticFrictionVelocityThreshold(Math.min(this.particleRadius(i), this.particleRadius(j)), stepDt),
+          },
         );
 
         tangential.state.nx = contact.nx;
@@ -747,12 +806,13 @@ export class DEMSim {
 
           const strength = this.contactStrength(contact);
           const openEndpoint = contact.feature !== 0;
-          const overlapForForce = openEndpoint
+          const rawOverlapForForce = openEndpoint
             ? Math.min(contact.overlap, Math.max(Math.max(1, this.p.wallRadius) * 1.5, this.particleRadius(i) * 0.12))
             : contact.overlap;
+          const overlapForForce = this.wallOverlapForForce(i, rawOverlapForForce);
           const wallKn = openEndpoint ? knw * strength : knw;
-          const wallKt = openEndpoint ? ktw * strength * 0.1 : ktw;
-          const wallMu = openEndpoint ? 0 : muw;
+          const wallKt = openEndpoint ? ktw * Math.max(0.25, strength) : ktw;
+          const wallMu = openEndpoint ? muw * Math.max(0.35, strength) : muw;
           const wallRestitution = this.p.ew;
           const wallTangentialDampingScale = 1;
           const endpointContactStiffness = contactStiffnessFor(
@@ -775,6 +835,7 @@ export class DEMSim {
           );
           const normalForce = normalContactForce(endpointContactStiffness, fnDamp);
           const Fn = normalForce.fn;
+          rollingTorqueLimit[i] += this.contactRollingTorqueLimit(wallMu, normalForce.frictionNormal, this.particleRadius(i));
           const tangentialPrev = this.isSymbolic(i) ? this.contactHistoryForNormal(prev, contact.nx, contact.ny, 0.92) : prev;
 
           const tangential = resolveTangentialContact(
@@ -787,6 +848,10 @@ export class DEMSim {
             endpointContactStiffness.kt,
             contactCt,
             wallMu * normalForce.frictionNormal,
+            {
+              effectiveMass: this.tangentialEffectiveMassWall(i, rix, riy, contact.tx, contact.ty),
+              staticVelocityThreshold: this.staticFrictionVelocityThreshold(this.particleRadius(i), stepDt),
+            },
           );
 
           tangential.state.nx = contact.nx;
@@ -799,6 +864,8 @@ export class DEMSim {
           fy[i] += Fy;
           contactFx[i] += Fx;
           contactFy[i] += Fy;
+          this.wallContactFx[i] += Fx;
+          this.wallContactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
 
           this.recordContactNetworkEdge(
@@ -868,18 +935,20 @@ export class DEMSim {
 
           const boundaryRestitution = this.p.ew;
           const boundaryTangentialDampingScale = 1;
-          const contactStiffness = contactStiffnessFor(this.p, knw, ktw, orientedContact.overlap, this.particleRadius(i), Number.POSITIVE_INFINITY);
+          const boundaryOverlapForForce = this.wallOverlapForForce(i, orientedContact.overlap);
+          const contactStiffness = contactStiffnessFor(this.p, knw, ktw, boundaryOverlapForForce, this.particleRadius(i), Number.POSITIVE_INFINITY);
           const fnDamp = this.normalDampingForce(
             m[i],
             contactStiffness.kn,
             boundaryRestitution,
             vn,
-            orientedContact.overlap,
+            boundaryOverlapForForce,
             stepDt,
             this.particleRadius(i),
           );
           const normalForce = normalContactForce(contactStiffness, fnDamp);
           const Fn = normalForce.fn;
+          rollingTorqueLimit[i] += this.contactRollingTorqueLimit(muw, normalForce.frictionNormal, this.particleRadius(i));
           const tangentialPrev = this.isSymbolic(i)
             ? this.contactHistoryForNormal(prev, orientedContact.nx, orientedContact.ny, 0.92)
             : prev;
@@ -894,6 +963,10 @@ export class DEMSim {
             contactStiffness.kt,
             tangentialDamping(m[i], contactStiffness.kt, boundaryRestitution) * boundaryTangentialDampingScale,
             muw * normalForce.frictionNormal,
+            {
+              effectiveMass: this.tangentialEffectiveMassWall(i, rix, riy, orientedContact.tx, orientedContact.ty),
+              staticVelocityThreshold: this.staticFrictionVelocityThreshold(this.particleRadius(i), stepDt),
+            },
           );
 
           tangential.state.nx = orientedContact.nx;
@@ -906,6 +979,8 @@ export class DEMSim {
           fy[i] += Fy;
           contactFx[i] += Fx;
           contactFy[i] += Fy;
+          this.wallContactFx[i] += Fx;
+          this.wallContactFy[i] += Fy;
           T[i] += this.cross2(rix, riy, Fx, Fy);
 
           this.recordContactNetworkEdge(
@@ -958,17 +1033,19 @@ export class DEMSim {
         x[i] += vx[i] * stepDt + 0.5 * ax[i] * stepDt * stepDt;
         y[i] += vy[i] * stepDt + 0.5 * ay[i] * stepDt * stepDt;
 
-        const alph = T[i] / Math.max(1e-6, I[i]);
+        const rawTorque = T[i] + this.polygonVertexDepinningTorque(i, this.wallContactFx[i], this.wallContactFy[i], T[i]);
+        const torque = this.applyStaticRollingResistance(rawTorque, rollingTorqueLimit[i]);
+        const alph = torque / Math.max(1e-6, I[i]);
         const polygonContactDamp =
           this.shape[i] === PARTICLE_SHAPE_POLYGON &&
           !this.isCircularPolygon(i) &&
           contactFx[i] * contactFx[i] + contactFy[i] * contactFy[i] > 1e-12
-            ? 6
+            ? POLYGON_CONTACT_ANGULAR_DAMPING
             : 0;
         const symbolicContactDamp =
           this.shape[i] === PARTICLE_SHAPE_KAN &&
           contactFx[i] * contactFx[i] + contactFy[i] * contactFy[i] > 1e-12
-            ? 1.5
+            ? SYMBOLIC_CONTACT_ANGULAR_DAMPING
             : 0;
         const wDamp = 1 / (1 + Math.max(0, this.p.damp + this.p.rollingDrag + polygonContactDamp + symbolicContactDamp) * stepDt);
         w[i] = (w[i] + alph * stepDt) * wDamp;
@@ -988,6 +1065,63 @@ export class DEMSim {
   private recordContactNetworkEdge(contactNetworkByKey: Map<string, ContactNetworkEdge>, key: string, edge: ContactNetworkEdge) {
     const existing = contactNetworkByKey.get(key);
     if (!existing || edge.force >= existing.force) contactNetworkByKey.set(key, edge);
+  }
+
+  private polygonVertexDepinningTorque(i: number, wallFx: number, wallFy: number, existingTorque: number) {
+    if (this.shape[i] !== PARTICLE_SHAPE_POLYGON || this.isCircularPolygon(i)) return 0;
+    const wallForce = Math.hypot(wallFx, wallFy);
+    if (wallForce <= 1e-9) return 0;
+    const radius = this.particleRadius(i);
+    const torqueScale = wallForce * radius;
+    if (Math.abs(existingTorque) > torqueScale * 5e-3) return 0;
+    const quietScale = Math.max(0, 1 - Math.abs(this.w[i]) / POLYGON_VERTEX_DEPIN_MAX_OMEGA);
+    if (quietScale <= 0) return 0;
+
+    const support = this.polygonSupportVertexInfo(i, -wallFx / wallForce, -wallFy / wallForce);
+    if (support.weight < 0.92) return 0;
+    const vertexScale = (support.weight - 0.92) / 0.08;
+    const direction = Math.abs(this.w[i]) > 1e-5 ? Math.sign(this.w[i]) : support.direction;
+    return direction * torqueScale * POLYGON_VERTEX_DEPIN_TORQUE_FRACTION * vertexScale * quietScale;
+  }
+
+  private polygonSupportVertexInfo(i: number, dirx: number, diry: number) {
+    const sides = this.polygonEdges(i);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
+    const dlx = c * dirx + s * diry;
+    const dly = -s * dirx + c * diry;
+    const dl = Math.hypot(dlx, dly) || 1;
+    const ux = dlx / dl;
+    const uy = dly / dl;
+    const round = this.polygonRoundRadius(i, sides);
+    const coreA = Math.max(1e-6, this.a[i] - round);
+    const coreB = Math.max(1e-6, this.b[i] - round);
+    const angleOffset = Math.PI / sides;
+    const sector = (2 * Math.PI) / sides;
+    let bestIndex = 0;
+    let bestDot = -Number.MAX_VALUE;
+    for (let k = 0; k < sides; k++) {
+      const angle = angleOffset + k * sector;
+      const dot = coreA * Math.cos(angle) * ux + coreB * Math.sin(angle) * uy;
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestIndex = k;
+      }
+    }
+
+    const prevIndex = (bestIndex + sides - 1) % sides;
+    const nextIndex = (bestIndex + 1) % sides;
+    const prevAngle = angleOffset + prevIndex * sector;
+    const nextAngle = angleOffset + nextIndex * sector;
+    const prevDot = coreA * Math.cos(prevAngle) * ux + coreB * Math.sin(prevAngle) * uy;
+    const nextDot = coreA * Math.cos(nextAngle) * ux + coreB * Math.sin(nextAngle) * uy;
+    const faceBand = Math.max(0.15, round * 0.65, Math.min(coreA, coreB) * 0.025);
+    const weight = this.smoothstep(Math.max(0, Math.min(1, (bestDot - Math.max(prevDot, nextDot)) / faceBand)));
+    let direction = prevDot > nextDot ? 1 : -1;
+    if (Math.abs(prevDot - nextDot) <= Math.max(1e-9, faceBand * 1e-3)) {
+      direction = Math.sin((i + 1) * 12.9898 + (bestIndex + 1) * 78.233) >= 0 ? 1 : -1;
+    }
+    return { weight, direction };
   }
 
   private enforceSweptWallConstraints(i: number, prevX: number, prevY: number) {
@@ -1135,8 +1269,9 @@ export class DEMSim {
 
   private projectPolygonOutOfWallContact(i: number, contact: WallContact) {
     if (!Number.isFinite(contact.overlap) || contact.overlap <= 0) return false;
-    const eps = Math.max(0.05, Math.min(1, this.particleRadius(i) * 0.01));
-    const correction = contact.overlap + eps;
+    const slop = this.polygonProjectionSlop(i);
+    const correction = contact.overlap - slop;
+    if (correction <= 0) return false;
     this.x[i] += contact.nx * correction;
     this.y[i] += contact.ny * correction;
     const vn = this.vx[i] * contact.nx + this.vy[i] * contact.ny;
@@ -1146,6 +1281,10 @@ export class DEMSim {
       this.vy[i] -= (1 + restitution) * vn * contact.ny;
     }
     return correction > 1e-9;
+  }
+
+  private polygonProjectionSlop(i: number) {
+    return Math.max(0.25, Math.min(2, this.particleRadius(i) * POLYGON_PROJECTION_SLOP_FRACTION));
   }
 
   private projectPolygonInsideBoundary(i: number) {
@@ -1158,9 +1297,10 @@ export class DEMSim {
     for (const [ax, ay, bx, by, nx, ny] of boundarySegments) {
       const contact = this.solveBoundaryContact(i, ax, ay, bx, by, nx, ny);
       if (!contact || contact.overlap <= 0) continue;
-      const eps = Math.max(0.05, Math.min(1, this.particleRadius(i) * 0.01));
-      this.x[i] += contact.nx * (contact.overlap + eps);
-      this.y[i] += contact.ny * (contact.overlap + eps);
+      const correction = contact.overlap - this.polygonProjectionSlop(i);
+      if (correction <= 0) continue;
+      this.x[i] += contact.nx * correction;
+      this.y[i] += contact.ny * correction;
       const vn = this.vx[i] * contact.nx + this.vy[i] * contact.ny;
       if (vn < 0) {
         const restitution = Math.max(0, Math.min(1, this.p.ew));
@@ -1305,6 +1445,300 @@ export class DEMSim {
     let maxRadius = 1;
     for (let i = 0; i < this.n; i++) maxRadius = Math.max(maxRadius, this.particleBroadRadius(i));
     return Math.ceil((2 * maxRadius) / Math.max(1, this.p.cell));
+  }
+
+  private solvePairContactByAlgorithm(i: number, j: number, prev: ContactState | undefined) {
+    const symbolicPair = this.isSymbolic(i) || this.isSymbolic(j);
+    const supportPair = symbolicPair || this.isMixedPolygonSupportPair(i, j);
+    if (this.p.contactAlgorithm === 'symbolic-gradient') {
+      if ((this.isSphere(i) || this.isCircularPolygon(i)) && (this.isSphere(j) || this.isCircularPolygon(j))) {
+        return this.solvePairContactSphere(i, j);
+      }
+      if (this.shape[i] === PARTICLE_SHAPE_POLYGON && this.shape[j] === PARTICLE_SHAPE_POLYGON) {
+        return this.solvePairContact(i, j);
+      }
+      return this.solvePairContactSymbolicGradient(i, j, prev) ?? (supportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j));
+    }
+    if (this.p.contactAlgorithm === 'support-manifold' && supportPair) {
+      return this.solvePairContactSupportManifold(i, j, prev);
+    }
+    return supportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j);
+  }
+
+  private solvePairContactSymbolicGradient(i: number, j: number, prev: ContactState | undefined) {
+    const candidates: PairCandidate[] = [];
+    let dx = this.x[j] - this.x[i];
+    let dy = this.y[j] - this.y[i];
+    const dl = Math.hypot(dx, dy);
+    if (dl > this.particleBroadRadius(i) + this.particleBroadRadius(j)) return null;
+
+    if (dl > 1e-12) {
+      dx /= dl;
+      dy /= dl;
+      this.addSymbolicGradientDirectionalCandidates(candidates, i, j, i, j, dx, dy);
+      this.addSymbolicGradientDirectionalCandidates(candidates, i, j, j, i, -dx, -dy);
+    }
+
+    if (prev?.nx !== undefined && prev?.ny !== undefined) {
+      const prevDot = dl > 1e-12 ? Math.abs(prev.nx * dx + prev.ny * dy) : 0;
+      if (prevDot < 0.94) {
+        this.addSymbolicGradientDirectionalCandidates(candidates, i, j, i, j, prev.nx, prev.ny);
+        this.addSymbolicGradientDirectionalCandidates(candidates, i, j, j, i, -prev.nx, -prev.ny);
+      }
+    }
+
+    return this.mergePairCandidates(candidates);
+  }
+
+  private addSymbolicGradientDirectionalCandidates(
+    candidates: PairCandidate[],
+    i: number,
+    j: number,
+    intruder: number,
+    target: number,
+    dirx: number,
+    diry: number,
+  ) {
+    const dl = Math.hypot(dirx, diry);
+    if (dl <= 1e-12) return;
+    const ux = dirx / dl;
+    const uy = diry / dl;
+    for (const offset of SYMBOLIC_GRADIENT_ANGLE_OFFSETS) {
+      const c = Math.cos(offset);
+      const s = Math.sin(offset);
+      const rx = ux * c - uy * s;
+      const ry = ux * s + uy * c;
+      const p = this.gradientBoundaryPointWorld(intruder, rx, ry);
+      this.addSymbolicGradientProjectionCandidate(candidates, i, j, intruder, target, p.x, p.y);
+    }
+  }
+
+  private addSymbolicGradientProjectionCandidate(
+    candidates: PairCandidate[],
+    i: number,
+    j: number,
+    intruder: number,
+    target: number,
+    pointX: number,
+    pointY: number,
+  ) {
+    if (intruder === target) return;
+    const projection = this.projectPointOntoParticle(target, pointX, pointY);
+    if (projection.value <= 0) return;
+
+    let nx = target === j ? -projection.nx : projection.nx;
+    let ny = target === j ? -projection.ny : projection.ny;
+    const nl = Math.hypot(nx, ny);
+    if (nl <= 1e-12) return;
+    nx /= nl;
+    ny /= nl;
+    const centerDot = (this.x[j] - this.x[i]) * nx + (this.y[j] - this.y[i]) * ny;
+    if (centerDot < -0.25 * Math.max(1, this.particleRadius(i), this.particleRadius(j))) return;
+
+    const pix = target === i ? projection.x : pointX;
+    const piy = target === i ? projection.y : pointY;
+    const pjx = target === j ? projection.x : pointX;
+    const pjy = target === j ? projection.y : pointY;
+    const overlap = -((pjx - pix) * nx + (pjy - piy) * ny);
+    if (!Number.isFinite(overlap) || overlap <= 1e-5) return;
+    candidates.push({ nx, ny, overlap, pix, piy, pjx, pjy });
+  }
+
+  private gradientBoundaryPointWorld(i: number, dirx: number, diry: number): SupportPoint {
+    if (this.shape[i] === PARTICLE_SHAPE_POLYGON) return this.supportPointWorld(i, dirx, diry);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
+    const dlx = c * dirx + s * diry;
+    const dly = -s * dirx + c * diry;
+    const p = this.gradientBoundaryPointLocal(i, dlx, dly);
+    return {
+      x: this.x[i] + c * p.lx - s * p.ly,
+      y: this.y[i] + s * p.lx + c * p.ly,
+      lx: p.lx,
+      ly: p.ly,
+    };
+  }
+
+  private gradientBoundaryPointLocal(i: number, dirx: number, diry: number) {
+    if (this.isSymbolic(i)) {
+      const angle = Math.atan2(this.a[i] * diry, this.b[i] * dirx);
+      return kanPointLocal(this.superellipsePower[i], angle, this.a[i], this.b[i]);
+    }
+    const radius = this.isSphere(i) ? this.particleRadius(i) : 1;
+    const p = this.isSphere(i) ? 2 : this.shapePower(i);
+    const a = this.isSphere(i) ? radius : this.a[i];
+    const b = this.isSphere(i) ? radius : this.b[i];
+    const dl = Math.hypot(dirx, diry);
+    if (dl <= 1e-12) return { lx: a, ly: 0 };
+    const ux = dirx / dl;
+    const uy = diry / dl;
+    const denom = Math.pow(Math.abs(ux) / Math.max(1e-12, a), p) + Math.pow(Math.abs(uy) / Math.max(1e-12, b), p);
+    const scale = denom > 1e-18 ? Math.pow(1 / denom, 1 / p) : 0;
+    const lx = ux * scale;
+    const ly = uy * scale;
+    if (!Number.isFinite(lx) || !Number.isFinite(ly)) return { lx: a, ly: 0 };
+    return { lx, ly };
+  }
+
+  private projectPointOntoParticle(i: number, wx: number, wy: number): ShapeProjection {
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
+    const dx = wx - this.x[i];
+    const dy = wy - this.y[i];
+    const lx = c * dx + s * dy;
+    const ly = -s * dx + c * dy;
+    const projection = this.projectLocalPointOntoParticle(i, lx, ly);
+    const nx = c * projection.nx - s * projection.ny;
+    const ny = s * projection.nx + c * projection.ny;
+    const nl = Math.hypot(nx, ny) || 1;
+    return {
+      x: this.x[i] + c * projection.x - s * projection.y,
+      y: this.y[i] + s * projection.x + c * projection.y,
+      lx: projection.x,
+      ly: projection.y,
+      value: projection.value,
+      nx: nx / nl,
+      ny: ny / nl,
+      distance: projection.distance,
+    };
+  }
+
+  private projectLocalPointOntoParticle(i: number, lx: number, ly: number) {
+    if (this.isSymbolic(i)) return kanProjectLocal(this.superellipsePower[i], lx, ly, this.a[i], this.b[i]);
+    if (this.shape[i] === PARTICLE_SHAPE_POLYGON && !this.isCircularPolygon(i)) return this.projectLocalPointOntoPolygon(i, lx, ly);
+    const radius = this.isSphere(i) || this.isCircularPolygon(i) ? this.particleRadius(i) : 0;
+    const a = radius > 0 ? radius : this.a[i];
+    const b = radius > 0 ? radius : this.b[i];
+    const p = radius > 0 ? 2 : this.shapePower(i);
+    return this.projectLocalPointOntoSuperellipse(lx, ly, a, b, p);
+  }
+
+  private superellipseImplicitLocal(lx: number, ly: number, a: number, b: number, p: number) {
+    const ax = Math.max(1e-12, a);
+    const by = Math.max(1e-12, b);
+    const sx = lx / ax;
+    const sy = ly / by;
+    const value = 1 - Math.pow(Math.abs(sx), p) - Math.pow(Math.abs(sy), p);
+    const gx = -(p * Math.sign(sx) * Math.pow(Math.abs(sx), Math.max(0, p - 1))) / ax;
+    const gy = -(p * Math.sign(sy) * Math.pow(Math.abs(sy), Math.max(0, p - 1))) / by;
+    const gl = Math.hypot(gx, gy);
+    let nx = lx / ax;
+    let ny = ly / by;
+    const nl0 = Math.hypot(nx, ny);
+    if (nl0 > 1e-12) {
+      nx /= nl0;
+      ny /= nl0;
+    } else {
+      nx = 1;
+      ny = 0;
+    }
+    if (gl > 1e-12) {
+      nx = -gx / gl;
+      ny = -gy / gl;
+    }
+    return { value, gx, gy, nx, ny };
+  }
+
+  private projectLocalPointOntoSuperellipse(lx: number, ly: number, a: number, b: number, p: number) {
+    const original = this.superellipseImplicitLocal(lx, ly, a, b, p);
+    let qx = lx;
+    let qy = ly;
+    let sample = original;
+    for (let iter = 0; iter < 4; iter++) {
+      const g2 = sample.gx * sample.gx + sample.gy * sample.gy;
+      if (!Number.isFinite(g2) || g2 <= 1e-18 || Math.abs(sample.value) <= 1e-5) break;
+      const step = sample.value / g2;
+      const nx = qx - step * sample.gx;
+      const ny = qy - step * sample.gy;
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) break;
+      qx = nx;
+      qy = ny;
+      sample = this.superellipseImplicitLocal(qx, qy, a, b, p);
+    }
+    if (Math.abs(sample.value) > Math.abs(original.value) || !Number.isFinite(qx) || !Number.isFinite(qy)) {
+      const radial = this.gradientBoundaryPointLocalForAxes(lx, ly, a, b, p);
+      qx = radial.lx;
+      qy = radial.ly;
+      sample = this.superellipseImplicitLocal(qx, qy, a, b, p);
+    }
+    return { ...sample, value: original.value, x: qx, y: qy, distance: Math.hypot(lx - qx, ly - qy) };
+  }
+
+  private gradientBoundaryPointLocalForAxes(dirx: number, diry: number, a: number, b: number, p: number) {
+    const dl = Math.hypot(dirx, diry);
+    if (dl <= 1e-12) return { lx: a, ly: 0 };
+    const ux = dirx / dl;
+    const uy = diry / dl;
+    const denom = Math.pow(Math.abs(ux) / Math.max(1e-12, a), p) + Math.pow(Math.abs(uy) / Math.max(1e-12, b), p);
+    const scale = denom > 1e-18 ? Math.pow(1 / denom, 1 / p) : 0;
+    return { lx: ux * scale, ly: uy * scale };
+  }
+
+  private projectLocalPointOntoPolygon(i: number, lx: number, ly: number) {
+    const vertices = this.polygonCoreVerticesLocal(i);
+    const round = this.polygonRoundRadius(i, vertices.length);
+    let closestX = vertices[0].x;
+    let closestY = vertices[0].y;
+    let closestD2 = Number.POSITIVE_INFINITY;
+    let nearestEdgeNx = 1;
+    let nearestEdgeNy = 0;
+    let nearestInsideDistance = Number.POSITIVE_INFINITY;
+    let maxSigned = -Number.POSITIVE_INFINITY;
+    let maxNx = 1;
+    let maxNy = 0;
+
+    for (let k = 0; k < vertices.length; k++) {
+      const p0 = vertices[k];
+      const p1 = vertices[(k + 1) % vertices.length];
+      const ex = p1.x - p0.x;
+      const ey = p1.y - p0.y;
+      const el = Math.hypot(ex, ey) || 1;
+      const onx = ey / el;
+      const ony = -ex / el;
+      const signed = (lx - p0.x) * onx + (ly - p0.y) * ony;
+      if (signed > maxSigned) {
+        maxSigned = signed;
+        maxNx = onx;
+        maxNy = ony;
+      }
+      if (-signed < nearestInsideDistance) {
+        nearestInsideDistance = -signed;
+        nearestEdgeNx = onx;
+        nearestEdgeNy = ony;
+      }
+      const q = this.closestPointOnSegment(lx, ly, p0.x, p0.y, p1.x, p1.y);
+      const dx = lx - q.x;
+      const dy = ly - q.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < closestD2) {
+        closestD2 = d2;
+        closestX = q.x;
+        closestY = q.y;
+      }
+    }
+
+    const outsideCore = maxSigned > 0;
+    let nx = maxNx;
+    let ny = maxNy;
+    let signedCoreDistance = maxSigned;
+    if (outsideCore) {
+      const dx = lx - closestX;
+      const dy = ly - closestY;
+      const dl = Math.hypot(dx, dy);
+      if (dl > 1e-12) {
+        nx = dx / dl;
+        ny = dy / dl;
+        signedCoreDistance = dl;
+      }
+    } else {
+      nx = nearestEdgeNx;
+      ny = nearestEdgeNy;
+      signedCoreDistance = -Math.max(0, nearestInsideDistance);
+    }
+    const qx = closestX + nx * round;
+    const qy = closestY + ny * round;
+    const value = round - signedCoreDistance;
+    return { value, gx: -nx, gy: -ny, nx, ny, x: qx, y: qy, distance: Math.hypot(lx - qx, ly - qy) };
   }
 
   private solvePairContact(i: number, j: number): PairContact | null {
@@ -1520,10 +1954,14 @@ export class DEMSim {
     const normalDot = prevCandidate.nx * merged.nx + prevCandidate.ny * merged.ny;
     if (normalDot < SUPPORT_AXIS_LOCK_DOT) return false;
     const minRadius = Math.min(this.particleRadius(i), this.particleRadius(j));
+    const g5Pair = this.isSymbolicG5(i) || this.isSymbolicG5(j);
+    const symbolicPair = g5Pair || this.isSymbolic(i) || this.isSymbolic(j);
+    const absoluteBand = g5Pair ? 0.055 : symbolicPair ? 0.045 : SUPPORT_AXIS_LOCK_ABSOLUTE_BAND;
+    const overlapFraction = g5Pair ? 0.18 : symbolicPair ? 0.15 : SUPPORT_AXIS_LOCK_OVERLAP_FRACTION;
     const band = Math.max(
-      SUPPORT_AXIS_LOCK_ABSOLUTE_BAND,
+      absoluteBand,
       minRadius * 0.006,
-      Math.max(prevCandidate.overlap, merged.overlap) * SUPPORT_AXIS_LOCK_OVERLAP_FRACTION,
+      Math.max(prevCandidate.overlap, merged.overlap) * overlapFraction,
     );
     return prevCandidate.overlap <= merged.overlap + band;
   }
@@ -1574,6 +2012,7 @@ export class DEMSim {
       piy: piy / sumW,
       pjx: pjx / sumW,
       pjy: pjy / sumW,
+      feature: best.feature ?? 0,
     };
   }
 
@@ -1581,7 +2020,7 @@ export class DEMSim {
     if (!prev || prev.nx === undefined || prev.ny === undefined) return contact;
     const dot = contact.nx * prev.nx + contact.ny * prev.ny;
     if (dot <= 0.45) return contact;
-    const blend = 0.35;
+    const blend = this.supportContactNormalBlend(i, j);
     const nxRaw = contact.nx * (1 - blend) + prev.nx * blend;
     const nyRaw = contact.ny * (1 - blend) + prev.ny * blend;
     const len = Math.hypot(nxRaw, nyRaw);
@@ -1603,18 +2042,20 @@ export class DEMSim {
     const totalRadius = ri + rj;
     const candidates: PairCandidate[] = [];
 
-    for (const vertex of vi) {
+    for (let va = 0; va < vi.length; va++) {
+      const vertex = vi[va];
       for (let b0 = 0; b0 < vj.length; b0++) {
         const b1 = (b0 + 1) % vj.length;
         const q = this.closestPointOnSegment(vertex.x, vertex.y, vj[b0].x, vj[b0].y, vj[b1].x, vj[b1].y);
-        this.addPolygonPairCandidate(candidates, vertex.x, vertex.y, q.x, q.y, ri, rj, totalRadius, i, j);
+        this.addPolygonPairCandidate(candidates, vertex.x, vertex.y, q.x, q.y, ri, rj, totalRadius, i, j, 10000 + va * 128 + b0);
       }
     }
-    for (const vertex of vj) {
+    for (let vb = 0; vb < vj.length; vb++) {
+      const vertex = vj[vb];
       for (let a0 = 0; a0 < vi.length; a0++) {
         const a1 = (a0 + 1) % vi.length;
         const q = this.closestPointOnSegment(vertex.x, vertex.y, vi[a0].x, vi[a0].y, vi[a1].x, vi[a1].y);
-        this.addPolygonPairCandidate(candidates, q.x, q.y, vertex.x, vertex.y, ri, rj, totalRadius, i, j);
+        this.addPolygonPairCandidate(candidates, q.x, q.y, vertex.x, vertex.y, ri, rj, totalRadius, i, j, 20000 + vb * 128 + a0);
       }
     }
     for (let a0 = 0; a0 < vi.length; a0++) {
@@ -1622,7 +2063,7 @@ export class DEMSim {
       for (let b0 = 0; b0 < vj.length; b0++) {
         const b1 = (b0 + 1) % vj.length;
         const q = this.closestPointsBetweenSegments(vi[a0], vi[a1], vj[b0], vj[b1]);
-        this.addPolygonPairCandidate(candidates, q.ax, q.ay, q.bx, q.by, ri, rj, totalRadius, i, j);
+        this.addPolygonPairCandidate(candidates, q.ax, q.ay, q.bx, q.by, ri, rj, totalRadius, i, j, 30000 + a0 * 128 + b0);
       }
     }
 
@@ -2296,8 +2737,9 @@ export class DEMSim {
   }
 
   private orientWallContact(contact: WallContact, prev: ContactState | undefined): WallContact {
-    void prev;
-    return contact;
+    if (!prev || prev.nx === undefined || prev.ny === undefined) return contact;
+    if (contact.nx * prev.nx + contact.ny * prev.ny >= 0) return contact;
+    return { ...contact, nx: -contact.nx, ny: -contact.ny, tx: -contact.tx, ty: -contact.ty };
   }
 
   private mergeWallContacts(contacts: WallContact[]) {
@@ -2469,8 +2911,9 @@ export class DEMSim {
 
     if (!testAxes(vi) || !testAxes(vj) || !Number.isFinite(bestOverlap)) return null;
 
-    const pi = this.supportPointWorld(i, bestNx, bestNy);
-    const pj = this.supportPointWorld(j, -bestNx, -bestNy);
+    const manifold = this.polygonIntersectionCentroid(vi, vj);
+    const pi = manifold ?? this.supportPointWorld(i, bestNx, bestNy);
+    const pj = manifold ?? this.supportPointWorld(j, -bestNx, -bestNy);
     return {
       nx: bestNx,
       ny: bestNy,
@@ -2481,7 +2924,80 @@ export class DEMSim {
       piy: pi.y,
       pjx: pj.x,
       pjy: pj.y,
+      feature: 40000,
     };
+  }
+
+  private polygonIntersectionCentroid(a: PolygonVertex[], b: PolygonVertex[]) {
+    const points: PolygonVertex[] = [];
+    for (const point of a) {
+      if (this.pointInsideConvexPolygon(point, b)) this.pushUniquePoint(points, point);
+    }
+    for (const point of b) {
+      if (this.pointInsideConvexPolygon(point, a)) this.pushUniquePoint(points, point);
+    }
+    for (let i = 0; i < a.length; i++) {
+      const a0 = a[i];
+      const a1 = a[(i + 1) % a.length];
+      for (let j = 0; j < b.length; j++) {
+        const p = this.segmentIntersectionPoint(a0, a1, b[j], b[(j + 1) % b.length]);
+        if (p) this.pushUniquePoint(points, p);
+      }
+    }
+    if (points.length <= 0) return null;
+    let x = 0;
+    let y = 0;
+    for (const point of points) {
+      x += point.x;
+      y += point.y;
+    }
+    return { x: x / points.length, y: y / points.length, lx: 0, ly: 0 };
+  }
+
+  private pointInsideConvexPolygon(point: PolygonVertex, vertices: PolygonVertex[]) {
+    if (vertices.length < 3) return false;
+    const orientation = this.polygonSignedArea(vertices);
+    const sign = orientation >= 0 ? 1 : -1;
+    const eps = 1e-7;
+    for (let i = 0; i < vertices.length; i++) {
+      const a = vertices[i];
+      const b = vertices[(i + 1) % vertices.length];
+      const cross = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
+      if (cross * sign < -eps) return false;
+    }
+    return true;
+  }
+
+  private polygonSignedArea(vertices: PolygonVertex[]) {
+    let area = 0;
+    for (let i = 0; i < vertices.length; i++) {
+      const a = vertices[i];
+      const b = vertices[(i + 1) % vertices.length];
+      area += a.x * b.y - b.x * a.y;
+    }
+    return 0.5 * area;
+  }
+
+  private segmentIntersectionPoint(a0: PolygonVertex, a1: PolygonVertex, b0: PolygonVertex, b1: PolygonVertex): PolygonVertex | null {
+    const ax = a1.x - a0.x;
+    const ay = a1.y - a0.y;
+    const bx = b1.x - b0.x;
+    const by = b1.y - b0.y;
+    const den = ax * by - ay * bx;
+    if (Math.abs(den) <= 1e-9) return null;
+    const cx = b0.x - a0.x;
+    const cy = b0.y - a0.y;
+    const ta = (cx * by - cy * bx) / den;
+    const tb = (cx * ay - cy * ax) / den;
+    if (ta < -1e-7 || ta > 1 + 1e-7 || tb < -1e-7 || tb > 1 + 1e-7) return null;
+    return { x: a0.x + ax * ta, y: a0.y + ay * ta };
+  }
+
+  private pushUniquePoint(points: PolygonVertex[], point: PolygonVertex) {
+    for (const existing of points) {
+      if ((existing.x - point.x) ** 2 + (existing.y - point.y) ** 2 <= 1e-8) return;
+    }
+    points.push({ x: point.x, y: point.y });
   }
 
   private projectPolygonVertices(vertices: PolygonVertex[], nx: number, ny: number) {
@@ -2527,6 +3043,50 @@ export class DEMSim {
     return biasedNormalVelocity < 0 ? -dampingC(mEff, stiffness, restitution) * biasedNormalVelocity : 0;
   }
 
+  private contactRollingTorqueLimit(slidingFriction: number, normalForce: number, radius: number) {
+    if (normalForce <= 0 || radius <= 0) return 0;
+    const coeff = Math.max(0, this.p.rollingDrag, Math.max(0, slidingFriction) * FRICTION_TO_ROLLING_RESISTANCE);
+    return coeff * normalForce * radius;
+  }
+
+  private tangentialEffectiveMassPair(
+    i: number,
+    j: number,
+    rix: number,
+    riy: number,
+    rjx: number,
+    rjy: number,
+    tx: number,
+    ty: number,
+  ) {
+    const ci = this.cross2(rix, riy, tx, ty);
+    const cj = this.cross2(rjx, rjy, tx, ty);
+    const invMass =
+      1 / Math.max(1e-9, this.m[i]) +
+      1 / Math.max(1e-9, this.m[j]) +
+      (ci * ci) / Math.max(1e-9, this.I[i]) +
+      (cj * cj) / Math.max(1e-9, this.I[j]);
+    return invMass > 1e-12 ? 1 / invMass : 0;
+  }
+
+  private tangentialEffectiveMassWall(i: number, rix: number, riy: number, tx: number, ty: number) {
+    const ci = this.cross2(rix, riy, tx, ty);
+    const invMass = 1 / Math.max(1e-9, this.m[i]) + (ci * ci) / Math.max(1e-9, this.I[i]);
+    return invMass > 1e-12 ? 1 / invMass : 0;
+  }
+
+  private staticFrictionVelocityThreshold(radius: number, stepDt: number) {
+    if (stepDt <= 0) return 0;
+    return Math.max(0.25, Math.min(18, (Math.max(1, radius) * 0.0012) / stepDt));
+  }
+
+  private applyStaticRollingResistance(torque: number, limit: number) {
+    if (!Number.isFinite(torque) || !Number.isFinite(limit) || limit <= 0) return torque;
+    const magnitude = Math.abs(torque);
+    if (magnitude <= limit) return 0;
+    return torque - Math.sign(torque) * limit;
+  }
+
   private addPolygonPairCandidate(
     candidates: PairCandidate[],
     ax: number,
@@ -2538,16 +3098,13 @@ export class DEMSim {
     totalRadius: number,
     i: number,
     j: number,
+    feature: number,
   ) {
     let nx = bx - ax;
     let ny = by - ay;
     let dist = Math.hypot(nx, ny);
     const primitiveDistance = dist;
-    if (dist <= 1e-9) {
-      nx = this.x[j] - this.x[i];
-      ny = this.y[j] - this.y[i];
-      dist = Math.hypot(nx, ny) || 1;
-    }
+    if (dist <= this.polygonDegeneratePairDistance(totalRadius)) return;
     nx /= dist;
     ny /= dist;
     const overlap = totalRadius - primitiveDistance;
@@ -2560,7 +3117,12 @@ export class DEMSim {
       piy: ay + ny * radiusA,
       pjx: bx - nx * radiusB,
       pjy: by - ny * radiusB,
+      feature,
     });
+  }
+
+  private polygonDegeneratePairDistance(totalRadius: number) {
+    return Math.max(1e-5, totalRadius * POLYGON_DEGENERATE_PAIR_DISTANCE_FRACTION);
   }
 
   private addPolygonWallCandidate(
@@ -2653,22 +3215,27 @@ export class DEMSim {
   }
 
   private polygonCoreVerticesWorld(i: number): PolygonVertex[] {
+    const local = this.polygonCoreVerticesLocal(i);
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
+    return local.map((vertex) => ({
+      x: this.x[i] + c * vertex.x - s * vertex.y,
+      y: this.y[i] + s * vertex.x + c * vertex.y,
+    }));
+  }
+
+  private polygonCoreVerticesLocal(i: number): PolygonVertex[] {
     const sides = this.polygonEdges(i);
     const round = this.polygonRoundRadius(i, sides);
     const coreA = Math.max(1e-6, this.a[i] - round);
     const coreB = Math.max(1e-6, this.b[i] - round);
-    const c = this.orientationCos(i);
-    const s = this.orientationSin(i);
     const angleOffset = Math.PI / sides;
     const vertices: PolygonVertex[] = [];
     for (let k = 0; k < sides; k++) {
       const a = angleOffset + (2 * Math.PI * k) / sides;
       const lx = coreA * Math.cos(a);
       const ly = coreB * Math.sin(a);
-      vertices.push({
-        x: this.x[i] + c * lx - s * ly,
-        y: this.y[i] + s * lx + c * ly,
-      });
+      vertices.push({ x: lx, y: ly });
     }
     return vertices;
   }
@@ -2806,6 +3373,16 @@ export class DEMSim {
     return this.shape[i] === PARTICLE_SHAPE_KAN;
   }
 
+  private isSymbolicG5(i: number) {
+    return this.isSymbolic(i) && this.superellipsePower[i] >= 4.5;
+  }
+
+  private supportContactNormalBlend(i: number, j: number) {
+    if (this.isSymbolicG5(i) || this.isSymbolicG5(j)) return 0.55;
+    if (this.isSymbolic(i) || this.isSymbolic(j)) return 0.45;
+    return 0.35;
+  }
+
   private isSharpSupportParticle(i: number) {
     return this.isSymbolic(i) || (this.shape[i] === PARTICLE_SHAPE_POLYGON && !this.isCircularPolygon(i));
   }
@@ -2816,11 +3393,30 @@ export class DEMSim {
   }
 
   private pairOverlapForForce(i: number, j: number, overlap: number) {
+    if (
+      (this.shape[i] === PARTICLE_SHAPE_POLYGON && !this.isCircularPolygon(i)) ||
+      (this.shape[j] === PARTICLE_SHAPE_POLYGON && !this.isCircularPolygon(j))
+    ) {
+      return this.sharpPolygonOverlapForForce(overlap, Math.min(this.particleRadius(i), this.particleRadius(j)));
+    }
     if (!this.isSymbolic(i) && !this.isSymbolic(j)) return overlap;
     const minRadius = Math.min(this.particleRadius(i), this.particleRadius(j));
     const limit = Math.max(0.75, SYMBOLIC_OVERLAP_LINEAR_LIMIT_FRACTION * minRadius);
     if (overlap <= limit) return overlap;
     return limit + (overlap - limit) * SYMBOLIC_OVERLAP_EXTRA_FORCE_FRACTION;
+  }
+
+  private wallOverlapForForce(i: number, overlap: number) {
+    if (this.shape[i] === PARTICLE_SHAPE_POLYGON && !this.isCircularPolygon(i)) {
+      return this.sharpPolygonOverlapForForce(overlap, this.particleRadius(i));
+    }
+    return overlap;
+  }
+
+  private sharpPolygonOverlapForForce(overlap: number, radius: number) {
+    const limit = Math.max(0.5, POLYGON_OVERLAP_LINEAR_LIMIT_FRACTION * Math.max(1, radius));
+    if (overlap <= limit) return overlap;
+    return limit + (overlap - limit) * POLYGON_OVERLAP_EXTRA_FORCE_FRACTION;
   }
 
   private pairContactReleaseBand(i: number, j: number) {
@@ -2875,7 +3471,11 @@ export class DEMSim {
     const dlx = c * dirx + s * diry;
     const dly = -s * dirx + c * diry;
     if (this.shape[i] === PARTICLE_SHAPE_KAN) {
-      const { lx, ly } = kanSupportPointLocal(this.superellipsePower[i], dlx, dly, this.a[i], this.b[i]);
+      const support =
+        this.p.contactAlgorithm === 'symbolic-gradient'
+          ? kanBoundarySupportPointLocal(this.superellipsePower[i], dlx, dly, this.a[i], this.b[i])
+          : kanSupportPointLocal(this.superellipsePower[i], dlx, dly, this.a[i], this.b[i]);
+      const { lx, ly } = support;
       return {
         x: this.x[i] + c * lx - s * ly,
         y: this.y[i] + s * lx + c * ly,
@@ -2930,7 +3530,13 @@ export class DEMSim {
     const c = this.orientationCos(i);
     const s = this.orientationSin(i);
     if (this.shape[i] === PARTICLE_SHAPE_KAN) {
-      const local = kanNormalLocal(this.superellipsePower[i], lx, ly, this.a[i], this.b[i]);
+      const local =
+        this.p.contactAlgorithm === 'symbolic-gradient'
+          ? (() => {
+              const implicit = kanImplicitLocal(this.superellipsePower[i], lx, ly, this.a[i], this.b[i]);
+              return { x: implicit.nx, y: implicit.ny };
+            })()
+          : kanNormalLocal(this.superellipsePower[i], lx, ly, this.a[i], this.b[i]);
       const nx = c * local.x - s * local.y;
       const ny = s * local.x + c * local.y;
       const nl = Math.hypot(nx, ny);
@@ -3007,7 +3613,7 @@ export class DEMSim {
 
   private polygonRoundRadius(i: number, sides: number) {
     const radius = Math.min(this.a[i], this.b[i]);
-    return Math.max(0.75, Math.min(radius * 0.18, radius * Math.sin(Math.PI / Math.max(3, sides)) * 0.35));
+    return Math.min(POLYGON_CONTACT_SKIN_MAX, Math.max(POLYGON_CONTACT_SKIN_MIN, radius * POLYGON_CONTACT_SKIN_FRACTION));
   }
 
   private smoothstep(value: number) {

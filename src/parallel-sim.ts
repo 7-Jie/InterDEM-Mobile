@@ -6,6 +6,8 @@ import { WebGPUSphereForceSolver } from './webgpu-sphere-forces';
 const DEFAULT_WORKER_CAP = 12;
 const ABSOLUTE_WORKER_CAP = 128;
 const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
+const POLYGON_CONTACT_ANGULAR_DAMPING = 0.6;
+const SYMBOLIC_CONTACT_ANGULAR_DAMPING = 1.5;
 
 export interface ParallelSimOptions {
   workerCount?: number;
@@ -18,6 +20,7 @@ interface WorkerResult {
   fx: Float32Array;
   fy: Float32Array;
   torque: Float32Array;
+  rollingTorqueLimit: Float32Array;
   contactCount: number;
 }
 
@@ -143,6 +146,7 @@ export class ParallelSimController {
       const fx = new Float32Array(stepParticleCount);
       const fy = new Float32Array(stepParticleCount);
       const torque = new Float32Array(stepParticleCount);
+      const rollingTorqueLimit = new Float32Array(stepParticleCount);
 
       for (const result of results) {
         totalContacts += result.contactCount;
@@ -150,6 +154,7 @@ export class ParallelSimController {
           fx[i] += result.fx[i];
           fy[i] += result.fy[i];
           torque[i] += result.torque[i];
+          rollingTorqueLimit[i] += result.rollingTorqueLimit?.[i] ?? 0;
         }
       }
 
@@ -160,7 +165,7 @@ export class ParallelSimController {
         this.sim.contactFy[i] = fy[i];
       }
 
-      await this.integrate(stepParticleCount, fx, fy, torque, stepDt);
+      await this.integrate(stepParticleCount, fx, fy, torque, stepDt, rollingTorqueLimit);
     }
 
     this.sim.contactCount = totalContacts;
@@ -214,6 +219,7 @@ export class ParallelSimController {
       th: this.sim.th.slice(0, n),
       w: this.sim.w.slice(0, n),
       m: this.sim.m.slice(0, n),
+      I: this.sim.I.slice(0, n),
       wx0: this.sim.wx0.slice(0, nWalls),
       wy0: this.sim.wy0.slice(0, nWalls),
       wx1: this.sim.wx1.slice(0, nWalls),
@@ -296,7 +302,10 @@ export class ParallelSimController {
     console.warn(`[ParallelSim] Falling back to single-thread mode: ${reason}`);
   }
 
-  private async integrate(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number) {
+  private async integrate(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number, rollingTorqueLimit?: Float32Array) {
+    if (rollingTorqueLimit) {
+      for (let i = 0; i < stepParticleCount; i++) torque[i] = applyStaticRollingResistance(torque[i], rollingTorqueLimit[i]);
+    }
     if (this.gpuIntegrator) {
       const usedGpu = await this.gpuIntegrator.integrate(this.sim, fx, fy, torque, stepDt, stepParticleCount);
       if (usedGpu) {
@@ -305,10 +314,10 @@ export class ParallelSimController {
       }
       this.lastStepBackend = 'CPU integration';
     }
-    this.integrateCPU(stepParticleCount, fx, fy, torque, stepDt);
+    this.integrateCPU(stepParticleCount, fx, fy, torque, stepDt, rollingTorqueLimit);
   }
 
-  private integrateCPU(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number) {
+  private integrateCPU(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number, rollingTorqueLimit?: Float32Array) {
     this.lastStepBackend = 'CPU integration';
     const { x, y, vx, vy, ax, ay, w, th, m, I, a, b, shape } = this.sim;
     const damp = Math.max(0, this.sim.p.damp);
@@ -343,12 +352,12 @@ export class ParallelSimController {
         shape[i] === PARTICLE_SHAPE_POLYGON &&
         this.sim.superellipsePower[i] < POLYGON_CIRCULAR_CONTACT_EDGES &&
         this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
-          ? 6
+          ? POLYGON_CONTACT_ANGULAR_DAMPING
           : 0;
       const symbolicContactDamp =
         shape[i] === PARTICLE_SHAPE_KAN &&
         this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
-          ? 1.5
+          ? SYMBOLIC_CONTACT_ANGULAR_DAMPING
           : 0;
       const wDamp = 1 / (1 + (wDampBase + polygonContactDamp + symbolicContactDamp) * stepDt);
       w[i] = (w[i] + alph * stepDt) * wDamp;
@@ -373,6 +382,13 @@ function canUseSharedMemory() {
   );
 }
 
+function applyStaticRollingResistance(torque: number, limit: number) {
+  if (!Number.isFinite(torque) || !Number.isFinite(limit) || limit <= 0) return torque;
+  const magnitude = Math.abs(torque);
+  if (magnitude <= limit) return 0;
+  return torque - Math.sign(torque) * limit;
+}
+
 class SharedSnapshotBuffers {
   readonly x: Float32Array;
   readonly y: Float32Array;
@@ -385,6 +401,7 @@ class SharedSnapshotBuffers {
   readonly th: Float32Array;
   readonly w: Float32Array;
   readonly m: Float32Array;
+  readonly I: Float32Array;
   readonly wx0: Float32Array;
   readonly wy0: Float32Array;
   readonly wx1: Float32Array;
@@ -412,6 +429,7 @@ class SharedSnapshotBuffers {
     this.th = sharedFloat32(maxN);
     this.w = sharedFloat32(maxN);
     this.m = sharedFloat32(maxN);
+    this.I = sharedFloat32(maxN);
     this.wx0 = sharedFloat32(maxWalls);
     this.wy0 = sharedFloat32(maxWalls);
     this.wx1 = sharedFloat32(maxWalls);
@@ -440,6 +458,7 @@ class SharedSnapshotBuffers {
     this.th.set(sim.th.subarray(0, n));
     this.w.set(sim.w.subarray(0, n));
     this.m.set(sim.m.subarray(0, n));
+    this.I.set(sim.I.subarray(0, n));
     this.wx0.set(sim.wx0.subarray(0, nWalls));
     this.wy0.set(sim.wy0.subarray(0, nWalls));
     this.wx1.set(sim.wx1.subarray(0, nWalls));
@@ -476,6 +495,7 @@ class SharedSnapshotBuffers {
       th: this.th.subarray(0, n),
       w: this.w.subarray(0, n),
       m: this.m.subarray(0, n),
+      I: this.I.subarray(0, n),
       wx0: this.wx0.subarray(0, nWalls),
       wy0: this.wy0.subarray(0, nWalls),
       wx1: this.wx1.subarray(0, nWalls),

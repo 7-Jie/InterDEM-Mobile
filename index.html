@@ -178,6 +178,45 @@
       -webkit-tap-highlight-color: transparent;
     }
 
+    #topbar > .btn,
+    #topbar > .menu-group > summary.btn,
+    #toolbar > .btn,
+    #toolbar > .menu-group > summary.btn {
+      font-size: 11px;
+      line-height: 1;
+      font-weight: 800;
+    }
+
+    .btn.icon-btn {
+      width: 34px;
+      min-width: 34px;
+      padding: 6px;
+      gap: 0;
+    }
+
+    .btn-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      color: currentColor;
+      pointer-events: none;
+    }
+
+    .btn-icon svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+    }
+
+    .btn.help-btn .btn-icon {
+      font-size: 17px;
+      line-height: 1;
+      font-weight: 900;
+    }
+
     .btn:hover {
       background: linear-gradient(180deg, rgba(38, 87, 113, 1), rgba(22, 55, 75, 1));
       border-color: rgba(110, 184, 222, 0.92);
@@ -225,6 +264,25 @@
     .btn.status-btn.error::before {
       background: #ff7a7a;
       box-shadow: 0 0 0 2px rgba(255, 122, 122, 0.18);
+    }
+
+    .btn.tilt-btn {
+      color: #9aa8b5;
+    }
+
+    .btn.tilt-btn.active {
+      color: var(--green);
+      border-color: rgba(116, 245, 161, 0.86);
+      background: linear-gradient(180deg, rgba(25, 73, 49, 0.98), rgba(15, 49, 34, 0.98));
+    }
+
+    .btn.tilt-btn.pending {
+      color: var(--amber);
+    }
+
+    .btn.tilt-btn.error {
+      color: #ff8d8d;
+      border-color: rgba(255, 122, 122, 0.72);
     }
 
     .btn:disabled {
@@ -408,6 +466,36 @@
     .ui-combo-row {
       grid-template-columns: minmax(0, 1fr) 88px;
       align-items: end;
+    }
+
+    .ui-dt-readout {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ui-dt-edit-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 6px;
+      align-items: end;
+      margin-top: 8px;
+    }
+
+    .ui-dt-edit-row .ui-number {
+      min-width: 100px;
+    }
+
+    .ui-dt-edit-row input {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ui-dt-edit-row .btn {
+      min-height: 30px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      font-size: 10px;
+      line-height: 1;
+      box-shadow: none;
     }
 
     .ui-vector-grid {
@@ -671,6 +759,21 @@
         border-radius: 9px;
       }
 
+      .btn.icon-btn {
+        width: 30px;
+        min-width: 30px;
+        padding: 5px;
+      }
+
+      .btn-icon {
+        width: 15px;
+        height: 15px;
+      }
+
+      .ui-dt-edit-row {
+        grid-template-columns: minmax(0, 1fr) 48px 48px;
+      }
+
       .btn.status-btn::before {
         width: 8px;
         height: 8px;
@@ -696,19 +799,68 @@
   <div id="top-controls">
     <div id="top-controls-main">
       <div id="topbar">
-        <button class="btn secondary status-btn" id="btn-device-gravity" aria-live="polite">Tilt Off</button>
-        <button class="btn" id="btn-play">Pause</button>
-        <button class="btn secondary" id="btn-step">Step</button>
-        <button class="btn" id="btn-spawn">Spawn</button>
-        <button class="btn secondary" id="btn-fullscreen">Full</button>
+        <button class="btn secondary icon-btn tilt-btn" id="btn-device-gravity" aria-label="Tilt gravity off" title="Tilt gravity off" aria-live="polite">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="7.5" y="3.5" width="9" height="17" rx="2" transform="rotate(-16 12 12)"></rect>
+              <path d="M10 6.5l4.4-1.3"></path>
+              <path d="M11 18.6l2.6-.8"></path>
+            </svg>
+          </span>
+        </button>
+        <button class="btn icon-btn" id="btn-play" aria-label="Pause simulation" title="Pause simulation">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <rect x="7" y="5" width="3.8" height="14" rx="1" fill="currentColor"></rect>
+              <rect x="13.2" y="5" width="3.8" height="14" rx="1" fill="currentColor"></rect>
+            </svg>
+          </span>
+        </button>
+        <button class="btn secondary icon-btn" id="btn-step" aria-label="Step simulation" title="Step simulation">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M6.5 5.5v13l9.5-6.5-9.5-6.5z" fill="currentColor"></path>
+              <path d="M18 5v14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+            </svg>
+          </span>
+        </button>
+        <button class="btn icon-btn" id="btn-spawn" aria-label="Spawn particles" title="Spawn particles">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <circle cx="7.2" cy="8.2" r="3.1" fill="none" stroke="currentColor" stroke-width="1.9"></circle>
+              <circle cx="16.8" cy="6.8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"></circle>
+              <circle cx="14.4" cy="16.2" r="3.4" fill="none" stroke="currentColor" stroke-width="1.9"></circle>
+              <circle cx="6.2" cy="17.2" r="1.6" fill="currentColor"></circle>
+            </svg>
+          </span>
+        </button>
+        <button class="btn secondary icon-btn" id="btn-fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3H3v5"></path>
+              <path d="M16 3h5v5"></path>
+              <path d="M8 21H3v-5"></path>
+              <path d="M16 21h5v-5"></path>
+            </svg>
+          </span>
+        </button>
         <details class="menu-group" id="menu-theme">
-          <summary class="btn secondary">Theme</summary>
+          <summary class="btn secondary icon-btn" id="btn-theme" aria-label="Theme" title="Theme">
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 4l2.3 2h3.4L16 4l4 2.3-2.1 4.8-2.1-.9V20H8.2v-9.8l-2.1.9L4 6.3 8 4z"></path>
+                <path d="M10.2 6.1c.45 1 1.05 1.5 1.8 1.5s1.35-.5 1.8-1.5"></path>
+              </svg>
+            </span>
+          </summary>
           <div class="menu-panel">
             <button class="btn secondary" data-theme-choice="ocean">Ocean</button>
             <button class="btn secondary" data-theme-choice="aurora">Aurora</button>
           </div>
         </details>
-        <a class="btn secondary" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer">Help</a>
+        <a class="btn secondary icon-btn help-btn" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer" aria-label="Help" title="Help">
+          <span class="btn-icon" aria-hidden="true">?</span>
+        </a>
         <button class="btn secondary" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main">&lt;</button>
         <span class="hint" id="hint"></span>
       </div>

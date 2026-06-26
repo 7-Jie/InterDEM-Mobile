@@ -1,5 +1,6 @@
 const TWO_PI = Math.PI * 2;
 const KAN_CONTACT_SAMPLES = 512;
+const KAN_PROJECTION_ITERS = 3;
 
 export type KanShapeId = 1 | 3 | 5;
 
@@ -73,6 +74,33 @@ interface KanHullVertex {
   y: number;
 }
 
+interface KanFieldSample {
+  radius: number;
+  dr: number;
+  x: number;
+  y: number;
+}
+
+export interface KanImplicitLocal {
+  value: number;
+  gx: number;
+  gy: number;
+  nx: number;
+  ny: number;
+  tx: number;
+  ty: number;
+  boundaryX: number;
+  boundaryY: number;
+  angle: number;
+  gradientLength: number;
+}
+
+export interface KanProjectionLocal extends KanImplicitLocal {
+  x: number;
+  y: number;
+  distance: number;
+}
+
 const KAN_G1_HULL = buildKanHull(KAN_G1_RADII);
 const KAN_G3_HULL = buildKanHull(KAN_G3_RADII);
 const KAN_G5_HULL = buildKanHull(KAN_G5_RADII);
@@ -82,6 +110,12 @@ const KAN_G5_SUPPORT = buildKanSupportTable(KAN_G5_HULL);
 const KAN_G1_NORMAL = buildKanNormalTable(KAN_G1_HULL);
 const KAN_G3_NORMAL = buildKanNormalTable(KAN_G3_HULL);
 const KAN_G5_NORMAL = buildKanNormalTable(KAN_G5_HULL);
+const KAN_G1_FIELD = buildKanFieldTable(KAN_G1_RADII);
+const KAN_G3_FIELD = buildKanFieldTable(KAN_G3_RADII);
+const KAN_G5_FIELD = buildKanFieldTable(KAN_G5_RADII);
+const KAN_G1_BOUNDARY_SUPPORT = buildKanBoundarySupportTable(KAN_G1_FIELD);
+const KAN_G3_BOUNDARY_SUPPORT = buildKanBoundarySupportTable(KAN_G3_FIELD);
+const KAN_G5_BOUNDARY_SUPPORT = buildKanBoundarySupportTable(KAN_G5_FIELD);
 
 export function isKanParticleShape(shape: string) {
   return shape === 'kan-g1' || shape === 'kan-g3' || shape === 'kan-g5';
@@ -127,6 +161,20 @@ function kanNormalTableFromParameter(value: number) {
   return KAN_G1_NORMAL;
 }
 
+function kanFieldTableFromParameter(value: number) {
+  const id = kanShapeIdFromParameter(value);
+  if (id === 3) return KAN_G3_FIELD;
+  if (id === 5) return KAN_G5_FIELD;
+  return KAN_G1_FIELD;
+}
+
+function kanBoundarySupportTableFromParameter(value: number) {
+  const id = kanShapeIdFromParameter(value);
+  if (id === 3) return KAN_G3_BOUNDARY_SUPPORT;
+  if (id === 5) return KAN_G5_BOUNDARY_SUPPORT;
+  return KAN_G1_BOUNDARY_SUPPORT;
+}
+
 export function kanRadiusAtAngle(value: number, angle: number) {
   const radii = kanRadiiFromParameter(value);
   const n = radii.length;
@@ -146,6 +194,11 @@ export function kanPointLocal(value: number, angle: number, a: number, b: number
   };
 }
 
+export function kanBoundarySupportPointLocal(value: number, dirx: number, diry: number, a: number, b: number) {
+  const entry = sampleSupportTable(kanBoundarySupportTableFromParameter(value), Math.atan2(b * diry, a * dirx));
+  return { lx: a * entry.x, ly: b * entry.y };
+}
+
 export function kanSupportPointLocal(value: number, dirx: number, diry: number, a: number, b: number) {
   const entry = sampleSupportTable(kanSupportTableFromParameter(value), Math.atan2(b * diry, a * dirx));
   return { lx: a * entry.x, ly: b * entry.y };
@@ -162,6 +215,141 @@ export function kanNormalLocal(value: number, lx: number, ly: number, a: number,
     return { x: lx / fallback, y: ly / fallback };
   }
   return { x: bestNx / gl, y: bestNy / gl };
+}
+
+export function kanImplicitLocal(value: number, lx: number, ly: number, a: number, b: number): KanImplicitLocal {
+  const invA = 1 / Math.max(1e-12, a);
+  const invB = 1 / Math.max(1e-12, b);
+  const ux = lx * invA;
+  const uy = ly * invB;
+  let rho = Math.hypot(ux, uy);
+  let angle = Math.atan2(uy, ux);
+  if (rho <= 1e-12) {
+    rho = 1e-12;
+    angle = 0;
+  }
+
+  const field = sampleKanField(kanFieldTableFromParameter(value), angle);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const invRho = 1 / Math.max(1e-12, rho);
+  const invRho2 = invRho * invRho;
+  const dThetaDx = -uy * invRho2;
+  const dThetaDy = ux * invRho2;
+  const dRhoDx = ux * invRho;
+  const dRhoDy = uy * invRho;
+  const gradUx = field.dr * dThetaDx - dRhoDx;
+  const gradUy = field.dr * dThetaDy - dRhoDy;
+  const gx = gradUx * invA;
+  const gy = gradUy * invB;
+  const gl = Math.hypot(gx, gy);
+  let nx = cos;
+  let ny = sin;
+  if (Number.isFinite(gl) && gl > 1e-12) {
+    nx = -gx / gl;
+    ny = -gy / gl;
+  }
+  const nl = Math.hypot(nx, ny) || 1;
+  nx /= nl;
+  ny /= nl;
+  return {
+    value: field.radius - rho,
+    gx,
+    gy,
+    nx,
+    ny,
+    tx: -ny,
+    ty: nx,
+    boundaryX: a * field.radius * cos,
+    boundaryY: b * field.radius * sin,
+    angle,
+    gradientLength: Math.max(0, gl),
+  };
+}
+
+export function kanProjectLocal(value: number, lx: number, ly: number, a: number, b: number): KanProjectionLocal {
+  const radial = kanImplicitLocal(value, lx, ly, a, b);
+  let qx = lx;
+  let qy = ly;
+  let sample = radial;
+  for (let iter = 0; iter < KAN_PROJECTION_ITERS; iter++) {
+    const g2 = sample.gx * sample.gx + sample.gy * sample.gy;
+    if (!Number.isFinite(g2) || g2 <= 1e-18 || Math.abs(sample.value) <= 1e-5) break;
+    const step = sample.value / g2;
+    const nextX = qx - step * sample.gx;
+    const nextY = qy - step * sample.gy;
+    if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) break;
+    qx = nextX;
+    qy = nextY;
+    sample = kanImplicitLocal(value, qx, qy, a, b);
+  }
+
+  if (Math.abs(sample.value) > Math.abs(radial.value) || !Number.isFinite(qx) || !Number.isFinite(qy)) {
+    qx = radial.boundaryX;
+    qy = radial.boundaryY;
+    sample = kanImplicitLocal(value, qx, qy, a, b);
+  }
+  return {
+    ...sample,
+    value: radial.value,
+    x: qx,
+    y: qy,
+    distance: Math.hypot(lx - qx, ly - qy),
+  };
+}
+
+function buildKanFieldTable(radii: readonly number[]) {
+  const highRes = Array.from({ length: KAN_CONTACT_SAMPLES }, (_, index) => {
+    const angle = (TWO_PI * index) / KAN_CONTACT_SAMPLES;
+    return radiusFromTable(radii, angle);
+  });
+  const derivativeRadii = smoothCircularRadii(smoothCircularRadii(highRes));
+  const dTheta = TWO_PI / KAN_CONTACT_SAMPLES;
+  return highRes.map((radius, index) => {
+    const prev = derivativeRadii[(index + KAN_CONTACT_SAMPLES - 1) % KAN_CONTACT_SAMPLES];
+    const next = derivativeRadii[(index + 1) % KAN_CONTACT_SAMPLES];
+    const angle = (TWO_PI * index) / KAN_CONTACT_SAMPLES;
+    return {
+      radius,
+      dr: (next - prev) / (2 * dTheta),
+      x: radius * Math.cos(angle),
+      y: radius * Math.sin(angle),
+    };
+  });
+}
+
+function buildKanBoundarySupportTable(field: readonly KanFieldSample[]) {
+  const table = Array.from({ length: KAN_CONTACT_SAMPLES }, (_, index) => {
+    const angle = (TWO_PI * index) / KAN_CONTACT_SAMPLES;
+    const dirx = Math.cos(angle);
+    const diry = Math.sin(angle);
+    let bestDot = -Infinity;
+    let best = field[0];
+    for (const sample of field) {
+      const dot = sample.x * dirx + sample.y * diry;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = sample;
+      }
+    }
+    return { x: best.x, y: best.y };
+  });
+  return smoothPointTable(table);
+}
+
+function sampleKanField(table: readonly KanFieldSample[], angle: number) {
+  const n = table.length;
+  const wrapped = ((angle % TWO_PI) + TWO_PI) % TWO_PI;
+  const pos = (wrapped / TWO_PI) * n;
+  const i0 = Math.floor(pos) % n;
+  const i1 = (i0 + 1) % n;
+  const frac = pos - Math.floor(pos);
+  return {
+    radius: table[i0].radius * (1 - frac) + table[i1].radius * frac,
+    dr: table[i0].dr * (1 - frac) + table[i1].dr * frac,
+    x: table[i0].x * (1 - frac) + table[i1].x * frac,
+    y: table[i0].y * (1 - frac) + table[i1].y * frac,
+  };
 }
 
 function buildKanHull(radii: readonly number[]) {

@@ -1,5 +1,5 @@
 import type { CFDDragLaw, CFDSolverMode, CFDView, HydraulicBoundaryType } from './cfd';
-import type { ContactModel, ParticleShape } from './sim';
+import type { ContactAlgorithm, ContactModel, ParticleShape } from './sim';
 
 type MotionMode = 'idle' | 'running' | 'paused';
 type LayerId = 'dem' | 'env' | 'cfd' | 'post';
@@ -9,6 +9,7 @@ export interface UIState {
   spawnParticleShape: ParticleShape;
   symbolicParticleShape: ParticleShape;
   contactModel: ContactModel;
+  contactAlgorithm: ContactAlgorithm;
   particleDensity: number;
   superellipsePower: number;
   polygonEdges: number;
@@ -140,6 +141,11 @@ export type PostPlotMode = 'timeseries' | 'distribution' | 'stress-strain';
 export type ForceChainValue = 'total' | 'normal' | 'tangential';
 export type ForceChainColorMap = 'viridis' | 'plasma' | 'turbo' | 'fixed';
 export type PythonPreset = 'custom' | 'shear-test' | 'hopper-discharge' | 'settling-water';
+
+const DT_MIN_SECONDS = 0.000001;
+const DT_MAX_SECONDS = 0.1;
+const DT_MIN_MS = DT_MIN_SECONDS * 1000;
+const DT_MAX_MS = DT_MAX_SECONDS * 1000;
 
 export interface UIPostProcessingData {
   time: number;
@@ -298,12 +304,17 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(statsSection.body, 'CPU threads', 1, maxUiThreads(), 1, 'localCpuThreads', formatInteger);
   mkCheck(statsSection.body, 'WebGPU simulation', 'useWebGpuSimulation');
 
-  const contactSection = makeSection('Contact Model');
+  const contactSection = makeSection('Contact Model & Algorithm');
   demLayer.body.appendChild(contactSection.wrap);
   mkSelect(contactSection.body, 'Model', 'contactModel', [
     { label: 'Linear spring', value: 'linear' },
     { label: 'Hertz-Mindlin', value: 'hertz-mindlin' },
     { label: 'Hertz-Mindlin JKR', value: 'hertz-mindlin-jkr' },
+  ]);
+  mkSelect(contactSection.body, 'Contact algorithm', 'contactAlgorithm', [
+    { label: 'Symbolic gradient projection', value: 'symbolic-gradient' },
+    { label: 'Auto adaptive', value: 'auto' },
+    { label: 'Support manifold', value: 'support-manifold' },
   ]);
   mkRange(contactSection.body, 'kn', 1e4, 2e7, 1e4, 'kn', formatCompact);
   mkRange(contactSection.body, 'kt', 1e4, 2e7, 1e4, 'kt', formatCompact);
@@ -312,15 +323,15 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRange(contactSection.body, 'kt wall', 1e4, 2e7, 1e4, 'ktw', formatCompact);
   mkRange(contactSection.body, 'Restitution', 0.02, 0.95, 0.01, 'e', formatFixed2);
   mkRange(contactSection.body, 'Restitution wall', 0.02, 0.95, 0.01, 'ew', formatFixed2);
-  mkRange(contactSection.body, 'mu', 0.0, 1.2, 0.01, 'mu', formatFixed2);
-  mkRange(contactSection.body, 'mu wall', 0.0, 1.2, 0.01, 'muw', formatFixed2);
+  mkRange(contactSection.body, 'mu', 0.0, 3.0, 0.01, 'mu', formatFixed2);
+  mkRange(contactSection.body, 'mu wall', 0.0, 3.0, 0.01, 'muw', formatFixed2);
   mkRange(contactSection.body, 'Damping', 0.0, 4.0, 0.05, 'damp', formatFixed2);
-  mkRange(contactSection.body, 'Rolling drag', 0.0, 2.0, 0.02, 'rollingDrag', formatFixed2);
+  mkRange(contactSection.body, 'Rolling resistance', 0.0, 2.0, 0.02, 'rollingDrag', formatFixed2);
   mkRange(contactSection.body, 'Wall radius', 0, 12, 0.5, 'wallRadius', formatFixed1);
 
   const steppingSection = makeSection('Stepping');
   demLayer.body.appendChild(steppingSection.wrap);
-  mkRangeWithNumber(steppingSection.body, 'dt', 0.0001, 0.05, 0.0001, 'dt', formatMilliseconds);
+  mkTimestepControl(steppingSection.body, 'dt', 'dt');
   mkRange(steppingSection.body, 'Substeps', 1, 12, 1, 'substeps', formatInteger);
   mkRange(steppingSection.body, 'Cell size', 16, 96, 1, 'cell', formatInteger);
   mkRange(steppingSection.body, 'Max speed', 200, 4000, 50, 'maxSpeed', formatInteger);
@@ -483,7 +494,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   deviceGravityNote.className = 'ui-note';
   environmentSection.body.appendChild(deviceGravityNote);
 
-  const wallMotionSection = makeSection('Wall Motion');
+  const wallMotionSection = makeSection('Wall Functions');
   envLayer.body.appendChild(wallMotionSection.wrap);
   makeSubheading(wallMotionSection.body, 'Wall Kinematics');
   mkRangeWithNumber(wallMotionSection.body, 'Move speed', 0, 2000, 5, 'wallMotionSpeed', formatInteger);
@@ -1001,6 +1012,116 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
       sync();
       onChange();
       syncAll();
+    });
+
+    syncers.push(sync);
+    sync();
+    parent.appendChild(wrap);
+  }
+
+  function mkTimestepControl(parent: HTMLElement, label: string, key: 'dt') {
+    const wrap = document.createElement('div');
+    wrap.className = 'ui-field';
+
+    const header = document.createElement('div');
+    header.className = 'ui-field-head';
+    wrap.appendChild(header);
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    header.appendChild(name);
+
+    const value = document.createElement('span');
+    value.className = 'ui-dt-readout';
+    header.appendChild(value);
+
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(Math.log10(DT_MIN_MS));
+    input.max = String(Math.log10(DT_MAX_MS));
+    input.step = '0.001';
+    input.setAttribute('aria-label', 'Timestep in milliseconds');
+    wrap.appendChild(input);
+
+    const editRow = document.createElement('div');
+    editRow.className = 'ui-dt-edit-row';
+    wrap.appendChild(editRow);
+
+    const numberWrap = document.createElement('label');
+    numberWrap.className = 'ui-number';
+    editRow.appendChild(numberWrap);
+
+    const numberLabel = document.createElement('span');
+    numberLabel.textContent = 'Value (ms)';
+    numberWrap.appendChild(numberLabel);
+
+    const numberInput = document.createElement('input');
+    numberInput.type = 'text';
+    numberInput.inputMode = 'decimal';
+    numberInput.autocomplete = 'off';
+    numberInput.setAttribute('aria-label', 'Timestep value in milliseconds');
+    numberWrap.appendChild(numberInput);
+
+    const halfButton = document.createElement('button');
+    halfButton.type = 'button';
+    halfButton.className = 'btn secondary';
+    halfButton.textContent = 'x0.5';
+    halfButton.title = 'Halve timestep';
+    editRow.appendChild(halfButton);
+
+    const doubleButton = document.createElement('button');
+    doubleButton.type = 'button';
+    doubleButton.className = 'btn secondary';
+    doubleButton.textContent = 'x2';
+    doubleButton.title = 'Double timestep';
+    editRow.appendChild(doubleButton);
+
+    const clampSeconds = (seconds: number) => {
+      if (!Number.isFinite(seconds)) return state[key];
+      return Math.min(DT_MAX_SECONDS, Math.max(DT_MIN_SECONDS, seconds));
+    };
+
+    const secondsToSlider = (seconds: number) => Math.log10(Math.min(DT_MAX_MS, Math.max(DT_MIN_MS, seconds * 1000)));
+    const sliderToSeconds = (slider: number) => 10 ** slider / 1000;
+
+    const commit = (seconds: number) => {
+      state[key] = clampSeconds(seconds);
+      sync();
+      onChange();
+      syncAll();
+    };
+
+    const commitTextInput = () => {
+      const raw = numberInput.value.trim().replace(/ms$/i, '').trim();
+      const ms = Number(raw);
+      commit(Number.isFinite(ms) ? ms / 1000 : state[key]);
+    };
+
+    const sync = () => {
+      state[key] = clampSeconds(state[key]);
+      input.value = String(secondsToSlider(state[key]));
+      numberInput.value = formatTimestepMs(state[key] * 1000);
+      value.textContent = formatTimestepSeconds(state[key]);
+    };
+
+    input.addEventListener('input', () => {
+      commit(sliderToSeconds(parseFloat(input.value)));
+    });
+
+    numberInput.addEventListener('change', commitTextInput);
+    numberInput.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      commitTextInput();
+      numberInput.blur();
+    });
+
+    halfButton.addEventListener('click', () => {
+      commit(state[key] * 0.5);
+    });
+
+    doubleButton.addEventListener('click', () => {
+      commit(state[key] * 2);
     });
 
     syncers.push(sync);
@@ -1742,6 +1863,7 @@ type SelectKey =
   | 'spawnParticleShape'
   | 'symbolicParticleShape'
   | 'contactModel'
+  | 'contactAlgorithm'
   | 'cfdView'
   | 'cfdSolverMode'
   | 'cfdDragLaw'
@@ -1799,7 +1921,27 @@ function formatInteger(value: number) {
 }
 
 function formatMilliseconds(value: number) {
-  return `${(value * 1000).toFixed(2)} ms`;
+  const ms = value * 1000;
+  if (ms < 0.01) return `${trimFixed(ms, 4)} ms`;
+  if (ms < 1) return `${trimFixed(ms, 3)} ms`;
+  return `${trimFixed(ms, 2)} ms`;
+}
+
+function formatTimestepSeconds(value: number) {
+  if (value < 0.0001) return `${value.toExponential(3)} s`;
+  if (value < 0.01) return `${trimFixed(value, 6)} s`;
+  return `${trimFixed(value, 4)} s`;
+}
+
+function formatTimestepMs(value: number) {
+  if (value < 0.01) return trimFixed(value, 4);
+  if (value < 1) return trimFixed(value, 3);
+  if (value < 10) return trimFixed(value, 2);
+  return trimFixed(value, 1);
+}
+
+function trimFixed(value: number, digits: number) {
+  return value.toFixed(digits).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 }
 
 function steppingHealthText(state: UIState) {

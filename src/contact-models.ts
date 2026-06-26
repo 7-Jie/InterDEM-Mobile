@@ -44,6 +44,11 @@ export interface TangentialContactResult {
   slipped: boolean;
 }
 
+export interface TangentialContactOptions {
+  effectiveMass?: number;
+  staticVelocityThreshold?: number;
+}
+
 export interface ContactDiagnostics {
   contactTime: number;
   rayleighTime: number;
@@ -99,7 +104,7 @@ export function contactStiffnessFor(
   const reff = effectiveRadius(radiusA, radiusB);
   const root = Math.sqrt(Math.max(1e-9, reff * delta));
   const normalK = Math.max(1, 1.5 * kn * root);
-  const tangentialK = Math.max(1, kt * root);
+  const tangentialK = Math.max(1, kt * Math.max(root, 0.15));
   const adhesion =
     params.contactModel === 'hertz-mindlin-jkr'
       ? Math.max(0, 1.5 * Math.PI * Math.max(0, params.jkrSurfaceEnergy) * reff)
@@ -142,17 +147,37 @@ export function resolveTangentialContact(
   kt: number,
   ct: number,
   limit: number,
+  options: TangentialContactOptions = {},
 ): TangentialContactResult {
   let tangentialDisp = 0;
-  const tangentAligned = prev ? prev.tx * tx + prev.ty * ty >= 0.5 : false;
+  const prevMag = prev ? Math.hypot(prev.tx, prev.ty) : 0;
+  const tangentAligned = prev ? prevMag <= 1e-12 || Math.abs((prev.tx * tx + prev.ty * ty) / prevMag) >= 0.5 : false;
   const featureCompatible = prev ? prev.feature === feature || prev.feature === 0 || feature === 0 : false;
-  if (prev && tangentAligned && featureCompatible) {
+  const historyCompatible = Boolean(prev && tangentAligned && featureCompatible);
+  if (historyCompatible && prev) {
     tangentialDisp = prev.tx * tx + prev.ty * ty;
   }
   tangentialDisp += vt * dt;
 
   let force = -kt * tangentialDisp - ct * vt;
   let slipped = false;
+  const effectiveMass = Math.max(0, options.effectiveMass ?? 0);
+  const staticVelocityThreshold = Math.max(0, options.staticVelocityThreshold ?? 0);
+  if (
+    historyCompatible &&
+    limit > 0 &&
+    kt > 0 &&
+    dt > 0 &&
+    effectiveMass > 0 &&
+    Math.abs(vt) <= staticVelocityThreshold
+  ) {
+    const elasticForce = -kt * tangentialDisp;
+    const staticForce = elasticForce - (effectiveMass * vt) / dt;
+    if (Math.abs(staticForce) <= limit) {
+      force = staticForce;
+    }
+  }
+
   if (Math.abs(force) > limit) {
     force = Math.sign(force) * limit;
     tangentialDisp = kt > 0 ? (-force - ct * vt) / kt : 0;

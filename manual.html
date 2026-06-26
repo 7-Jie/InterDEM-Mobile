@@ -631,7 +631,7 @@
     <a href="#quick-start"><span class="en-only">Quick Start</span><span class="zh-only">快速开始</span></a>
     <a href="#controls"><span class="en-only">Control Panel</span><span class="zh-only">控制面板</span></a>
     <a href="#force-chains"><span class="en-only">Force Chains</span><span class="zh-only">力链可视化</span></a>
-    <a href="#contact-models"><span class="en-only">Contact Models</span><span class="zh-only">接触模型</span></a>
+    <a href="#contact-models"><span class="en-only">Contact Models & Algorithms</span><span class="zh-only">接触模型与算法</span></a>
     <a href="#sdf-levelset"><span class="en-only">SDF / Level Set</span><span class="zh-only">SDF / 水平集</span></a>
     <a href="#validation"><span class="en-only">Validation Cases</span><span class="zh-only">验证算例</span></a>
     <a href="#cfd-dem">CFD-DEM / VOF</a>
@@ -880,7 +880,8 @@
         </article>
         <article class="card">
           <h3>Contact Model</h3>
-          <p>Choose <code>Linear spring</code>, <code>Hertz-Mindlin</code>, or <code>Hertz-Mindlin JKR</code>, then use <code>kn</code>, <code>kt</code>, <code>kn wall</code>, <code>kt wall</code>, restitution, friction, damping, rolling drag, and wall radius to tune response.</p>
+          <p>Choose <code>Linear spring</code>, <code>Hertz-Mindlin</code>, or <code>Hertz-Mindlin JKR</code> as the force law, then choose the contact algorithm used to find contact normal, penetration, contact point, tangent direction, and torque arm.</p>
+          <p><code>Auto adaptive</code> keeps the current robust path, <code>Support manifold</code> exposes the support-function contact search, and <code>Symbolic gradient projection</code> uses the G1/G3/G5 2D implicit radial field for projection, gradient normals, contact points, and torque arms.</p>
           <p>The JKR option adds an adhesive pull-off term controlled by <code>JKR surface energy</code>. Keep this value at zero for non-cohesive granular tests.</p>
         </article>
         <article class="card">
@@ -1088,16 +1089,22 @@
 
     <section class="section" id="contact-models">
       <div class="section-header">
-        <h2><span class="en-only">Contact Models</span><span class="zh-only">接触模型</span></h2>
-        <span class="section-note"><span class="en-only">Linear and nonlinear DEM contact laws</span><span class="zh-only">线性与非线性 DEM 接触定律</span></span>
+        <h2><span class="en-only">Contact Models & Algorithms</span><span class="zh-only">接触模型与算法</span></h2>
+        <span class="section-note"><span class="en-only">Force laws and geometric contact search</span><span class="zh-only">力学定律与几何接触搜索</span></span>
       </div>
       <div class="zh-summary zh-only">
-        <p>接触模型包括线性弹簧、Hertz-Mindlin 和 Hertz-Mindlin JKR。JKR 适合带黏附的粉体或湿颗粒，干颗粒可把表面能设为零。线墙采用端帽与圆滑粗糙边界，减少椭圆颗粒碰到端点或齿尖时的非物理冲击。</p>
+        <p>接触模型决定力学定律，例如线性弹簧、Hertz-Mindlin 和 Hertz-Mindlin JKR；接触算法决定如何寻找接触法向、穿透量、投影点、切向和力矩臂。JKR 适合带黏附的粉体或湿颗粒，干颗粒可把表面能设为零。</p>
       </div>
       <ul class="list">
         <li><code>Linear spring</code> keeps the original force law with normal force proportional to overlap and constant tangential stiffness.</li>
         <li><code>Hertz-Mindlin</code> uses a nonlinear normal response proportional to overlap to the <code>3/2</code> power and a Mindlin-style tangential stiffness scaled by contact radius and overlap.</li>
         <li><code>Hertz-Mindlin JKR</code> extends Hertz-Mindlin with an adhesive JKR pull-off force. Use it for cohesive grains, powders, or wet contacts; keep the surface energy at zero for dry non-cohesive particles.</li>
+        <li><code>Symbolic gradient projection</code> is the default contact algorithm. It uses the imported G1/G3/G5 Level-2D cross-section as a positive-inside implicit radial field, and also uses analytic projection fields for sphere, ellipse, superellipse, and polygon contacts where available.</li>
+        <li><code>Auto adaptive</code> remains available: spheres use direct radius contacts, smooth oriented particles use support contacts, and sharp symbolic/polygon interactions use the stabilized support-manifold path.</li>
+        <li><code>Support manifold</code> explicitly uses nearby support directions and contact-history locking to reduce normal jumps for non-circular particles.</li>
+        <li>The tangential spring keeps small displacement history, so static friction can build before the Coulomb limit is reached instead of behaving like immediate sliding.</li>
+        <li><code>Rolling resistance</code> adds a dry contact moment that can hold a particle on a shallow incline until the contact moment exceeds its static rolling limit. Higher particle/wall friction also raises this rolling/tipping resistance.</li>
+        <li>For symbolic particle-particle contact, the intended force placement is: apply the force to the intruding node on particle A, and apply the opposite force at the projected surface point on particle B when that projection is available. The torque is computed from those actual force application points.</li>
         <li>The same shared contact-law module is used by particle-particle contacts, geometric walls, boundary walls, and worker physics.</li>
         <li>Open wall endpoints are keyed as separate contact features, so tangential history stays continuous when a particle moves from a wall interior toward a finite wall end.</li>
         <li>Hertz-Mindlin contacts can become stiff at larger overlaps, so reduce <code>dt</code> or increase <code>Substeps</code> if particles jitter or gain energy.</li>

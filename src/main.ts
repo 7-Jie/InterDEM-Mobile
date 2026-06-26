@@ -18,6 +18,9 @@ type GeometryKind = 'line' | 'polygon' | 'circle';
 type SelectionMode = 'none' | 'dynamic-wall' | 'factory' | 'sink';
 type DeviceGravityPermission = UIDeviceGravityStatus['permission'];
 
+const DEM_DT_MIN = 0.000001;
+const DEM_DT_MAX = 0.1;
+
 interface WallMotionConfig {
   vx: number;
   vy: number;
@@ -194,9 +197,57 @@ const panelToggleBtn = document.getElementById('panel-toggle') as HTMLButtonElem
 const uiRoot = document.getElementById('controls') as HTMLDivElement;
 const octx = overlay.getContext('2d')!;
 
+const ICON_PLAY = `
+  <span class="btn-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24">
+      <path d="M8 5v14l11-7-11-7z" fill="currentColor"></path>
+    </svg>
+  </span>`;
+const ICON_PAUSE = `
+  <span class="btn-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24">
+      <rect x="7" y="5" width="3.8" height="14" rx="1" fill="currentColor"></rect>
+      <rect x="13.2" y="5" width="3.8" height="14" rx="1" fill="currentColor"></rect>
+    </svg>
+  </span>`;
+const ICON_STEP = `
+  <span class="btn-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24">
+      <path d="M6.5 5.5v13l9.5-6.5-9.5-6.5z" fill="currentColor"></path>
+      <path d="M18 5v14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+    </svg>
+  </span>`;
+const ICON_FULLSCREEN_ENTER = `
+  <span class="btn-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 3H3v5"></path>
+      <path d="M16 3h5v5"></path>
+      <path d="M8 21H3v-5"></path>
+      <path d="M16 21h5v-5"></path>
+    </svg>
+  </span>`;
+const ICON_FULLSCREEN_EXIT = `
+  <span class="btn-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 4v5H4"></path>
+      <path d="M15 4v5h5"></path>
+      <path d="M9 20v-5H4"></path>
+      <path d="M15 20v-5h5"></path>
+    </svg>
+  </span>`;
+const ICON_TILT_PHONE = `
+  <span class="btn-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="7.5" y="3.5" width="9" height="17" rx="2" transform="rotate(-16 12 12)"></rect>
+      <path d="M10 6.5l4.4-1.3"></path>
+      <path d="M11 18.6l2.6-.8"></path>
+    </svg>
+  </span>`;
+
 const params: Params = {
-  particleShape: 'sphere',
+  particleShape: 'ellipse',
   contactModel: 'hertz-mindlin',
+  contactAlgorithm: 'symbolic-gradient',
   particleDensity: 2.5,
   superellipsePower: 4.0,
   polygonEdges: 6,
@@ -234,6 +285,7 @@ const uiState: UIState = {
   spawnParticleShape: 'ellipse',
   symbolicParticleShape: 'kan-g1',
   contactModel: params.contactModel,
+  contactAlgorithm: params.contactAlgorithm,
   particleDensity: params.particleDensity,
   superellipsePower: params.superellipsePower,
   polygonEdges: params.polygonEdges,
@@ -413,8 +465,9 @@ let forceChainDisplayStateRevision = -1;
 type Edge = 'left' | 'right';
 
 applyUIToParams();
+resize();
 syncDeviceGravityUI();
-seedParticles(180);
+seedInitialEllipses();
 setTool('gen');
 syncPanelToggle();
 syncTopControlsToggle();
@@ -532,7 +585,6 @@ for (const button of Array.from(document.querySelectorAll('[data-gen-shape]')) a
 }
 
 addEventListener('resize', resize);
-resize();
 
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
@@ -686,6 +738,10 @@ function applyUIToParams() {
     params.contactModel = uiState.contactModel;
     sim.invalidateContactHistory();
   }
+  if (params.contactAlgorithm !== uiState.contactAlgorithm) {
+    params.contactAlgorithm = uiState.contactAlgorithm;
+    sim.invalidateContactHistory();
+  }
   const nextSuperellipsePower = clamp(uiState.superellipsePower, 1.1, 8);
   if (Math.abs(params.superellipsePower - nextSuperellipsePower) > 1e-9) {
     params.superellipsePower = nextSuperellipsePower;
@@ -712,7 +768,7 @@ function applyUIToParams() {
   params.ew = uiState.ew;
   params.g = uiState.g;
   params.damp = uiState.damp;
-  params.dt = clamp(uiState.dt, 0.0001, 0.05);
+  params.dt = clamp(uiState.dt, DEM_DT_MIN, DEM_DT_MAX);
   uiState.dt = params.dt;
   params.substeps = Math.max(1, Math.round(uiState.substeps));
   params.rollingDrag = uiState.rollingDrag;
@@ -1049,22 +1105,23 @@ function syncDeviceGravityUI() {
   ui.setDeviceGravityStatus(status);
 
   if (!status.supported) {
-    deviceGravityBtn.textContent = 'Tilt N/A';
+    setIconButton(deviceGravityBtn, 'Tilt gravity unavailable', ICON_TILT_PHONE);
     deviceGravityBtn.disabled = true;
-    deviceGravityBtn.className = 'btn secondary status-btn error';
+    deviceGravityBtn.className = 'btn secondary icon-btn tilt-btn error';
     return;
   }
 
   deviceGravityBtn.disabled = false;
   if (status.active) {
-    deviceGravityBtn.textContent = 'Tilt Active';
-    deviceGravityBtn.className = 'btn secondary status-btn active';
+    setIconButton(deviceGravityBtn, 'Tilt gravity active', ICON_TILT_PHONE);
+    deviceGravityBtn.className = 'btn secondary icon-btn tilt-btn active';
   } else if (uiState.gravityControlMode === 'device') {
-    deviceGravityBtn.textContent = status.permission === 'denied' ? 'Tilt Blocked' : 'Tilt Waiting';
-    deviceGravityBtn.className = `btn secondary status-btn ${status.permission === 'denied' ? 'error' : 'pending'}`;
+    const blocked = status.permission === 'denied';
+    setIconButton(deviceGravityBtn, blocked ? 'Tilt gravity blocked' : 'Tilt gravity waiting', ICON_TILT_PHONE);
+    deviceGravityBtn.className = `btn secondary icon-btn tilt-btn ${blocked ? 'error' : 'pending'}`;
   } else {
-    deviceGravityBtn.textContent = 'Tilt Off';
-    deviceGravityBtn.className = 'btn secondary status-btn';
+    setIconButton(deviceGravityBtn, 'Tilt gravity off', ICON_TILT_PHONE);
+    deviceGravityBtn.className = 'btn secondary icon-btn tilt-btn';
   }
   updateTopControlsHideOffset();
 }
@@ -1110,6 +1167,37 @@ function seedParticles(count: number) {
   }
 }
 
+function seedInitialEllipses() {
+  const target = Math.max(16, Math.min(42, Math.round((canvas.width * canvas.height) / 44000)));
+  const radius = Math.max(4, uiState.radius);
+  const left = radius * 2;
+  const right = Math.max(left, canvas.width - radius * 2);
+  const top = Math.max(radius * 2, canvas.height * 0.08);
+  const bottom = Math.max(top + radius * 6, canvas.height * 0.38);
+  const minDistance = radius * 2.15;
+  const accepted: Array<{ x: number; y: number }> = [];
+  let added = 0;
+  let attempts = 0;
+  while (added < target && attempts < target * 80) {
+    attempts++;
+    const x = left + Math.random() * Math.max(1, right - left);
+    const y = top + Math.random() * Math.max(1, bottom - top);
+    if (accepted.some((point) => Math.hypot(point.x - x, point.y - y) < minDistance)) continue;
+    const p = addParticle(x, y, 'ellipse');
+    if (p < 0) continue;
+    sim.setParticleOrientation(p, (Math.random() - 0.5) * Math.PI);
+    accepted.push({ x, y });
+    added++;
+  }
+  while (added < target) {
+    const x = left + Math.random() * Math.max(1, right - left);
+    const y = top + Math.random() * Math.max(1, bottom - top);
+    const p = addParticle(x, y, 'ellipse');
+    if (p >= 0) sim.setParticleOrientation(p, (Math.random() - 0.5) * Math.PI);
+    added++;
+  }
+}
+
 function seedScenarioParticles(count: number) {
   if (presetScenario?.kind === 'shear') {
     const box = presetScenario.box;
@@ -1132,7 +1220,7 @@ function fillParticlesInBox(
   target: number,
   shape: UIState['particleShape'],
   marginScale = 1.25,
-) {
+): number {
   const radius = Math.max(4, uiState.radius);
   const margin = radius * marginScale;
   const spacing = particleSeedSpacing(shape, radius);
@@ -1142,11 +1230,13 @@ function fillParticlesInBox(
     for (let x = left + margin + rowOffset; x <= right - margin && added < target; x += spacing) {
       const p = addParticle(x, y, shape);
       if (p >= 0) {
-        sim.th[p] = shape === 'ellipse' ? ((added % 5) - 2) * 0.16 : 0;
+        if (shape === 'ellipse') sim.setParticleOrientation(p, ((added % 5) - 2) * 0.16);
+        else if (shape === 'sphere') sim.setParticleOrientation(p, 0);
         added++;
       }
     }
   }
+  return added;
 }
 
 function fillParticlesInPolygon(
@@ -1634,8 +1724,15 @@ function forceChainDisplayContactEdges() {
       continue;
     }
     const alpha = 0.45;
+    const positionAlpha = forceChainPositionBlend(existing.edge, edge);
     existing.edge = {
       ...edge,
+      ax: blendValue(existing.edge.ax, edge.ax, positionAlpha),
+      ay: blendValue(existing.edge.ay, edge.ay, positionAlpha),
+      bx: blendValue(existing.edge.bx, edge.bx, positionAlpha),
+      by: blendValue(existing.edge.by, edge.by, positionAlpha),
+      cx: blendValue(existing.edge.cx, edge.cx, positionAlpha),
+      cy: blendValue(existing.edge.cy, edge.cy, positionAlpha),
       force: existing.edge.force * (1 - alpha) + edge.force * alpha,
       normalForce: existing.edge.normalForce * (1 - alpha) + edge.normalForce * alpha,
       tangentialForce: existing.edge.tangentialForce * (1 - alpha) + edge.tangentialForce * alpha,
@@ -1647,6 +1744,23 @@ function forceChainDisplayContactEdges() {
     if (now - entry.lastSeen > holdMs) forceChainDisplayEdges.delete(id);
   }
   return Array.from(forceChainDisplayEdges.values(), (entry) => entry.edge);
+}
+
+function forceChainPositionBlend(previous: ContactNetworkEdge, next: ContactNetworkEdge) {
+  if (next.kind !== 'wall' || previous.kind !== 'wall') return 0.45;
+  const normalDot = previous.nx * next.nx + previous.ny * next.ny;
+  if (normalDot < 0.92) return 0.45;
+  const shift = Math.hypot(next.cx - previous.cx, next.cy - previous.cy);
+  if (!Number.isFinite(shift)) return 0.45;
+  if (shift > 24) return 0.45;
+  if (shift > 8) return 0.24;
+  return 0.08;
+}
+
+function blendValue(previous: number, next: number, alpha: number) {
+  if (!Number.isFinite(previous)) return next;
+  if (!Number.isFinite(next)) return previous;
+  return previous * (1 - alpha) + next * alpha;
 }
 
 function drawForceChainStatus(dpr: number, text: string) {
@@ -2122,7 +2236,7 @@ function runPythonControlScript(script: string) {
     }
     match = line.match(/^set_dt\(([-+0-9.eE]+)\)$/);
     if (match) {
-      uiState.dt = clamp(Number(match[1]), 0.0001, 0.05);
+      uiState.dt = clamp(Number(match[1]), DEM_DT_MIN, DEM_DT_MAX);
       applyUIToParams();
       continue;
     }
@@ -2154,6 +2268,12 @@ function runPythonControlScript(script: string) {
     match = line.match(/^set_contact\(['"]?(linear|hertz-mindlin|hertz-mindlin-jkr)['"]?\)$/);
     if (match) {
       uiState.contactModel = match[1] as UIState['contactModel'];
+      applyUIToParams();
+      continue;
+    }
+    match = line.match(/^set_contact_algorithm\(['"]?(auto|support-manifold|symbolic-gradient)['"]?\)$/);
+    if (match) {
+      uiState.contactAlgorithm = match[1] as UIState['contactAlgorithm'];
       applyUIToParams();
       continue;
     }
@@ -2216,7 +2336,7 @@ function shearOptionsFromArgs(args: Map<string, string>): Partial<ShearPresetOpt
     radius: numberArg(args, 'radius', NaN, 3, 32),
     initialRadius: numberArg(args, 'initial_radius', NaN, 2, 32),
     gravity: numberArg(args, 'gravity', NaN, 0, 3000),
-    dt: numberArg(args, 'dt', NaN, 0.0001, 0.05),
+    dt: numberArg(args, 'dt', NaN, DEM_DT_MIN, DEM_DT_MAX),
     growTime: numberArg(args, 'grow_time', NaN, 0, 20),
     compactSpeed: numberArg(args, 'compact_speed', NaN, 0, 200),
     compactTime: numberArg(args, 'compact_time', NaN, 0, 20),
@@ -2241,7 +2361,7 @@ function settlingOptionsFromArgs(args: Map<string, string>): Partial<SettlingPre
     fluidDensity: numberArg(args, 'fluid_density', NaN, 0.01, 20),
     viscosity: numberArg(args, 'viscosity', NaN, 0.1, 500),
     gravity: numberArg(args, 'gravity', NaN, 0, 3000),
-    dt: numberArg(args, 'dt', NaN, 0.0001, 0.05),
+    dt: numberArg(args, 'dt', NaN, DEM_DT_MIN, DEM_DT_MAX),
     startY: numberArg(args, 'start_y', NaN, 0.05, 0.85),
     dragLaw: dragLawArg(args, 'drag_law', 'schiller-naumann'),
     couplingStrength: numberArg(args, 'coupling_strength', NaN, 0, 4),
@@ -2253,7 +2373,7 @@ function hopperOptionsFromArgs(args: Map<string, string>): Partial<HopperPresetO
     particles: Math.round(numberArg(args, 'particles', NaN, 1, 10000)),
     radius: numberArg(args, 'radius', NaN, 3, 32),
     gravity: numberArg(args, 'gravity', NaN, 0, 3000),
-    dt: numberArg(args, 'dt', NaN, 0.0001, 0.05),
+    dt: numberArg(args, 'dt', NaN, DEM_DT_MIN, DEM_DT_MAX),
     settleTime: numberArg(args, 'settle_time', NaN, 0, 30),
     outletWidth: numberArg(args, 'outlet_width', NaN, 0.02, 0.3),
     wallMargin: numberArg(args, 'wall_margin', NaN, 0.05, 0.4),
@@ -2270,8 +2390,8 @@ function applyContactParamArgs(args: Map<string, string>) {
   uiState.jkrSurfaceEnergy = numberArg(args, 'jkr_surface_energy', uiState.jkrSurfaceEnergy, 0, 5000);
   uiState.knw = numberArg(args, 'knw', uiState.knw, 1e4, 2e7);
   uiState.ktw = numberArg(args, 'ktw', uiState.ktw, 1e4, 2e7);
-  uiState.mu = numberArg(args, 'mu', uiState.mu, 0, 1.2);
-  uiState.muw = numberArg(args, 'muw', uiState.muw, 0, 1.2);
+  uiState.mu = numberArg(args, 'mu', uiState.mu, 0, 3);
+  uiState.muw = numberArg(args, 'muw', uiState.muw, 0, 3);
   uiState.damp = numberArg(args, 'damping', uiState.damp, 0, 4);
   uiState.rollingDrag = numberArg(args, 'rolling_drag', uiState.rollingDrag, 0, 2);
   applyUIToParams();
@@ -3390,8 +3510,15 @@ function selectedWallMotionLabel() {
   return parts.length > 0 ? parts.join(' | ') : 'Ready';
 }
 
+function setIconButton(button: HTMLButtonElement, label: string, icon: string) {
+  button.innerHTML = icon;
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
 function syncPlaybackButtons() {
-  playBtn.textContent = paused ? 'Run' : 'Pause';
+  setIconButton(playBtn, paused ? 'Run simulation' : 'Pause simulation', paused ? ICON_PLAY : ICON_PAUSE);
+  setIconButton(stepBtn, 'Step simulation', ICON_STEP);
   stepBtn.disabled = !paused;
   updateTopControlsHideOffset();
 }
@@ -3544,9 +3671,8 @@ async function toggleFullscreen() {
 
 function syncFullscreenButton() {
   const active = !!document.fullscreenElement;
-  fullscreenBtn.textContent = active ? 'Exit Full' : 'Full';
+  setIconButton(fullscreenBtn, active ? 'Exit fullscreen' : 'Enter fullscreen', active ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN_ENTER);
   fullscreenBtn.classList.toggle('active', active);
-  fullscreenBtn.title = active ? 'Exit fullscreen' : 'Enter fullscreen';
   updateTopControlsHideOffset();
 }
 

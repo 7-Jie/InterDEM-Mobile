@@ -2,6 +2,10 @@ import { PARTICLE_SHAPE_KAN, PARTICLE_SHAPE_POLYGON, PARTICLE_SHAPE_SPHERE, PART
 import { KAN_G1_RADII_F32, KAN_G3_RADII_F32, KAN_G5_RADII_F32, kanPointLocal, kanShapeIdFromParameter } from './kan-shapes';
 import { VS, FS } from './shaders';
 
+const POLYGON_CONTACT_SKIN_FRACTION = 0.008;
+const POLYGON_CONTACT_SKIN_MIN = 0.12;
+const POLYGON_CONTACT_SKIN_MAX = 0.3;
+
 interface RenderStyle {
   filled?: boolean;
   fill?: string;
@@ -350,7 +354,7 @@ function fillParticlePath(
   ctx.translate(x, y);
   ctx.rotate(th);
   ctx.beginPath();
-  if (shape === PARTICLE_SHAPE_POLYGON) drawRegularPolygonPath(ctx, rx, ry, clampPolygonEdges(power || 6));
+  if (shape === PARTICLE_SHAPE_POLYGON) drawRoundedPolygonPath(ctx, rx, ry, clampPolygonEdges(power || 6));
   else if (shape === PARTICLE_SHAPE_KAN) drawKanPath(ctx, rx, ry, power || 1);
   else if (shape === PARTICLE_SHAPE_SUPERELLIPSE) drawSuperellipsePath(ctx, rx, ry, clampSuperellipsePower(power || 4));
   else ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
@@ -358,16 +362,72 @@ function fillParticlePath(
   ctx.restore();
 }
 
-function drawRegularPolygonPath(ctx: CanvasRenderingContext2D, a: number, b: number, sides: number) {
-  const angleOffset = Math.PI / sides;
-  for (let k = 0; k < sides; k++) {
-    const t = angleOffset + (2 * Math.PI * k) / sides;
-    const px = a * Math.cos(t);
-    const py = b * Math.sin(t);
+function drawRoundedPolygonPath(ctx: CanvasRenderingContext2D, a: number, b: number, sides: number) {
+  const segments = Math.max(96, sides * 24);
+  for (let k = 0; k <= segments; k++) {
+    const t = (2 * Math.PI * k) / segments;
+    const p = roundedPolygonBoundaryPoint(a, b, sides, Math.cos(t), Math.sin(t));
+    const px = p.x;
+    const py = p.y;
     if (k === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }
   ctx.closePath();
+}
+
+function roundedPolygonBoundaryPoint(a: number, b: number, sides: number, dirx: number, diry: number) {
+  const dl = Math.hypot(dirx, diry) || 1;
+  const ux = dirx / dl;
+  const uy = diry / dl;
+  const round = polygonContactRoundRadius(a, b);
+  const coreA = Math.max(1e-6, a - round);
+  const coreB = Math.max(1e-6, b - round);
+  const angleOffset = Math.PI / sides;
+  const sector = (2 * Math.PI) / sides;
+  let bestIndex = 0;
+  let bestDot = -Number.MAX_VALUE;
+  for (let k = 0; k < sides; k++) {
+    const angle = angleOffset + k * sector;
+    const dot = coreA * Math.cos(angle) * ux + coreB * Math.sin(angle) * uy;
+    if (dot > bestDot) {
+      bestDot = dot;
+      bestIndex = k;
+    }
+  }
+
+  const prevIndex = (bestIndex + sides - 1) % sides;
+  const nextIndex = (bestIndex + 1) % sides;
+  const bestAngle = angleOffset + bestIndex * sector;
+  const prevAngle = angleOffset + prevIndex * sector;
+  const nextAngle = angleOffset + nextIndex * sector;
+  const bx = coreA * Math.cos(bestAngle);
+  const by = coreB * Math.sin(bestAngle);
+  const pvx = coreA * Math.cos(prevAngle);
+  const pvy = coreB * Math.sin(prevAngle);
+  const nvx = coreA * Math.cos(nextAngle);
+  const nvy = coreB * Math.sin(nextAngle);
+  const prevDot = pvx * ux + pvy * uy;
+  const nextDot = nvx * ux + nvy * uy;
+  const usePrev = prevDot > nextDot;
+  const ax = usePrev ? pvx : nvx;
+  const ay = usePrev ? pvy : nvy;
+  const secondDot = usePrev ? prevDot : nextDot;
+  const faceBand = Math.max(0.15, round * 0.65, Math.min(coreA, coreB) * 0.025);
+  const vertexWeight = smoothstep(Math.max(0, Math.min(1, (bestDot - secondDot) / faceBand)));
+  let x = 0.5 * (bx + ax) + (bx - 0.5 * (bx + ax)) * vertexWeight;
+  let y = 0.5 * (by + ay) + (by - 0.5 * (by + ay)) * vertexWeight;
+  x += ux * round;
+  y += uy * round;
+  return { x, y };
+}
+
+function polygonContactRoundRadius(a: number, b: number) {
+  const radius = Math.min(a, b);
+  return Math.min(POLYGON_CONTACT_SKIN_MAX, Math.max(POLYGON_CONTACT_SKIN_MIN, radius * POLYGON_CONTACT_SKIN_FRACTION));
+}
+
+function smoothstep(value: number) {
+  return value * value * (3 - 2 * value);
 }
 
 function drawSuperellipsePath(ctx: CanvasRenderingContext2D, a: number, b: number, power: number) {

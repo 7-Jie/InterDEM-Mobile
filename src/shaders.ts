@@ -10,6 +10,9 @@ uniform vec2 uRes; // canvas size in px
 uniform float uScale; // px→N world scale
 const int KAN_TABLE_SIZE = 128;
 const float TWO_PI = 6.28318530718;
+const float POLYGON_CONTACT_SKIN_FRACTION = 0.008;
+const float POLYGON_CONTACT_SKIN_MIN = 0.12;
+const float POLYGON_CONTACT_SKIN_MAX = 0.3;
 uniform float uKanG1[KAN_TABLE_SIZE];
 uniform float uKanG3[KAN_TABLE_SIZE];
 uniform float uKanG5[KAN_TABLE_SIZE];
@@ -30,6 +33,46 @@ float kanRadius(float idf, float ang) {
   return mix(kanTableValue(id, i0), kanTableValue(id, i1), frac);
 }
 
+vec2 roundedPolygonBoundary(vec2 dir, vec2 ab, float sectorsF) {
+  int sectors = int(clamp(floor(sectorsF + 0.5), 3.0, 64.0));
+  vec2 n = normalize(dir);
+  float round = clamp(min(ab.x, ab.y) * POLYGON_CONTACT_SKIN_FRACTION, POLYGON_CONTACT_SKIN_MIN, POLYGON_CONTACT_SKIN_MAX);
+  vec2 core = max(ab - vec2(round), vec2(1.0e-6));
+  float angleOffset = 3.14159265359 / float(sectors);
+  float sector = TWO_PI / float(sectors);
+  int bestIndex = 0;
+  float bestDot = -1.0e20;
+  for (int k = 0; k < 64; k++) {
+    if (k >= sectors) break;
+    float angle = angleOffset + float(k) * sector;
+    vec2 v = vec2(core.x * cos(angle), core.y * sin(angle));
+    float d = dot(v, n);
+    if (d > bestDot) {
+      bestDot = d;
+      bestIndex = k;
+    }
+  }
+
+  int prevIndex = bestIndex - 1;
+  if (prevIndex < 0) prevIndex = sectors - 1;
+  int nextIndex = bestIndex + 1;
+  if (nextIndex >= sectors) nextIndex = 0;
+  float bestAngle = angleOffset + float(bestIndex) * sector;
+  float prevAngle = angleOffset + float(prevIndex) * sector;
+  float nextAngle = angleOffset + float(nextIndex) * sector;
+  vec2 best = vec2(core.x * cos(bestAngle), core.y * sin(bestAngle));
+  vec2 prev = vec2(core.x * cos(prevAngle), core.y * sin(prevAngle));
+  vec2 next = vec2(core.x * cos(nextAngle), core.y * sin(nextAngle));
+  float prevDot = dot(prev, n);
+  float nextDot = dot(next, n);
+  vec2 adjacent = prevDot > nextDot ? prev : next;
+  float secondDot = max(prevDot, nextDot);
+  float faceBand = max(0.15, max(round * 0.65, min(core.x, core.y) * 0.025));
+  float vertexWeight = smoothstep(0.0, 1.0, clamp((bestDot - secondDot) / faceBand, 0.0, 1.0));
+  vec2 midpoint = 0.5 * (best + adjacent);
+  return mix(midpoint, best, vertexWeight) + n * round;
+}
+
 void main(){
 vec2 unit = aUnit;
 if (iShape > 1.5 && iShape < 2.5 && dot(aUnit, aUnit) > 0.0) {
@@ -37,11 +80,7 @@ if (iShape > 1.5 && iShape < 2.5 && dot(aUnit, aUnit) > 0.0) {
   unit = sign(aUnit) * pow(abs(aUnit), vec2(2.0 / pwr));
 }
 if (iShape > 2.5 && iShape < 3.5 && dot(aUnit, aUnit) > 0.0) {
-  float sectors = clamp(floor(iPower + 0.5), 3.0, 64.0);
-  float ang = atan(aUnit.y, aUnit.x);
-  float stepAng = TWO_PI / sectors;
-  float snapped = floor((ang + 0.5 * stepAng) / stepAng) * stepAng + 0.5 * stepAng;
-  unit = vec2(cos(snapped), sin(snapped));
+  unit = roundedPolygonBoundary(aUnit, iAB, iPower) / iAB;
 }
 if (iShape > 3.5 && dot(aUnit, aUnit) > 0.0) {
   float ang = atan(aUnit.y, aUnit.x);
