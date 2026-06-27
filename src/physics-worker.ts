@@ -161,6 +161,8 @@ const PAIR_CONTACT_RELEASE_RADIUS_FRACTION = 0.004;
 const MANIFOLD_ACTIVE_OVERLAP_FRACTION = 0.18;
 const MANIFOLD_ACTIVE_ABSOLUTE_BAND = 0.03;
 const MANIFOLD_MIN_NORMAL_COHERENCE = 0.25;
+const SYMBOLIC_WALL_MANIFOLD_SAMPLES = 41;
+const SYMBOLIC_WALL_MANIFOLD_SPAN = Math.PI;
 
 let pairContacts = new Map<number, ContactState>();
 let wallContacts = new Map<number, ContactState>();
@@ -1857,11 +1859,283 @@ function solveBoundaryContact(
     return solveBoundaryContactPolygon(i, ax, ay, bx, by, nx, ny, x, y, a, b, superellipsePower, th);
   }
 
+  if (shape[i] === PARTICLE_SHAPE_KAN && useSymbolicGradient) {
+    const sampled = solveSymbolicBoundaryContact(i, ax, ay, nx, ny, x, y, a, b, superellipsePower, th);
+    if (sampled) return sampled;
+  }
+
   const p = supportPointWorld(i, -nx, -ny, x, y, a, b, shape, superellipsePower, th, useSymbolicGradient);
   const signedDistance = (p.x - ax) * nx + (p.y - ay) * ny;
   const overlap = -signedDistance;
   if (overlap <= 0) return null;
   return { nx, ny, tx: -ny, ty: nx, overlap, px: p.x, py: p.y, feature: 0 };
+}
+
+function symbolicBoundaryPointAtAngleWorld(
+  i: number,
+  angle: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+) {
+  const c = orientationCos(i, th);
+  const s = orientationSin(i, th);
+  const point = kanPointLocal(superellipsePower[i], angle, a[i], b[i]);
+  return {
+    x: x[i] + c * point.lx - s * point.ly,
+    y: y[i] + s * point.lx + c * point.ly,
+  };
+}
+
+function symbolicWallFacingAngle(
+  i: number,
+  dirx: number,
+  diry: number,
+  a: Float32Array,
+  b: Float32Array,
+  th: Float32Array,
+) {
+  const c = orientationCos(i, th);
+  const s = orientationSin(i, th);
+  const dlx = c * dirx + s * diry;
+  const dly = -s * dirx + c * diry;
+  if (Math.hypot(dlx, dly) <= 1e-12) return 0;
+  return Math.atan2(b[i] * dly, a[i] * dlx);
+}
+
+function forEachSymbolicWallSample(
+  i: number,
+  dirx: number,
+  diry: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+  visit: (x: number, y: number) => void,
+) {
+  const base = symbolicWallFacingAngle(i, dirx, diry, a, b, th);
+  const denom = Math.max(1, SYMBOLIC_WALL_MANIFOLD_SAMPLES - 1);
+  for (let sample = 0; sample < SYMBOLIC_WALL_MANIFOLD_SAMPLES; sample++) {
+    const offset = -0.5 * SYMBOLIC_WALL_MANIFOLD_SPAN + (SYMBOLIC_WALL_MANIFOLD_SPAN * sample) / denom;
+    const point = symbolicBoundaryPointAtAngleWorld(i, base + offset, x, y, a, b, superellipsePower, th);
+    visit(point.x, point.y);
+  }
+}
+
+function solveSymbolicBoundaryContact(
+  i: number,
+  ax: number,
+  ay: number,
+  nx: number,
+  ny: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+): WallContact | null {
+  const candidates: WallCandidate[] = [];
+  forEachSymbolicWallSample(i, -nx, -ny, x, y, a, b, superellipsePower, th, (px, py) => {
+    const signedDistance = (px - ax) * nx + (py - ay) * ny;
+    const overlap = -signedDistance;
+    if (overlap <= 0) return;
+    candidates.push({ nx, ny, overlap, px, py, feature: 0, strength: 1 });
+  });
+  return mergeSymbolicWallCandidates(i, candidates, x, y);
+}
+
+function solveSymbolicSegmentContact(
+  i: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  wallRadius: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+  startFade: number,
+  endFade: number,
+): WallContact | null {
+  const segx = bx - ax;
+  const segy = by - ay;
+  const segl = Math.hypot(segx, segy);
+  if (segl <= 1e-12) return null;
+
+  const centerClosest = closestPointOnSegment(x[i], y[i], ax, ay, bx, by);
+  let dirx = x[i] - centerClosest.x;
+  let diry = y[i] - centerClosest.y;
+  let dirLength = Math.hypot(dirx, diry);
+  if (dirLength <= 1e-9) {
+    dirx = -segy / segl;
+    diry = segx / segl;
+    dirLength = 1;
+  }
+  dirx /= dirLength;
+  diry /= dirLength;
+
+  const candidates: WallCandidate[] = [];
+  forEachSymbolicWallSample(i, -dirx, -diry, x, y, a, b, superellipsePower, th, (px, py) => {
+    const wallPoint = closestPointOnSegment(px, py, ax, ay, bx, by);
+    let nx = px - wallPoint.x;
+    let ny = py - wallPoint.y;
+    let distance = Math.hypot(nx, ny);
+    if (distance <= 1e-9) {
+      nx = dirx;
+      ny = diry;
+      distance = 0;
+    } else {
+      nx /= distance;
+      ny /= distance;
+    }
+    const overlap = wallRadius - distance;
+    if (overlap <= 0) return;
+    const endpoint = openEndpointContact(wallPoint.t, segl, startFade, endFade);
+    candidates.push({ nx, ny, overlap, px, py, feature: endpoint.feature, strength: endpoint.strength });
+  });
+  return mergeSymbolicWallCandidates(i, candidates, x, y);
+}
+
+function solveSymbolicPointContact(
+  i: number,
+  cx: number,
+  cy: number,
+  wallRadius: number,
+  feature: number,
+  strength: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+): WallContact | null {
+  if (wallRadius <= 0) return null;
+
+  let dirx = x[i] - cx;
+  let diry = y[i] - cy;
+  let dirLength = Math.hypot(dirx, diry);
+  if (dirLength <= 1e-12) {
+    dirx = 1;
+    diry = 0;
+    dirLength = 1;
+  }
+  dirx /= dirLength;
+  diry /= dirLength;
+
+  const candidates: WallCandidate[] = [];
+  forEachSymbolicWallSample(i, -dirx, -diry, x, y, a, b, superellipsePower, th, (px, py) => {
+    let nx = px - cx;
+    let ny = py - cy;
+    const distance = Math.hypot(nx, ny);
+    if (distance <= 1e-9) return;
+    nx /= distance;
+    ny /= distance;
+    const overlap = wallRadius - distance;
+    if (overlap <= 0) return;
+    candidates.push({ nx, ny, overlap, px, py, feature, strength });
+  });
+  return mergeSymbolicWallCandidates(i, candidates, x, y);
+}
+
+function solveSymbolicCircleContact(
+  i: number,
+  cidx: number,
+  x: Float32Array,
+  y: Float32Array,
+  a: Float32Array,
+  b: Float32Array,
+  superellipsePower: Float32Array,
+  th: Float32Array,
+  circleX: Float32Array,
+  circleY: Float32Array,
+  circleR: Float32Array,
+  wallRadius: number,
+): WallContact | null {
+  const cx = circleX[cidx];
+  const cy = circleY[cidx];
+  const radius = circleR[cidx];
+  const centerClosest = closestPointOnCircle(x[i], y[i], cx, cy, radius);
+  const side = centerClosest.signedDistance >= 0 ? 1 : -1;
+  const dirx = -centerClosest.ux * side;
+  const diry = -centerClosest.uy * side;
+
+  const candidates: WallCandidate[] = [];
+  forEachSymbolicWallSample(i, dirx, diry, x, y, a, b, superellipsePower, th, (px, py) => {
+    const closest = closestPointOnCircle(px, py, cx, cy, radius);
+    const nx = closest.ux * side;
+    const ny = closest.uy * side;
+    const signedGap = closest.signedDistance * side;
+    const overlap = Math.max(0, wallRadius) - signedGap;
+    if (overlap <= 0) return;
+    candidates.push({ nx, ny, overlap, px, py, feature: 0, strength: 1 });
+  });
+  return mergeSymbolicWallCandidates(i, candidates, x, y);
+}
+
+function mergeSymbolicWallCandidates(
+  i: number,
+  candidates: WallCandidate[],
+  x: Float32Array,
+  y: Float32Array,
+): WallContact | null {
+  if (candidates.length <= 0) return null;
+  const active = activeWallCandidates(candidates);
+  let best = active[0];
+  let maxOverlap = best.overlap;
+  for (const candidate of active) maxOverlap = Math.max(maxOverlap, candidate.overlap);
+  const forcePointBand = Math.max(MANIFOLD_ACTIVE_ABSOLUTE_BAND, maxOverlap * 0.08);
+  let forcePoint = best;
+  let forcePointMoment = -1;
+  let sumW = 0;
+  let nx = 0;
+  let ny = 0;
+  let strength = 0;
+  for (const candidate of active) {
+    if (candidate.overlap > best.overlap) best = candidate;
+    if (candidate.overlap >= maxOverlap - forcePointBand) {
+      const moment = symbolicWallMomentArm(i, candidate, x, y);
+      if (moment > forcePointMoment) {
+        forcePoint = candidate;
+        forcePointMoment = moment;
+      }
+    }
+    const w = Math.max(1e-6, candidate.overlap);
+    sumW += w;
+    nx += candidate.nx * w;
+    ny += candidate.ny * w;
+    strength += candidate.strength * w;
+  }
+  const nl = Math.hypot(nx, ny);
+  const coherent = sumW > 1e-12 && nl > 1e-12 && nl / sumW >= MANIFOLD_MIN_NORMAL_COHERENCE;
+  const nnx = coherent ? nx / nl : best.nx;
+  const nny = coherent ? ny / nl : best.ny;
+  return {
+    nx: nnx,
+    ny: nny,
+    tx: -nny,
+    ty: nnx,
+    overlap: best.overlap,
+    px: forcePoint.px,
+    py: forcePoint.py,
+    feature: forcePoint.feature,
+    strength: sumW > 1e-12 ? strength / sumW : best.strength,
+  };
+}
+
+function symbolicWallMomentArm(i: number, candidate: WallCandidate, x: Float32Array, y: Float32Array) {
+  const rix = candidate.px - x[i];
+  const riy = candidate.py - y[i];
+  return Math.abs(rix * candidate.ny - riy * candidate.nx);
 }
 
 function solveBoundaryContactPolygon(
@@ -2116,6 +2390,11 @@ function solveCircleWallContactEllipse(
   wallRadius: number,
   useSymbolicGradient = false,
 ): WallContact | null {
+  if (shape[i] === PARTICLE_SHAPE_KAN && useSymbolicGradient) {
+    const sampled = solveSymbolicCircleContact(i, cidx, x, y, a, b, superellipsePower, th, circleX, circleY, circleR, wallRadius);
+    if (sampled) return sampled;
+  }
+
   const cx = circleX[cidx];
   const cy = circleY[cidx];
   const radius = circleR[cidx];
@@ -2407,6 +2686,11 @@ function solveCoreSegmentContactEllipse(
   const segl = Math.hypot(segx, segy);
   if (segl <= 1e-12) return null;
 
+  if (shape[i] === PARTICLE_SHAPE_KAN && useSymbolicGradient) {
+    const sampled = solveSymbolicSegmentContact(i, ax, ay, bx, by, wallRadius, x, y, a, b, superellipsePower, th, startFade, endFade);
+    if (sampled) return sampled;
+  }
+
   const c = closestPointOnSegment(x[i], y[i], ax, ay, bx, by);
   const endpoint = openEndpointContact(c.t, segl, startFade, endFade);
   let iterC = c;
@@ -2493,6 +2777,11 @@ function solvePointContactEllipse(
   useSymbolicGradient = false,
 ): WallContact | null {
   if (wallRadius <= 0) return null;
+
+  if (shape[i] === PARTICLE_SHAPE_KAN && useSymbolicGradient) {
+    const sampled = solveSymbolicPointContact(i, cx, cy, wallRadius, feature, strength, x, y, a, b, superellipsePower, th);
+    if (sampled) return sampled;
+  }
 
   let nx = x[i] - cx;
   let ny = y[i] - cy;

@@ -137,9 +137,12 @@ const SYMBOLIC_GRADIENT_ANGLE_OFFSETS = [-0.32, -0.16, 0, 0.16, 0.32] as const;
 const SUPPORT_AXIS_LOCK_DOT = 0.85;
 const SUPPORT_AXIS_LOCK_ABSOLUTE_BAND = 0.035;
 const SUPPORT_AXIS_LOCK_OVERLAP_FRACTION = 0.12;
-const POLYGON_CONTACT_ANGULAR_DAMPING = 0.6;
+const POLYGON_CONTACT_ANGULAR_DAMPING = 0.04;
+const POLYGON_ROLLING_RESISTANCE_SCALE = 0.12;
 const SYMBOLIC_CONTACT_ANGULAR_DAMPING = 1.5;
 const POLYGON_VERTEX_DEPIN_TORQUE_FRACTION = 0.03;
+const POLYGON_VERTEX_DEPIN_EXISTING_TORQUE_FRACTION = 0.18;
+const POLYGON_VERTEX_DEPIN_MIN_WEIGHT = 0.78;
 const POLYGON_VERTEX_DEPIN_MAX_OMEGA = 0.2;
 const POLYGON_PROJECTION_SLOP_FRACTION = 0.04;
 const POLYGON_CONTACT_SKIN_FRACTION = 0.008;
@@ -152,6 +155,8 @@ const PAIR_CONTACT_RELEASE_RADIUS_FRACTION = 0.004;
 const MANIFOLD_ACTIVE_OVERLAP_FRACTION = 0.18;
 const MANIFOLD_ACTIVE_ABSOLUTE_BAND = 0.03;
 const MANIFOLD_MIN_NORMAL_COHERENCE = 0.25;
+const SYMBOLIC_WALL_MANIFOLD_SAMPLES = 41;
+const SYMBOLIC_WALL_MANIFOLD_SPAN = Math.PI;
 
 export type ParticleShape = 'ellipse' | 'sphere' | 'superellipse' | 'polygon' | 'hexagon' | 'kan-g1' | 'kan-g3' | 'kan-g5';
 export type ContactModel = 'linear' | 'hertz-mindlin' | 'hertz-mindlin-jkr';
@@ -1033,12 +1038,15 @@ export class DEMSim {
         x[i] += vx[i] * stepDt + 0.5 * ax[i] * stepDt * stepDt;
         y[i] += vy[i] * stepDt + 0.5 * ay[i] * stepDt * stepDt;
 
-        const rawTorque = T[i] + this.polygonVertexDepinningTorque(i, this.wallContactFx[i], this.wallContactFy[i], T[i]);
-        const torque = this.applyStaticRollingResistance(rawTorque, rollingTorqueLimit[i]);
+        const polygonDepinningTorque = this.polygonVertexDepinningTorque(i, this.wallContactFx[i], this.wallContactFy[i], T[i]);
+        const rollingLimit = this.effectiveRollingTorqueLimit(i, rollingTorqueLimit[i]);
+        const torque = this.isSymbolic(i)
+          ? T[i]
+          : this.applyStaticRollingResistance(T[i], rollingLimit) + polygonDepinningTorque;
         const alph = torque / Math.max(1e-6, I[i]);
+        const rollingDamp = this.isNonCircularPolygon(i) ? this.p.rollingDrag * POLYGON_ROLLING_RESISTANCE_SCALE : this.p.rollingDrag;
         const polygonContactDamp =
-          this.shape[i] === PARTICLE_SHAPE_POLYGON &&
-          !this.isCircularPolygon(i) &&
+          this.isNonCircularPolygon(i) &&
           contactFx[i] * contactFx[i] + contactFy[i] * contactFy[i] > 1e-12
             ? POLYGON_CONTACT_ANGULAR_DAMPING
             : 0;
@@ -1047,7 +1055,7 @@ export class DEMSim {
           contactFx[i] * contactFx[i] + contactFy[i] * contactFy[i] > 1e-12
             ? SYMBOLIC_CONTACT_ANGULAR_DAMPING
             : 0;
-        const wDamp = 1 / (1 + Math.max(0, this.p.damp + this.p.rollingDrag + polygonContactDamp + symbolicContactDamp) * stepDt);
+        const wDamp = 1 / (1 + Math.max(0, this.p.damp + rollingDamp + polygonContactDamp + symbolicContactDamp) * stepDt);
         w[i] = (w[i] + alph * stepDt) * wDamp;
         th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
         if (this.p.useOrientationCache) this.syncParticleOrientationCache(i);
@@ -1068,20 +1076,29 @@ export class DEMSim {
   }
 
   private polygonVertexDepinningTorque(i: number, wallFx: number, wallFy: number, existingTorque: number) {
-    if (this.shape[i] !== PARTICLE_SHAPE_POLYGON || this.isCircularPolygon(i)) return 0;
+    if (!this.isNonCircularPolygon(i)) return 0;
     const wallForce = Math.hypot(wallFx, wallFy);
     if (wallForce <= 1e-9) return 0;
     const radius = this.particleRadius(i);
     const torqueScale = wallForce * radius;
-    if (Math.abs(existingTorque) > torqueScale * 5e-3) return 0;
+    if (Math.abs(existingTorque) > torqueScale * POLYGON_VERTEX_DEPIN_EXISTING_TORQUE_FRACTION) return 0;
     const quietScale = Math.max(0, 1 - Math.abs(this.w[i]) / POLYGON_VERTEX_DEPIN_MAX_OMEGA);
     if (quietScale <= 0) return 0;
 
     const support = this.polygonSupportVertexInfo(i, -wallFx / wallForce, -wallFy / wallForce);
-    if (support.weight < 0.92) return 0;
-    const vertexScale = (support.weight - 0.92) / 0.08;
-    const direction = Math.abs(this.w[i]) > 1e-5 ? Math.sign(this.w[i]) : support.direction;
+    if (support.weight < POLYGON_VERTEX_DEPIN_MIN_WEIGHT) return 0;
+    const vertexScale = (support.weight - POLYGON_VERTEX_DEPIN_MIN_WEIGHT) / (1 - POLYGON_VERTEX_DEPIN_MIN_WEIGHT);
+    const direction =
+      Math.abs(existingTorque) > torqueScale * 1e-4
+        ? Math.sign(existingTorque)
+        : Math.abs(this.w[i]) > 1e-5
+          ? Math.sign(this.w[i])
+          : support.direction;
     return direction * torqueScale * POLYGON_VERTEX_DEPIN_TORQUE_FRACTION * vertexScale * quietScale;
+  }
+
+  private effectiveRollingTorqueLimit(i: number, limit: number) {
+    return this.isNonCircularPolygon(i) ? limit * POLYGON_ROLLING_RESISTANCE_SCALE : limit;
   }
 
   private polygonSupportVertexInfo(i: number, dirx: number, diry: number) {
@@ -2126,6 +2143,11 @@ export class DEMSim {
     nx: number,
     ny: number,
   ): WallContact | null {
+    if (this.useSymbolicWallManifold(i)) {
+      const sampled = this.solveSymbolicBoundaryContact(i, ax, ay, nx, ny);
+      if (sampled) return sampled;
+    }
+
     const p = this.supportPointWorld(i, -nx, -ny);
     const signedDistance = (p.x - ax) * nx + (p.y - ay) * ny;
     const overlap = -signedDistance;
@@ -2141,6 +2163,213 @@ export class DEMSim {
       py: p.y,
       feature: 0,
     };
+  }
+
+  private useSymbolicWallManifold(i: number) {
+    return this.shape[i] === PARTICLE_SHAPE_KAN && this.p.contactAlgorithm === 'symbolic-gradient';
+  }
+
+  private symbolicBoundaryPointAtAngleWorld(i: number, angle: number) {
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
+    const p = kanPointLocal(this.superellipsePower[i], angle, this.a[i], this.b[i]);
+    return {
+      x: this.x[i] + c * p.lx - s * p.ly,
+      y: this.y[i] + s * p.lx + c * p.ly,
+    };
+  }
+
+  private symbolicWallFacingAngle(i: number, dirx: number, diry: number) {
+    const c = this.orientationCos(i);
+    const s = this.orientationSin(i);
+    const dlx = c * dirx + s * diry;
+    const dly = -s * dirx + c * diry;
+    if (Math.hypot(dlx, dly) <= 1e-12) return 0;
+    return Math.atan2(this.b[i] * dly, this.a[i] * dlx);
+  }
+
+  private forEachSymbolicWallSample(i: number, dirx: number, diry: number, visit: (x: number, y: number) => void) {
+    const base = this.symbolicWallFacingAngle(i, dirx, diry);
+    const denom = Math.max(1, SYMBOLIC_WALL_MANIFOLD_SAMPLES - 1);
+    for (let sample = 0; sample < SYMBOLIC_WALL_MANIFOLD_SAMPLES; sample++) {
+      const offset = -0.5 * SYMBOLIC_WALL_MANIFOLD_SPAN + (SYMBOLIC_WALL_MANIFOLD_SPAN * sample) / denom;
+      const point = this.symbolicBoundaryPointAtAngleWorld(i, base + offset);
+      visit(point.x, point.y);
+    }
+  }
+
+  private solveSymbolicBoundaryContact(i: number, ax: number, ay: number, nx: number, ny: number): WallContact | null {
+    const candidates: WallCandidate[] = [];
+    this.forEachSymbolicWallSample(i, -nx, -ny, (px, py) => {
+      const signedDistance = (px - ax) * nx + (py - ay) * ny;
+      const overlap = -signedDistance;
+      if (overlap <= 0) return;
+      candidates.push({ nx, ny, overlap, px, py, feature: 0, strength: 1 });
+    });
+    return this.mergeSymbolicWallCandidates(i, candidates);
+  }
+
+  private solveSymbolicSegmentContact(
+    i: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    wallRadius: number,
+    startFade: number,
+    endFade: number,
+  ): WallContact | null {
+    const segx = bx - ax;
+    const segy = by - ay;
+    const segl = Math.hypot(segx, segy);
+    if (segl <= 1e-12) return null;
+
+    const centerClosest = this.closestPointOnSegment(this.x[i], this.y[i], ax, ay, bx, by);
+    let dirx = this.x[i] - centerClosest.x;
+    let diry = this.y[i] - centerClosest.y;
+    let dirLength = Math.hypot(dirx, diry);
+    if (dirLength <= 1e-9) {
+      dirx = -segy / segl;
+      diry = segx / segl;
+      dirLength = 1;
+    }
+    dirx /= dirLength;
+    diry /= dirLength;
+
+    const candidates: WallCandidate[] = [];
+    this.forEachSymbolicWallSample(i, -dirx, -diry, (px, py) => {
+      const wallPoint = this.closestPointOnSegment(px, py, ax, ay, bx, by);
+      let nx = px - wallPoint.x;
+      let ny = py - wallPoint.y;
+      let distance = Math.hypot(nx, ny);
+      if (distance <= 1e-9) {
+        nx = dirx;
+        ny = diry;
+        distance = 0;
+      } else {
+        nx /= distance;
+        ny /= distance;
+      }
+      const overlap = wallRadius - distance;
+      if (overlap <= 0) return;
+      const endpoint = this.openEndpointContact(wallPoint.t, segl, startFade, endFade);
+      candidates.push({ nx, ny, overlap, px, py, feature: endpoint.feature, strength: endpoint.strength });
+    });
+    return this.mergeSymbolicWallCandidates(i, candidates);
+  }
+
+  private solveSymbolicPointContact(
+    i: number,
+    cx: number,
+    cy: number,
+    wallRadius: number,
+    feature: number,
+    strength: number,
+  ): WallContact | null {
+    if (wallRadius <= 0) return null;
+
+    let dirx = this.x[i] - cx;
+    let diry = this.y[i] - cy;
+    let dirLength = Math.hypot(dirx, diry);
+    if (dirLength <= 1e-12) {
+      dirx = this.vx[i];
+      diry = this.vy[i];
+      dirLength = Math.hypot(dirx, diry);
+      if (dirLength <= 1e-12) {
+        dirx = 1;
+        diry = 0;
+        dirLength = 1;
+      }
+    }
+    dirx /= dirLength;
+    diry /= dirLength;
+
+    const candidates: WallCandidate[] = [];
+    this.forEachSymbolicWallSample(i, -dirx, -diry, (px, py) => {
+      let nx = px - cx;
+      let ny = py - cy;
+      const distance = Math.hypot(nx, ny);
+      if (distance <= 1e-9) return;
+      nx /= distance;
+      ny /= distance;
+      const overlap = wallRadius - distance;
+      if (overlap <= 0) return;
+      candidates.push({ nx, ny, overlap, px, py, feature, strength });
+    });
+    return this.mergeSymbolicWallCandidates(i, candidates);
+  }
+
+  private solveSymbolicCircleContact(i: number, cidx: number): WallContact | null {
+    const wallRadius = Math.max(0, this.p.wallRadius);
+    const cx = this.circleX[cidx];
+    const cy = this.circleY[cidx];
+    const radius = this.circleR[cidx];
+    const centerClosest = this.closestPointOnCircle(this.x[i], this.y[i], cx, cy, radius);
+    const side = centerClosest.signedDistance >= 0 ? 1 : -1;
+    const dirx = -centerClosest.ux * side;
+    const diry = -centerClosest.uy * side;
+
+    const candidates: WallCandidate[] = [];
+    this.forEachSymbolicWallSample(i, dirx, diry, (px, py) => {
+      const closest = this.closestPointOnCircle(px, py, cx, cy, radius);
+      const nx = closest.ux * side;
+      const ny = closest.uy * side;
+      const signedGap = closest.signedDistance * side;
+      const overlap = wallRadius - signedGap;
+      if (overlap <= 0) return;
+      candidates.push({ nx, ny, overlap, px, py, feature: 0, strength: 1 });
+    });
+    return this.mergeSymbolicWallCandidates(i, candidates);
+  }
+
+  private mergeSymbolicWallCandidates(i: number, candidates: WallCandidate[]): WallContact | null {
+    if (candidates.length <= 0) return null;
+    const active = this.activeWallCandidates(candidates);
+    let best = active[0];
+    let maxOverlap = best.overlap;
+    for (const candidate of active) maxOverlap = Math.max(maxOverlap, candidate.overlap);
+    const forcePointBand = Math.max(MANIFOLD_ACTIVE_ABSOLUTE_BAND, maxOverlap * 0.08);
+    let forcePoint = best;
+    let forcePointMoment = -1;
+    let sumW = 0;
+    let nx = 0;
+    let ny = 0;
+    let strength = 0;
+    for (const candidate of active) {
+      if (candidate.overlap > best.overlap) best = candidate;
+      if (candidate.overlap >= maxOverlap - forcePointBand) {
+        const moment = this.symbolicWallMomentArm(i, candidate);
+        if (moment > forcePointMoment) {
+          forcePoint = candidate;
+          forcePointMoment = moment;
+        }
+      }
+      const w = Math.max(1e-6, candidate.overlap);
+      sumW += w;
+      nx += candidate.nx * w;
+      ny += candidate.ny * w;
+      strength += candidate.strength * w;
+    }
+    const nl = Math.hypot(nx, ny);
+    const nnx = sumW > 1e-12 && nl > 1e-12 && nl / sumW >= MANIFOLD_MIN_NORMAL_COHERENCE ? nx / nl : best.nx;
+    const nny = sumW > 1e-12 && nl > 1e-12 && nl / sumW >= MANIFOLD_MIN_NORMAL_COHERENCE ? ny / nl : best.ny;
+    return {
+      nx: nnx,
+      ny: nny,
+      tx: -nny,
+      ty: nnx,
+      overlap: best.overlap,
+      px: forcePoint.px,
+      py: forcePoint.py,
+      feature: forcePoint.feature,
+      strength: sumW > 1e-12 ? strength / sumW : best.strength,
+    };
+  }
+
+  private symbolicWallMomentArm(i: number, candidate: WallCandidate) {
+    const rix = candidate.px - this.x[i];
+    const riy = candidate.py - this.y[i];
+    return Math.abs(rix * candidate.ny - riy * candidate.nx);
   }
 
   private solveBoundaryContactPolygon(
@@ -2244,6 +2473,11 @@ export class DEMSim {
   }
 
   private solveCircleWallContactEllipse(i: number, cidx: number): WallContact | null {
+    if (this.useSymbolicWallManifold(i)) {
+      const sampled = this.solveSymbolicCircleContact(i, cidx);
+      if (sampled) return sampled;
+    }
+
     const wallRadius = Math.max(0, this.p.wallRadius);
     const cx = this.circleX[cidx];
     const cy = this.circleY[cidx];
@@ -2545,6 +2779,11 @@ export class DEMSim {
     const segl = Math.hypot(segx, segy);
     if (segl <= 1e-12) return null;
 
+    if (this.useSymbolicWallManifold(i)) {
+      const sampled = this.solveSymbolicSegmentContact(i, ax, ay, bx, by, wallRadius, startFade, endFade);
+      if (sampled) return sampled;
+    }
+
     const c = this.closestPointOnSegment(this.x[i], this.y[i], ax, ay, bx, by);
     const endpoint = this.openEndpointContact(c.t, segl, startFade, endFade);
     let iterC = c;
@@ -2651,6 +2890,11 @@ export class DEMSim {
     strength = 1,
   ): WallContact | null {
     if (wallRadius <= 0) return null;
+
+    if (this.useSymbolicWallManifold(i)) {
+      const sampled = this.solveSymbolicPointContact(i, cx, cy, wallRadius, feature, strength);
+      if (sampled) return sampled;
+    }
 
     let nx = this.x[i] - cx;
     let ny = this.y[i] - cy;
@@ -3367,6 +3611,10 @@ export class DEMSim {
 
   private isCircularPolygon(i: number) {
     return this.shape[i] === PARTICLE_SHAPE_POLYGON && this.polygonEdges(i) >= POLYGON_CIRCULAR_CONTACT_EDGES;
+  }
+
+  private isNonCircularPolygon(i: number) {
+    return this.shape[i] === PARTICLE_SHAPE_POLYGON && !this.isCircularPolygon(i);
   }
 
   private isSymbolic(i: number) {

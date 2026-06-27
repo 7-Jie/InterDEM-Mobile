@@ -6,7 +6,8 @@ import { WebGPUSphereForceSolver } from './webgpu-sphere-forces';
 const DEFAULT_WORKER_CAP = 12;
 const ABSOLUTE_WORKER_CAP = 128;
 const POLYGON_CIRCULAR_CONTACT_EDGES = 20;
-const POLYGON_CONTACT_ANGULAR_DAMPING = 0.6;
+const POLYGON_CONTACT_ANGULAR_DAMPING = 0.04;
+const POLYGON_ROLLING_RESISTANCE_SCALE = 0.12;
 const SYMBOLIC_CONTACT_ANGULAR_DAMPING = 1.5;
 
 export interface ParallelSimOptions {
@@ -304,7 +305,14 @@ export class ParallelSimController {
 
   private async integrate(stepParticleCount: number, fx: Float32Array, fy: Float32Array, torque: Float32Array, stepDt: number, rollingTorqueLimit?: Float32Array) {
     if (rollingTorqueLimit) {
-      for (let i = 0; i < stepParticleCount; i++) torque[i] = applyStaticRollingResistance(torque[i], rollingTorqueLimit[i]);
+      for (let i = 0; i < stepParticleCount; i++) {
+        if (this.sim.shape[i] !== PARTICLE_SHAPE_KAN) {
+          const limit = isNonCircularPolygonShape(this.sim.shape[i], this.sim.superellipsePower[i])
+            ? rollingTorqueLimit[i] * POLYGON_ROLLING_RESISTANCE_SCALE
+            : rollingTorqueLimit[i];
+          torque[i] = applyStaticRollingResistance(torque[i], limit);
+        }
+      }
     }
     if (this.gpuIntegrator) {
       const usedGpu = await this.gpuIntegrator.integrate(this.sim, fx, fy, torque, stepDt, stepParticleCount);
@@ -322,7 +330,7 @@ export class ParallelSimController {
     const { x, y, vx, vy, ax, ay, w, th, m, I, a, b, shape } = this.sim;
     const damp = Math.max(0, this.sim.p.damp);
     const maxSpeed = Math.max(1, this.sim.p.maxSpeed);
-    const wDampBase = Math.max(0, this.sim.p.damp + this.sim.p.rollingDrag);
+    const globalDamp = Math.max(0, this.sim.p.damp);
 
     for (let i = 0; i < stepParticleCount; i++) {
       fx[i] += this.sim.p.gx * m[i];
@@ -348,10 +356,10 @@ export class ParallelSimController {
       y[i] += vy[i] * stepDt + 0.5 * ay[i] * stepDt * stepDt;
 
       const alph = torque[i] / Math.max(1e-6, I[i]);
+      const polygonShape = isNonCircularPolygonShape(shape[i], this.sim.superellipsePower[i]);
+      const rollingDamp = polygonShape ? this.sim.p.rollingDrag * POLYGON_ROLLING_RESISTANCE_SCALE : this.sim.p.rollingDrag;
       const polygonContactDamp =
-        shape[i] === PARTICLE_SHAPE_POLYGON &&
-        this.sim.superellipsePower[i] < POLYGON_CIRCULAR_CONTACT_EDGES &&
-        this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
+        polygonShape && this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
           ? POLYGON_CONTACT_ANGULAR_DAMPING
           : 0;
       const symbolicContactDamp =
@@ -359,7 +367,7 @@ export class ParallelSimController {
         this.sim.contactFx[i] * this.sim.contactFx[i] + this.sim.contactFy[i] * this.sim.contactFy[i] > 1e-12
           ? SYMBOLIC_CONTACT_ANGULAR_DAMPING
           : 0;
-      const wDamp = 1 / (1 + (wDampBase + polygonContactDamp + symbolicContactDamp) * stepDt);
+      const wDamp = 1 / (1 + Math.max(0, globalDamp + rollingDamp + polygonContactDamp + symbolicContactDamp) * stepDt);
       w[i] = (w[i] + alph * stepDt) * wDamp;
       th[i] += w[i] * stepDt + 0.5 * alph * stepDt * stepDt;
 
@@ -387,6 +395,10 @@ function applyStaticRollingResistance(torque: number, limit: number) {
   const magnitude = Math.abs(torque);
   if (magnitude <= limit) return 0;
   return torque - Math.sign(torque) * limit;
+}
+
+function isNonCircularPolygonShape(shape: number, edges: number) {
+  return shape === PARTICLE_SHAPE_POLYGON && edges < POLYGON_CIRCULAR_CONTACT_EDGES;
 }
 
 class SharedSnapshotBuffers {
