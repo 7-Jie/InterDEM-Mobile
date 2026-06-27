@@ -423,6 +423,12 @@ const ui = mountUI(uiRoot, uiState, handleUIChange, {
   onPythonPreset: loadPythonPreset,
 });
 const renderer = new Renderer(canvas);
+const contactNetworkProbe = new DEMSim(
+  sim.maxN,
+  sim.width,
+  sim.height,
+  { ...params },
+);
 const forceChainParticleMask = new Uint8Array(sim.maxN);
 const cfd = new CFDVOFSim();
 const resolvedCfd = new ResolvedLBM2DSim();
@@ -468,6 +474,10 @@ let cfdStepCounter = 0;
 const forceChainDisplayEdges = new Map<string, { edge: ContactNetworkEdge; lastSeen: number }>();
 let forceChainDisplayWallRevision = -1;
 let forceChainDisplayStateRevision = -1;
+let forceChainDiagnosticEdges: ContactNetworkEdge[] = [];
+let forceChainDiagnosticsDirty = true;
+let forceChainDiagnosticValid = false;
+let lastForceChainSettingsKey = currentForceChainSettingsKey();
 type Edge = 'left' | 'right';
 
 applyUIToParams();
@@ -500,6 +510,7 @@ fullscreenBtn.onclick = () => {
 resetParticlesBtn.onclick = () => {
   sim.clearParticles();
   presetScenario = null;
+  markForceChainDiagnosticsDirty();
   closeMenu('menu-reset');
 };
 
@@ -515,6 +526,7 @@ resetWallsBtn.onclick = () => {
   selectedWallGroupIds.clear();
   selectionMode = 'none';
   presetScenario = null;
+  markForceChainDiagnosticsDirty();
   closeMenu('menu-reset');
 };
 
@@ -537,6 +549,7 @@ resetAllBtn.onclick = () => {
   selectionMode = 'none';
   presetScenario = null;
   resetCfdState();
+  markForceChainDiagnosticsDirty();
   closeMenu('menu-reset');
 };
 
@@ -559,6 +572,7 @@ deviceGravityBtn.onclick = () => {
 contactNetworkBtn.onclick = () => {
   uiState.forceChainsEnabled = !uiState.forceChainsEnabled;
   if (uiState.forceChainsEnabled) uiState.forceChainColorMap = 'plasma';
+  markForceChainDiagnosticsDirty();
   ui.sync();
   syncContactNetworkButton();
 };
@@ -617,6 +631,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
   if (currentTool === 'gen') {
     idx = addParticle(px, py);
+    markForceChainDiagnosticsDirty();
     return;
   }
 
@@ -663,13 +678,17 @@ canvas.addEventListener('pointerdown', (e) => {
         selectedWallGroupIds.delete(group);
       }
     }
+    markForceChainDiagnosticsDirty();
     dragging = false;
     return;
   }
 
   if (currentTool === 'del-particle') {
     const particleIndex = pickParticle(px, py);
-    if (particleIndex >= 0) sim.removeParticleAt(particleIndex);
+    if (particleIndex >= 0) {
+      sim.removeParticleAt(particleIndex);
+      markForceChainDiagnosticsDirty();
+    }
     dragging = false;
   }
 });
@@ -683,13 +702,16 @@ canvas.addEventListener('pointermove', (e) => {
   if (currentTool === 'gen' && idx >= 0) {
     sim.vx[idx] += (px - lastx) * 5;
     sim.vy[idx] += (py - lasty) * 5;
+    markForceChainDiagnosticsDirty();
   } else if (currentTool === 'drag-particle' && idx >= 0) {
     sim.x[idx] = px;
     sim.y[idx] = py;
     sim.vx[idx] = (px - lastx) * 10;
     sim.vy[idx] = (py - lasty) * 10;
+    markForceChainDiagnosticsDirty();
   } else if (currentTool === 'drag-wall' && wallGroupIdx >= 0) {
     moveWallGroup(wallGroupIdx, px - lastx, py - lasty);
+    markForceChainDiagnosticsDirty();
   }
 
   lastx = px;
@@ -801,6 +823,11 @@ function applyUIToParams() {
 }
 
 function handleUIChange() {
+  const forceChainSettingsKey = currentForceChainSettingsKey();
+  if (forceChainSettingsKey !== lastForceChainSettingsKey) {
+    markForceChainDiagnosticsDirty();
+    lastForceChainSettingsKey = forceChainSettingsKey;
+  }
   if (uiState.symbolicParticleShape !== lastSymbolicParticleShape) {
     uiState.particleShape = uiState.symbolicParticleShape;
     uiState.spawnParticleShape = uiState.symbolicParticleShape;
@@ -825,6 +852,14 @@ function handleUIChange() {
   syncToolSummaries();
 }
 
+function currentForceChainSettingsKey() {
+  return [
+    uiState.forceChainsEnabled ? 1 : 0,
+    uiState.forceChainHideParticles ? 1 : 0,
+    uiState.forceChainWallContacts ? 1 : 0,
+  ].join(':');
+}
+
 function createSimRunner(): SimRunner {
   try {
     localRunnerCpuThreads = clampWorkerCount(uiState.localCpuThreads);
@@ -835,19 +870,15 @@ function createSimRunner(): SimRunner {
     });
     return {
       get activeWorkerCount() {
-        return shouldUseMainThreadContactNetwork() ? 0 : parallel.activeWorkerCount;
+        return parallel.activeWorkerCount;
       },
       get accelerationLabel() {
-        return shouldUseMainThreadContactNetwork() ? 'CPU contact network' : parallel.accelerationLabel;
+        return parallel.accelerationLabel;
       },
       dispose() {
         parallel.dispose();
       },
       async step() {
-        if (shouldUseMainThreadContactNetwork()) {
-          sim.step();
-          return;
-        }
         await parallel.step();
       },
     };
@@ -861,10 +892,6 @@ function createSimRunner(): SimRunner {
       },
     };
   }
-}
-
-function shouldUseMainThreadContactNetwork() {
-  return uiState.forceChainsEnabled || uiState.forceChainHideParticles;
 }
 
 function recommendedWorkerCount(): number {
@@ -1413,6 +1440,7 @@ function rotateWallGroup(group: number, angle: number, cx: number, cy: number) {
 }
 
 function finishPointer(px: number, py: number) {
+  const previousWallRevision = sim.wallRevision;
   if (currentTool === 'pen-line' && penStart && longEnough(penStart[0], penStart[1], px, py)) {
     const group = allocWallGroup();
     sim.addWallWithGroup(penStart[0], penStart[1], px, py, group);
@@ -1424,6 +1452,7 @@ function finishPointer(px: number, py: number) {
   if (currentTool === 'pen-rect' && penStart) addRect(penStart[0], penStart[1], px, py);
   if (currentTool === 'pen-circle' && penStart) addCircle(penStart[0], penStart[1], px, py);
   if (currentTool === 'pen-tri' && penStart) addTri(penStart[0], penStart[1], px, py);
+  if (sim.wallRevision !== previousWallRevision) markForceChainDiagnosticsDirty();
 
   dragging = false;
   idx = -1;
@@ -1516,6 +1545,7 @@ function resize() {
   overlay.style.height = `${innerHeight}px`;
 
   sim.resize(canvas.width, canvas.height);
+  markForceChainDiagnosticsDirty();
   updateTopControlsHideOffset();
   applyFloatingPanelState(uiRoot, panelToggleBtn, panelHideEdge, panelHidden, 'controls');
   applyFloatingPanelState(topControls, topToggleBtn, topHideEdge, topControlsHidden, 'top');
@@ -1730,7 +1760,7 @@ function forceChainDisplayContactEdges() {
     forceChainDisplayWallRevision = sim.wallRevision;
     forceChainDisplayStateRevision = sim.stateRevision;
   }
-  for (const edge of sim.contactNetwork) {
+  for (const edge of forceChainSourceEdges()) {
     const existing = forceChainDisplayEdges.get(edge.id);
     if (!existing) {
       forceChainDisplayEdges.set(edge.id, { edge: { ...edge }, lastSeen: now });
@@ -1757,6 +1787,35 @@ function forceChainDisplayContactEdges() {
     if (now - entry.lastSeen > holdMs) forceChainDisplayEdges.delete(id);
   }
   return Array.from(forceChainDisplayEdges.values(), (entry) => entry.edge);
+}
+
+function forceChainSourceEdges() {
+  return forceChainDiagnosticValid ? forceChainDiagnosticEdges : sim.contactNetwork;
+}
+
+function markForceChainDiagnosticsDirty() {
+  forceChainDiagnosticsDirty = true;
+}
+
+function updateForceChainDiagnostics() {
+  if (!uiState.forceChainsEnabled && !uiState.forceChainHideParticles) {
+    forceChainDiagnosticEdges = [];
+    forceChainDiagnosticsDirty = true;
+    forceChainDiagnosticValid = false;
+    return;
+  }
+  if (!forceChainDiagnosticsDirty) return;
+  if (!contactNetworkProbe.copyContactDiagnosticStateFrom(sim)) {
+    forceChainDiagnosticEdges = sim.contactNetwork;
+    forceChainDiagnosticValid = false;
+    forceChainDiagnosticsDirty = false;
+    return;
+  }
+  contactNetworkProbe.p.substeps = 1;
+  contactNetworkProbe.step();
+  forceChainDiagnosticEdges = contactNetworkProbe.contactNetwork.map((edge) => ({ ...edge }));
+  forceChainDiagnosticValid = true;
+  forceChainDiagnosticsDirty = false;
 }
 
 function forceChainPositionBlend(previous: ContactNetworkEdge, next: ContactNetworkEdge) {
@@ -1916,6 +1975,7 @@ async function draw(now: number) {
   lastFrameTime = now;
   fps = fps * 0.9 + (1 / rawFrameDt) * 0.1;
 
+  updateForceChainDiagnostics();
   const renderStyle = uiState.forceChainHideParticles ? { ...uiState, hiddenParticles: forceChainHiddenParticleMask() } : uiState;
   renderer.draw(innerWidth, innerHeight, sim.x, sim.y, sim.a, sim.b, sim.th, sim.shape, sim.superellipsePower, sim.n, renderStyle);
   drawOverlay();
@@ -1964,8 +2024,9 @@ async function draw(now: number) {
 
 function forceChainHiddenParticleMask() {
   forceChainParticleMask.fill(0, 0, sim.n);
-  if (!uiState.forceChainsEnabled || sim.contactNetwork.length === 0) return forceChainParticleMask;
-  for (const edge of sim.contactNetwork) {
+  const edges = forceChainSourceEdges();
+  if (!uiState.forceChainsEnabled || edges.length === 0) return forceChainParticleMask;
+  for (const edge of edges) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
     const force = forceChainVisibleForce(edge);
     if (!Number.isFinite(force) || force <= 0) continue;
@@ -1985,6 +2046,7 @@ async function stepSimulation(resetAccumulator = true) {
   advanceCfdCoupling(params.dt);
   applyParticleSinks();
   simTime += params.dt;
+  markForceChainDiagnosticsDirty();
   if (resetAccumulator) accumulator = 0;
 }
 
@@ -3623,10 +3685,20 @@ function drawIcon(tool: Tool) {
   return iconSvg(`
     <g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
       ${geometry}
-      <path d="M20 30.5L35.8 14.7L42.2 21.1L26.4 36.9H20Z" fill="rgba(238,246,251,0.08)"></path>
-      <path d="M35.8 14.7L38.8 11.7L45.2 18.1L42.2 21.1"></path>
-      <path d="M20 30.5l6.4 6.4"></path>
+      <path d="M19 24.5L34.8 8.7L41.2 15.1L25.4 30.9H19Z" fill="rgba(238,246,251,0.08)"></path>
+      <path d="M34.8 8.7L37.8 5.7L44.2 12.1L41.2 15.1"></path>
+      <path d="M19 24.5l6.4 6.4"></path>
     </g>`);
+}
+
+function drawActionLabel(tool: Tool) {
+  const labels: Partial<Record<Tool, string>> = {
+    'pen-line': 'Add line wall',
+    'pen-rect': 'Add rectangle wall',
+    'pen-circle': 'Add circle wall',
+    'pen-tri': 'Add triangle wall',
+  };
+  return labels[tool] ?? 'Add wall';
 }
 
 function dragIcon(tool: Tool) {
@@ -3903,7 +3975,7 @@ function syncToolSummaries() {
     'active',
     currentTool === 'pen-line' || currentTool === 'pen-rect' || currentTool === 'pen-circle' || currentTool === 'pen-tri',
   );
-  setIconButton(drawSummaryBtn, toolLabel(lastDrawTool), drawIcon(lastDrawTool));
+  setIconButton(drawSummaryBtn, drawActionLabel(lastDrawTool), drawIcon(lastDrawTool));
   delSummaryBtn.classList.toggle('active', currentTool === 'del-wall' || currentTool === 'del-particle');
   setIconButton(delSummaryBtn, toolLabel(lastDeleteTool), deleteIcon());
   syncContactNetworkButton();

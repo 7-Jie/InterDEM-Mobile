@@ -419,6 +419,68 @@ export class DEMSim {
     this.clearWalls();
   }
 
+  copyContactDiagnosticStateFrom(source: DEMSim) {
+    if (source.n > this.maxN) return false;
+    this.width = source.width;
+    this.height = source.height;
+    this.p = { ...source.p };
+    this.grid = makeGrid(this.width, this.height, this.p.cell, this.maxN);
+
+    const n = source.n;
+    this.n = n;
+    this.x.set(source.x.subarray(0, n));
+    this.y.set(source.y.subarray(0, n));
+    this.vx.set(source.vx.subarray(0, n));
+    this.vy.set(source.vy.subarray(0, n));
+    this.ax.set(source.ax.subarray(0, n));
+    this.ay.set(source.ay.subarray(0, n));
+    this.a.set(source.a.subarray(0, n));
+    this.b.set(source.b.subarray(0, n));
+    this.shape.set(source.shape.subarray(0, n));
+    this.superellipsePower.set(source.superellipsePower.subarray(0, n));
+    this.th.set(source.th.subarray(0, n));
+    this.cth.set(source.cth.subarray(0, n));
+    this.sth.set(source.sth.subarray(0, n));
+    this.w.set(source.w.subarray(0, n));
+    this.I.set(source.I.subarray(0, n));
+    this.m.set(source.m.subarray(0, n));
+    this.fx.set(source.fx.subarray(0, n));
+    this.fy.set(source.fy.subarray(0, n));
+    this.contactFx.set(source.contactFx.subarray(0, n));
+    this.contactFy.set(source.contactFy.subarray(0, n));
+    this.wallContactFx.set(source.wallContactFx.subarray(0, n));
+    this.wallContactFy.set(source.wallContactFy.subarray(0, n));
+    this.T.set(source.T.subarray(0, n));
+
+    this.ensureWallCapacityAtLeast(source.nWalls);
+    this.nWalls = source.nWalls;
+    this.wx0.set(source.wx0.subarray(0, source.nWalls));
+    this.wy0.set(source.wy0.subarray(0, source.nWalls));
+    this.wx1.set(source.wx1.subarray(0, source.nWalls));
+    this.wy1.set(source.wy1.subarray(0, source.nWalls));
+    this.wallGroup.set(source.wallGroup.subarray(0, source.nWalls));
+    this.wallGhost.set(source.wallGhost.subarray(0, source.nWalls));
+    this.wallEndpointMask.set(source.wallEndpointMask.subarray(0, source.nWalls));
+    this.wallEndpointScaleStart.set(source.wallEndpointScaleStart.subarray(0, source.nWalls));
+    this.wallEndpointScaleEnd.set(source.wallEndpointScaleEnd.subarray(0, source.nWalls));
+
+    this.ensureCircleWallCapacityAtLeast(source.nCircleWalls);
+    this.nCircleWalls = source.nCircleWalls;
+    this.circleX.set(source.circleX.subarray(0, source.nCircleWalls));
+    this.circleY.set(source.circleY.subarray(0, source.nCircleWalls));
+    this.circleR.set(source.circleR.subarray(0, source.nCircleWalls));
+    this.circleGroup.set(source.circleGroup.subarray(0, source.nCircleWalls));
+    this.circleGhost.set(source.circleGhost.subarray(0, source.nCircleWalls));
+
+    this.wallRevision = source.wallRevision;
+    this.stateRevision = source.stateRevision;
+    this.pairContacts.clear();
+    this.wallContacts.clear();
+    this.boundaryContacts.clear();
+    this.clearContactVisualizationState();
+    return true;
+  }
+
   invalidateContactHistory() {
     this.pairContacts.clear();
     this.wallContacts.clear();
@@ -1341,6 +1403,21 @@ export class DEMSim {
     this.wallEndpointScaleEnd = this.growFloat32(this.wallEndpointScaleEnd, nextLen);
   }
 
+  private ensureWallCapacityAtLeast(required: number) {
+    while (required > this.wx0.length) {
+      const nextLen = this.wx0.length * 2;
+      this.wx0 = this.growFloat32(this.wx0, nextLen);
+      this.wy0 = this.growFloat32(this.wy0, nextLen);
+      this.wx1 = this.growFloat32(this.wx1, nextLen);
+      this.wy1 = this.growFloat32(this.wy1, nextLen);
+      this.wallGroup = this.growInt32(this.wallGroup, nextLen, -1);
+      this.wallGhost = this.growUint8(this.wallGhost, nextLen);
+      this.wallEndpointMask = this.growUint8(this.wallEndpointMask, nextLen);
+      this.wallEndpointScaleStart = this.growFloat32(this.wallEndpointScaleStart, nextLen);
+      this.wallEndpointScaleEnd = this.growFloat32(this.wallEndpointScaleEnd, nextLen);
+    }
+  }
+
   private ensureCircleWallCapacity() {
     if (this.nCircleWalls < this.circleX.length) return;
     const nextLen = this.circleX.length * 2;
@@ -1349,6 +1426,17 @@ export class DEMSim {
     this.circleR = this.growFloat32(this.circleR, nextLen);
     this.circleGroup = this.growInt32(this.circleGroup, nextLen, -1);
     this.circleGhost = this.growUint8(this.circleGhost, nextLen);
+  }
+
+  private ensureCircleWallCapacityAtLeast(required: number) {
+    while (required > this.circleX.length) {
+      const nextLen = this.circleX.length * 2;
+      this.circleX = this.growFloat32(this.circleX, nextLen);
+      this.circleY = this.growFloat32(this.circleY, nextLen);
+      this.circleR = this.growFloat32(this.circleR, nextLen);
+      this.circleGroup = this.growInt32(this.circleGroup, nextLen, -1);
+      this.circleGhost = this.growUint8(this.circleGhost, nextLen);
+    }
   }
 
   private effectiveSubsteps() {
