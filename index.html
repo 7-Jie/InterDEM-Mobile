@@ -109,11 +109,11 @@
       left: var(--toggle-left, calc(min(340px, calc(100vw - 24px)) + 18px));
       z-index: 11;
       width: 22px;
-      min-height: 52px;
-      padding: 6px 3px;
+      min-width: 22px;
+      min-height: 40px;
+      padding: 3px;
       border-radius: 0 12px 12px 0;
       transition: background 120ms ease, border-color 120ms ease;
-      font-size: 14px;
       line-height: 1;
     }
 
@@ -121,12 +121,11 @@
       flex: 0 0 auto;
       align-self: stretch;
       z-index: 15;
-      width: 26px;
-      min-width: 26px;
-      min-height: 34px;
-      padding: 6px 3px;
+      width: 22px;
+      min-width: 22px;
+      min-height: 40px;
+      padding: 3px;
       border-radius: 0 12px 12px 0;
-      font-size: 14px;
       line-height: 1;
     }
 
@@ -149,6 +148,11 @@
     #top-toggle {
       touch-action: none;
       cursor: grab;
+    }
+
+    .collapse-btn .btn-icon {
+      width: 18px;
+      height: 24px;
     }
 
     #panel-toggle:active,
@@ -404,8 +408,15 @@
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      color: #c5dcea;
-      background: linear-gradient(90deg, rgba(101, 214, 255, 0.08), transparent 72%);
+      color: #d9edf8;
+      background: linear-gradient(180deg, rgba(48, 82, 101, 0.92), rgba(24, 51, 67, 0.92));
+      border-bottom: 1px solid rgba(112, 159, 184, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .ui-section[open] summary {
+      background: linear-gradient(180deg, rgba(62, 101, 121, 0.96), rgba(30, 62, 80, 0.96));
+      border-bottom-color: rgba(125, 190, 220, 0.34);
     }
 
     .ui-section summary::-webkit-details-marker {
@@ -812,11 +823,17 @@
         margin-right: 5px;
       }
 
+      #panel-toggle,
       #top-toggle {
-        width: 24px;
-        min-width: 24px;
-        min-height: 30px;
-        padding: 4px 2px;
+        width: 20px;
+        min-width: 20px;
+        min-height: 36px;
+        padding: 3px;
+      }
+
+      .collapse-btn .btn-icon {
+        width: 16px;
+        height: 22px;
       }
 
       .menu-panel {
@@ -831,7 +848,7 @@
   <div id="top-controls">
     <div id="top-controls-main">
       <div id="topbar">
-        <button class="btn secondary icon-btn tilt-btn" id="btn-device-gravity" aria-label="Tilt gravity off" title="Tilt gravity off" aria-live="polite">
+        <button class="btn secondary icon-btn tilt-btn" id="btn-device-gravity" aria-label="Gravity sensor off" title="Gravity sensor off" aria-live="polite">
           <span class="btn-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <rect x="7.5" y="3.5" width="9" height="17" rx="2" transform="rotate(-16 12 12)"></rect>
@@ -866,16 +883,6 @@
             </svg>
           </span>
         </button>
-        <button class="btn secondary icon-btn" id="btn-fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen">
-          <span class="btn-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M8 3H3v5"></path>
-              <path d="M16 3h5v5"></path>
-              <path d="M8 21H3v-5"></path>
-              <path d="M16 21h5v-5"></path>
-            </svg>
-          </span>
-        </button>
         <details class="menu-group" id="menu-theme">
           <summary class="btn secondary icon-btn" id="btn-theme" aria-label="Theme" title="Theme">
             <span class="btn-icon" aria-hidden="true">
@@ -893,11 +900,35 @@
         <a class="btn secondary icon-btn help-btn" id="btn-help" href="./manual.html" target="_blank" rel="noopener noreferrer" aria-label="Help" title="Help">
           <span class="btn-icon" aria-hidden="true">?</span>
         </a>
-        <button class="btn secondary" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main">&lt;</button>
+        <button class="btn secondary icon-btn" id="btn-fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3H3v5"></path>
+              <path d="M16 3h5v5"></path>
+              <path d="M8 21H3v-5"></path>
+              <path d="M16 21h5v-5"></path>
+            </svg>
+          </span>
+        </button>
+        <button class="btn secondary icon-btn collapse-btn" id="top-toggle" aria-expanded="true" aria-controls="top-controls-main" aria-label="Hide top controls" title="Hide top controls"></button>
         <span class="hint" id="hint"></span>
       </div>
 
       <div id="toolbar">
+        <button class="btn secondary icon-btn network-btn active" id="btn-contact-network" aria-label="Hide contact network" title="Hide contact network">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path class="network-edge edge-a" d="M13 16L25 10L36 18" stroke="currentColor" stroke-width="4"></path>
+              <path class="network-edge edge-b" d="M13 16L20 33L36 18" stroke="currentColor" stroke-width="4"></path>
+              <path class="network-edge edge-c" d="M20 33L34 36" stroke="currentColor" stroke-width="4"></path>
+              <circle class="network-node" cx="13" cy="16" r="4.2" fill="currentColor"></circle>
+              <circle class="network-node" cx="25" cy="10" r="4.2" fill="currentColor"></circle>
+              <circle class="network-node" cx="36" cy="18" r="4.2" fill="currentColor"></circle>
+              <circle class="network-node" cx="20" cy="33" r="4.2" fill="currentColor"></circle>
+              <circle class="network-node" cx="34" cy="36" r="4.2" fill="currentColor"></circle>
+            </svg>
+          </span>
+        </button>
         <details class="menu-group" id="menu-gen">
           <summary class="btn icon-btn" id="btn-gen-summary" aria-label="Generate ellipse" title="Generate ellipse">
             <span class="btn-icon" aria-hidden="true">
@@ -920,10 +951,11 @@
         <details class="menu-group" id="menu-draw">
           <summary class="btn icon-btn" id="btn-draw-summary" aria-label="Draw line wall" title="Draw line wall">
             <span class="btn-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M5 18.5l8.5-8.5 3 3L8 21H5v-2.5z"></path>
-                <path d="M14.2 8.8l1.4-1.4 3 3-1.4 1.4"></path>
-                <path d="M4.5 5.5h15"></path>
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6.5 40h21.5"></path>
+                <path d="M20 30.5L35.8 14.7L42.2 21.1L26.4 36.9H20Z" fill="rgba(238,246,251,0.08)"></path>
+                <path d="M35.8 14.7L38.8 11.7L45.2 18.1L42.2 21.1"></path>
+                <path d="M20 30.5l6.4 6.4"></path>
               </svg>
             </span>
           </summary>
@@ -951,36 +983,6 @@
             <button class="btn" data-tool="drag-wall">Wall</button>
           </div>
         </details>
-        <button class="btn secondary icon-btn network-btn active" id="btn-contact-network" aria-label="Hide contact network" title="Hide contact network">
-          <span class="btn-icon" aria-hidden="true">
-            <svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path class="network-edge edge-a" d="M13 16L25 10L36 18" stroke="currentColor" stroke-width="4"></path>
-              <path class="network-edge edge-b" d="M13 16L20 33L36 18" stroke="currentColor" stroke-width="4"></path>
-              <path class="network-edge edge-c" d="M20 33L34 36" stroke="currentColor" stroke-width="4"></path>
-              <circle class="network-node" cx="13" cy="16" r="4.2" fill="currentColor"></circle>
-              <circle class="network-node" cx="25" cy="10" r="4.2" fill="currentColor"></circle>
-              <circle class="network-node" cx="36" cy="18" r="4.2" fill="currentColor"></circle>
-              <circle class="network-node" cx="20" cy="33" r="4.2" fill="currentColor"></circle>
-              <circle class="network-node" cx="34" cy="36" r="4.2" fill="currentColor"></circle>
-            </svg>
-          </span>
-        </button>
-        <details class="menu-group" id="menu-reset">
-          <summary class="btn secondary icon-btn" aria-label="Reset" title="Reset">
-            <span class="btn-icon" aria-hidden="true">
-              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M15 15a15 15 0 1 1-2.4 16.2"></path>
-                <path d="M15 15l-1.8-10L24 10.2Z" fill="currentColor" stroke="none"></path>
-              </svg>
-            </span>
-          </summary>
-          <div class="menu-panel">
-            <button class="btn secondary" id="btn-reset-particles">Particles</button>
-            <button class="btn secondary" id="btn-reset-walls">Walls</button>
-            <button class="btn secondary" id="btn-reset-cfd">CFD</button>
-            <button class="btn secondary" id="btn-reset-all">All</button>
-          </div>
-        </details>
         <details class="menu-group" id="menu-del">
           <summary class="btn icon-btn" id="btn-del-summary" aria-label="Delete wall" title="Delete wall">
             <span class="btn-icon" aria-hidden="true">
@@ -996,11 +998,28 @@
             <button class="btn" data-tool="del-particle">Particle</button>
           </div>
         </details>
+        <details class="menu-group" id="menu-reset">
+          <summary class="btn secondary icon-btn" aria-label="Reset" title="Reset">
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M24 40A16 16 0 1 1 40 24"></path>
+                <path d="M40 31L34 21H46Z" fill="currentColor" stroke="none"></path>
+                <text x="24" y="29" text-anchor="middle" font-size="15" font-weight="900" fill="currentColor" stroke="none">R</text>
+              </svg>
+            </span>
+          </summary>
+          <div class="menu-panel">
+            <button class="btn secondary" id="btn-reset-particles">Particles</button>
+            <button class="btn secondary" id="btn-reset-walls">Walls</button>
+            <button class="btn secondary" id="btn-reset-cfd">CFD</button>
+            <button class="btn secondary" id="btn-reset-all">All</button>
+          </div>
+        </details>
       </div>
     </div>
   </div>
 
-  <button class="btn secondary" id="panel-toggle" aria-expanded="true" aria-controls="controls">Hide</button>
+  <button class="btn secondary icon-btn collapse-btn" id="panel-toggle" aria-expanded="true" aria-controls="controls" aria-label="Hide controls panel" title="Hide controls panel"></button>
   <div id="controls"></div>
   <canvas id="gl"></canvas>
   <canvas id="overlay"></canvas>

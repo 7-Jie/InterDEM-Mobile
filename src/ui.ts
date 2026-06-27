@@ -254,7 +254,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     supported: false,
     active: false,
     permission: 'unavailable',
-    message: 'Device tilt is unavailable in this browser.',
+    message: 'Gravity sensor input is unavailable in this browser.',
   };
   let remoteComputeStatus: UIRemoteComputeStatus = {
     enabled: false,
@@ -470,7 +470,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
   mkRangeWithNumber(environmentSection.body, 'g', 0, 2000, 10, 'g', formatInteger);
   mkSelect(environmentSection.body, 'Gravity source', 'gravityControlMode', [
     { label: 'Manual', value: 'manual' },
-    { label: 'Device tilt', value: 'device' },
+    { label: 'Gravity sensor', value: 'device' },
   ]);
   mkVectorEditor(environmentSection.body, {
     label: 'Gravity direction',
@@ -769,13 +769,17 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
     deviceGravityBtn.disabled = !deviceGravityStatus.supported;
 
     if (!deviceGravityStatus.supported) {
-      deviceGravityBtn.textContent = 'Tilt Unavailable';
+      deviceGravityBtn.textContent = 'Sensor Unavailable';
     } else if (usingDevice && deviceGravityStatus.active) {
-      deviceGravityBtn.textContent = 'Disable Tilt';
+      deviceGravityBtn.textContent = 'Gravity Sensor Off';
+    } else if (usingDevice && deviceGravityStatus.permission === 'denied') {
+      deviceGravityBtn.textContent = 'Gravity Sensor Blocked';
+    } else if (usingDevice) {
+      deviceGravityBtn.textContent = 'Gravity Sensor Waiting';
     } else if (deviceGravityStatus.permission === 'denied') {
-      deviceGravityBtn.textContent = 'Retry Tilt Access';
+      deviceGravityBtn.textContent = 'Retry Sensor Access';
     } else {
-      deviceGravityBtn.textContent = 'Enable Tilt';
+      deviceGravityBtn.textContent = 'Gravity Sensor On';
     }
 
     deviceGravityNote.textContent = deviceGravityStatus.message;

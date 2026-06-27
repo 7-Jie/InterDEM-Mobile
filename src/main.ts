@@ -1008,7 +1008,7 @@ function createDeviceGravityController() {
           supported: false,
           active: false,
           permission: 'unavailable',
-          message: 'Device tilt is unavailable in this browser.',
+          message: 'Gravity sensor input is unavailable in this browser.',
         };
       }
 
@@ -1017,7 +1017,7 @@ function createDeviceGravityController() {
           supported: true,
           active: false,
           permission: state.permission,
-          message: 'Manual gravity is active. Switch to Device tilt and enable sensors to control gravity by tilting the phone.',
+          message: 'Manual gravity is active. Switch to Gravity sensor and enable sensors to control gravity from phone or tablet motion.',
         };
       }
 
@@ -1026,7 +1026,7 @@ function createDeviceGravityController() {
           supported: true,
           active: false,
           permission: 'denied',
-          message: 'Tilt access was denied. Tap the button to try again. On iPhone, Safari requires a user gesture before sensors can start.',
+          message: 'Gravity sensor access was denied. Turn it off, then try again from a user tap. On iPhone, Safari requires a user gesture before sensors can start.',
         };
       }
 
@@ -1036,7 +1036,7 @@ function createDeviceGravityController() {
           supported: true,
           active: true,
           permission: state.permission,
-          message: `Device tilt is driving gravity using ${sourceLabel}. Rotate or tilt the phone to change the gravity arrow and particle flow.`,
+          message: `Gravity sensor is driving gravity using ${sourceLabel}. Move or rotate the device to change the gravity arrow and particle flow.`,
         };
       }
 
@@ -1045,7 +1045,7 @@ function createDeviceGravityController() {
           supported: true,
           active: false,
           permission: state.permission,
-          message: 'Tilt access is granted, but no sensor data has arrived yet. Move the phone a little, and if nothing happens tap Enable Tilt again.',
+          message: 'Gravity sensor access is granted, but no sensor data has arrived yet. Move the device a little, or tap the sensor button again to turn it off.',
         };
       }
 
@@ -1053,7 +1053,7 @@ function createDeviceGravityController() {
         supported: true,
         active: false,
         permission: state.permission,
-        message: 'Device tilt is selected. Tap Enable Tilt to start reading the phone sensors.',
+        message: 'Gravity sensor is selected. Tap the sensor button to start reading phone or tablet sensors.',
       };
     },
   };
@@ -1098,7 +1098,7 @@ function getScreenAngle() {
 }
 
 async function toggleDeviceGravity() {
-  if (uiState.gravityControlMode === 'device' && deviceGravity.status().active) {
+  if (uiState.gravityControlMode === 'device') {
     uiState.gravityControlMode = 'manual';
     deviceGravity.stop();
     applyUIToParams();
@@ -1118,7 +1118,7 @@ function syncDeviceGravityUI() {
   ui.setDeviceGravityStatus(status);
 
   if (!status.supported) {
-    setIconButton(deviceGravityBtn, 'Tilt gravity unavailable', ICON_TILT_PHONE);
+    setIconButton(deviceGravityBtn, 'Gravity sensor unavailable', ICON_TILT_PHONE);
     deviceGravityBtn.disabled = true;
     deviceGravityBtn.className = 'btn secondary icon-btn tilt-btn error';
     return;
@@ -1126,14 +1126,14 @@ function syncDeviceGravityUI() {
 
   deviceGravityBtn.disabled = false;
   if (status.active) {
-    setIconButton(deviceGravityBtn, 'Tilt gravity active', ICON_TILT_PHONE);
+    setIconButton(deviceGravityBtn, 'Gravity sensor on', ICON_TILT_PHONE);
     deviceGravityBtn.className = 'btn secondary icon-btn tilt-btn active';
   } else if (uiState.gravityControlMode === 'device') {
     const blocked = status.permission === 'denied';
-    setIconButton(deviceGravityBtn, blocked ? 'Tilt gravity blocked' : 'Tilt gravity waiting', ICON_TILT_PHONE);
+    setIconButton(deviceGravityBtn, blocked ? 'Gravity sensor blocked' : 'Gravity sensor waiting', ICON_TILT_PHONE);
     deviceGravityBtn.className = `btn secondary icon-btn tilt-btn ${blocked ? 'error' : 'pending'}`;
   } else {
-    setIconButton(deviceGravityBtn, 'Tilt gravity off', ICON_TILT_PHONE);
+    setIconButton(deviceGravityBtn, 'Gravity sensor off', ICON_TILT_PHONE);
     deviceGravityBtn.className = 'btn secondary icon-btn tilt-btn';
   }
   updateTopControlsHideOffset();
@@ -3614,18 +3614,18 @@ function particleLabel(shape: UIState['particleShape']) {
 function drawIcon(tool: Tool) {
   const geometry =
     tool === 'pen-rect'
-      ? '<rect x="4.5" y="30" width="17" height="11.5" rx="1.2"></rect>'
+      ? '<rect x="6.8" y="34" width="20" height="9" rx="1.2"></rect>'
       : tool === 'pen-circle'
-        ? '<circle cx="13" cy="36" r="7.3"></circle>'
+        ? '<circle cx="17" cy="39" r="7"></circle>'
         : tool === 'pen-tri'
-          ? '<path d="M13.5 27.8L23.6 42.4H3.4Z"></path>'
-          : '<path d="M3.8 38h20.5"></path>';
+          ? '<path d="M17 32.5L29.5 44H5Z"></path>'
+          : '<path d="M6.5 40h21.5"></path>';
   return iconSvg(`
     <g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
       ${geometry}
-      <path d="M19 37.5L35.4 21.1L41.6 27.3L25.2 43.8H18.6Z" fill="rgba(238,246,251,0.08)"></path>
-      <path d="M35.4 21.1L38.4 18.1L44.6 24.3L41.6 27.3"></path>
-      <path d="M18.6 43.8l6.6-1.1"></path>
+      <path d="M20 30.5L35.8 14.7L42.2 21.1L26.4 36.9H20Z" fill="rgba(238,246,251,0.08)"></path>
+      <path d="M35.8 14.7L38.8 11.7L45.2 18.1L42.2 21.1"></path>
+      <path d="M20 30.5l6.4 6.4"></path>
     </g>`);
 }
 
@@ -3680,7 +3680,6 @@ function syncPanelToggle() {
   applyFloatingPanelState(uiRoot, panelToggleBtn, panelHideEdge, panelHidden, 'controls');
   if (!panelHidden) window.setTimeout(() => applyFloatingPanelState(uiRoot, panelToggleBtn, panelHideEdge, false, 'controls'), 190);
   panelToggleBtn.setAttribute('aria-expanded', panelHidden ? 'false' : 'true');
-  panelToggleBtn.title = panelHidden ? 'Show controls panel' : 'Hide controls panel';
 }
 
 function syncTopControlsToggle() {
@@ -3688,7 +3687,6 @@ function syncTopControlsToggle() {
   document.body.classList.toggle('top-hidden', topControlsHidden);
   applyFloatingPanelState(topControls, topToggleBtn, topHideEdge, topControlsHidden, 'top');
   topToggleBtn.setAttribute('aria-expanded', topControlsHidden ? 'false' : 'true');
-  topToggleBtn.title = topControlsHidden ? 'Show top controls' : 'Hide top controls';
 }
 
 function makeFloatingPanel(panel: HTMLElement, toggle: HTMLButtonElement, kind: 'controls' | 'top') {
@@ -3764,14 +3762,18 @@ function nearestEdge(rect: RectLike): Edge {
 
 function applyFloatingPanelState(panel: HTMLElement, toggle: HTMLButtonElement, edge: Edge, hidden: boolean, kind: 'controls' | 'top') {
   const rect = kind === 'controls' ? panelLayoutRect(panel) : panel.getBoundingClientRect();
-  const arrow = hidden ? arrowForEdge(edge, true) : arrowForEdge(edge, false);
-  toggle.textContent = arrow;
+  const panelLabel = kind === 'controls' ? 'controls panel' : 'top controls';
+  setIconButton(
+    toggle,
+    hidden ? `Show ${panelLabel}` : `Hide ${panelLabel}`,
+    collapseIcon(collapseDirection(edge, hidden)),
+  );
   if (kind === 'controls') {
     const visibleOffset = 6;
     const visibleToggleLeft = edge === 'right' ? rect.left - toggle.offsetWidth - visibleOffset : rect.right + visibleOffset;
     const hiddenToggleLeft = edge === 'right' ? window.innerWidth - toggle.offsetWidth : 0;
     const toggleLeft = hidden ? hiddenToggleLeft : visibleToggleLeft;
-    const toggleTop = clamp(rect.top + 6, 0, window.innerHeight - toggle.offsetHeight);
+    const toggleTop = clamp(rect.top, 0, window.innerHeight - toggle.offsetHeight);
     toggle.style.left = `${clamp(toggleLeft, 0, Math.max(0, window.innerWidth - toggle.offsetWidth))}px`;
     toggle.style.top = `${toggleTop}px`;
     toggle.style.borderRadius = edge === 'right' ? '12px 0 0 12px' : '0 12px 12px 0';
@@ -3797,13 +3799,16 @@ function hiddenTransform(edge: Edge, rect: RectLike, kind: 'controls' | 'top', t
   return `translateX(${-rect.right + remaining}px)`;
 }
 
-function arrowForEdge(edge: Edge, hidden: boolean) {
-  if (!hidden) {
-    if (edge === 'right') return '>';
-    return '<';
-  }
-  if (edge === 'right') return '<';
-  return '>';
+function collapseDirection(edge: Edge, hidden: boolean): 'left' | 'right' {
+  if (hidden) return edge === 'right' ? 'left' : 'right';
+  return edge === 'right' ? 'right' : 'left';
+}
+
+function collapseIcon(direction: 'left' | 'right') {
+  const path = direction === 'left' ? 'M30 8L18 24L30 40' : 'M18 8L30 24L18 40';
+  return iconSvg(`
+    <path d="${path}" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"></path>
+  `);
 }
 
 async function toggleFullscreen() {
