@@ -147,7 +147,7 @@ const POLYGON_OVERLAP_EXTRA_FORCE_FRACTION = 0.22;
 const SYMBOLIC_AXIS_ACTIVE_OVERLAP_FRACTION = 0.35;
 const SYMBOLIC_AXIS_ACTIVE_ABSOLUTE_BAND = 0.02;
 const SYMBOLIC_AXIS_SAMPLE_OFFSETS = [-0.9, -0.6, -0.35, -0.18, 0.18, 0.35, 0.6, 0.9] as const;
-const SYMBOLIC_GRADIENT_ANGLE_OFFSETS = [-0.32, -0.16, 0, 0.16, 0.32] as const;
+const SYMBOLIC_GRADIENT_ANGLE_OFFSETS = [-1.1, -0.85, -0.62, -0.42, -0.26, -0.13, 0, 0.13, 0.26, 0.42, 0.62, 0.85, 1.1] as const;
 const SUPPORT_AXIS_LOCK_DOT = 0.85;
 const POLYGON_CONTACT_SKIN_FRACTION = 0.008;
 const POLYGON_CONTACT_SKIN_MIN = 0.12;
@@ -734,12 +734,12 @@ function solvePairContactByAlgorithm(
     if (shape[i] === PARTICLE_SHAPE_POLYGON && shape[j] === PARTICLE_SHAPE_POLYGON) {
       return solvePairContact(i, j, x, y, a, b, shape, superellipsePower, th);
     }
-    return (
-      solvePairContactSymbolicGradient(i, j, prev, x, y, a, b, shape, superellipsePower, th) ??
-      (supportPair
-        ? solvePairContactSupportManifold(i, j, prev, x, y, a, b, shape, superellipsePower, th)
-        : solvePairContact(i, j, x, y, a, b, shape, superellipsePower, th))
-    );
+    const symbolicGradientContact = solvePairContactSymbolicGradient(i, j, prev, x, y, a, b, shape, superellipsePower, th);
+    if (symbolicGradientContact) return symbolicGradientContact;
+    if (symbolicPair) return null;
+    return supportPair
+      ? solvePairContactSupportManifold(i, j, prev, x, y, a, b, shape, superellipsePower, th)
+      : solvePairContact(i, j, x, y, a, b, shape, superellipsePower, th);
   }
   if (params.contactAlgorithm === 'support-manifold' && supportPair) {
     return solvePairContactSupportManifold(i, j, prev, x, y, a, b, shape, superellipsePower, th);

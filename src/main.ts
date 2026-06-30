@@ -20,6 +20,7 @@ type DeviceGravityPermission = UIDeviceGravityStatus['permission'];
 
 const DEM_DT_MIN = 0.000001;
 const DEM_DT_MAX = 0.1;
+const DEM_GRAVITY_MAX = 10000;
 
 interface WallMotionConfig {
   vx: number;
@@ -2359,7 +2360,7 @@ function runPythonControlScript(script: string) {
     }
     match = line.match(/^set_gravity\(([-+0-9.eE]+)\)$/);
     if (match) {
-      uiState.g = Math.max(0, Number(match[1]));
+      uiState.g = clamp(Number(match[1]), 0, DEM_GRAVITY_MAX);
       applyUIToParams();
       continue;
     }
@@ -2410,7 +2411,7 @@ function shearOptionsFromArgs(args: Map<string, string>): Partial<ShearPresetOpt
     particles: Math.round(numberArg(args, 'particles', NaN, 1, 10000)),
     radius: numberArg(args, 'radius', NaN, 3, 32),
     initialRadius: numberArg(args, 'initial_radius', NaN, 2, 32),
-    gravity: numberArg(args, 'gravity', NaN, 0, 3000),
+    gravity: numberArg(args, 'gravity', NaN, 0, DEM_GRAVITY_MAX),
     dt: numberArg(args, 'dt', NaN, DEM_DT_MIN, DEM_DT_MAX),
     growTime: numberArg(args, 'grow_time', NaN, 0, 20),
     compactSpeed: numberArg(args, 'compact_speed', NaN, 0, 200),
@@ -2435,7 +2436,7 @@ function settlingOptionsFromArgs(args: Map<string, string>): Partial<SettlingPre
     particleDensity: numberArg(args, 'particle_density', NaN, 0.1, 20),
     fluidDensity: numberArg(args, 'fluid_density', NaN, 0.01, 20),
     viscosity: numberArg(args, 'viscosity', NaN, 0.1, 500),
-    gravity: numberArg(args, 'gravity', NaN, 0, 3000),
+    gravity: numberArg(args, 'gravity', NaN, 0, DEM_GRAVITY_MAX),
     dt: numberArg(args, 'dt', NaN, DEM_DT_MIN, DEM_DT_MAX),
     startY: numberArg(args, 'start_y', NaN, 0.05, 0.85),
     dragLaw: dragLawArg(args, 'drag_law', 'schiller-naumann'),
@@ -2447,7 +2448,7 @@ function hopperOptionsFromArgs(args: Map<string, string>): Partial<HopperPresetO
   return {
     particles: Math.round(numberArg(args, 'particles', NaN, 1, 10000)),
     radius: numberArg(args, 'radius', NaN, 3, 32),
-    gravity: numberArg(args, 'gravity', NaN, 0, 3000),
+    gravity: numberArg(args, 'gravity', NaN, 0, DEM_GRAVITY_MAX),
     dt: numberArg(args, 'dt', NaN, DEM_DT_MIN, DEM_DT_MAX),
     settleTime: numberArg(args, 'settle_time', NaN, 0, 30),
     outletWidth: numberArg(args, 'outlet_width', NaN, 0.02, 0.3),

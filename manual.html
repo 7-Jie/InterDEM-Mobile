@@ -3,46 +3,33 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>InterDEM Engineering Manual</title>
+  <title>InterDEM Mobile Manual</title>
   <style>
     :root {
       color-scheme: dark;
-      --bg: #0b0f12;
-      --bg-top: #0d1217;
-      --panel: rgba(14, 20, 26, 0.92);
-      --panel-strong: rgba(18, 28, 36, 0.96);
-      --border: rgba(67, 95, 116, 0.9);
-      --text: #e7eff6;
-      --muted: #a9bfce;
+      --bg: #0b1014;
+      --panel: rgba(14, 22, 28, 0.94);
+      --panel-strong: rgba(18, 30, 38, 0.96);
+      --border: rgba(72, 104, 126, 0.88);
+      --text: #edf5fb;
+      --muted: #abc0cf;
       --accent: #78b7ff;
       --accent-2: #1e4460;
       --accent-3: #173247;
       --good: #7cff5b;
+      --warn: #ffd166;
       --shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
     }
 
     body[data-theme='aurora'] {
-      --bg: #0b1014;
-      --bg-top: #101916;
-      --panel: rgba(14, 24, 25, 0.92);
-      --panel-strong: rgba(16, 34, 35, 0.96);
-      --border: rgba(93, 140, 129, 0.9);
+      --bg: #0b1110;
+      --panel: rgba(13, 24, 22, 0.94);
+      --panel-strong: rgba(16, 34, 31, 0.96);
+      --border: rgba(93, 140, 129, 0.88);
       --accent: #7cf2bf;
       --accent-2: #1f604c;
       --accent-3: #173d35;
       --good: #ffdc7a;
-    }
-
-    body[data-lang='zh'] .en-only,
-    body[data-lang='en'] .zh-only {
-      display: none !important;
-    }
-
-    body[data-lang='zh'] .section > .steps,
-    body[data-lang='zh'] .section > .grid,
-    body[data-lang='zh'] .section > .list,
-    body[data-lang='zh'] .section > .tip-box {
-      display: none;
     }
 
     * {
@@ -54,13 +41,9 @@
       margin: 0;
       min-height: 100%;
       background:
-        radial-gradient(circle at top, rgba(57, 104, 145, 0.18), transparent 30%),
-        linear-gradient(180deg, var(--bg-top) 0%, var(--bg) 100%);
+        linear-gradient(180deg, rgba(19, 32, 42, 0.94) 0%, var(--bg) 46%, #080d11 100%);
       color: var(--text);
-      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-    }
-
-    body {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       line-height: 1.55;
     }
 
@@ -68,22 +51,33 @@
       color: var(--accent);
     }
 
-    .page {
-      width: min(1040px, calc(100vw - 32px));
+    code {
+      padding: 1px 6px;
+      border-radius: 7px;
+      background: rgba(21, 38, 50, 0.9);
+      color: #dcefff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.93em;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 238px minmax(0, 1fr);
+      gap: 24px;
+      width: min(1240px, calc(100vw - 32px));
       margin: 0 auto;
-      padding: 28px 0 48px;
+      padding: 24px 0 52px;
     }
 
     .manual-nav {
-      position: fixed;
-      left: 16px;
+      position: sticky;
       top: 18px;
-      width: 210px;
+      align-self: start;
       max-height: calc(100vh - 36px);
       overflow: auto;
       padding: 14px;
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 14px;
       background: var(--panel);
       box-shadow: var(--shadow);
       backdrop-filter: blur(12px);
@@ -92,14 +86,15 @@
     .manual-nav strong {
       display: block;
       margin-bottom: 10px;
-      color: var(--text);
       font-size: 13px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
 
     .manual-nav a {
       display: block;
       padding: 7px 8px;
-      border-radius: 9px;
+      border-radius: 8px;
       color: var(--muted);
       font-size: 13px;
       text-decoration: none;
@@ -110,153 +105,95 @@
       color: var(--text);
     }
 
+    main {
+      min-width: 0;
+    }
+
     .hero,
     .section,
     .tip-box {
-      background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 18px;
+      border-radius: 14px;
+      background: var(--panel);
       box-shadow: var(--shadow);
     }
 
     .hero {
       padding: 28px;
-      margin-bottom: 18px;
-      position: relative;
-      overflow: hidden;
+      margin-bottom: 16px;
     }
 
-    .manual-logo {
-      display: inline-grid;
-      grid-template-columns: 72px 1fr;
-      gap: 16px;
-      align-items: center;
+    .hero h1 {
+      margin: 10px 0 0;
+      font-size: clamp(34px, 5vw, 52px);
+      line-height: 1.05;
     }
 
-    .manual-mark {
-      position: relative;
-      width: 72px;
-      height: 72px;
-      border-radius: 50%;
-      background:
-        radial-gradient(circle at 48% 48%, #f8fcff 0 10%, #6ce8ff 11% 20%, transparent 21%),
-        radial-gradient(circle at center, rgba(120, 183, 255, 0.2), rgba(12, 27, 38, 0.95) 65%);
-      box-shadow: 0 0 26px rgba(120, 183, 255, 0.35);
+    .hero p {
+      max-width: 780px;
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 16px;
     }
 
-    .manual-mark::before,
-    .manual-mark::after {
-      content: '';
-      position: absolute;
-      inset: 16px -10px;
-      border: 2px solid var(--accent);
-      border-radius: 50%;
-      animation: manual-orbit 5.2s linear infinite;
+    .eyebrow {
+      display: inline-flex;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(38, 67, 87, 0.84);
+      color: #dceeff;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
     }
 
-    .manual-mark::after {
-      inset: -8px 18px;
-      border-color: var(--good);
-      animation-duration: 7s;
-      animation-direction: reverse;
-    }
-
-    @keyframes manual-orbit {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
-    }
-
+    .actions,
     .manual-controls {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 10px;
       margin-top: 18px;
     }
 
+    .btn,
     .manual-controls button {
-      min-height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 38px;
+      padding: 0 14px;
+      border: 1px solid #2f5673;
       border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--panel-strong);
-      color: var(--text);
+      background: var(--accent-3);
+      color: #f4f9fc;
       font-weight: 800;
+      text-decoration: none;
       cursor: pointer;
+    }
+
+    .btn.secondary,
+    .manual-controls button {
+      background: rgba(32, 47, 58, 0.9);
+      border-color: rgba(95, 124, 146, 0.9);
     }
 
     .manual-controls button[aria-pressed='true'] {
       border-color: var(--accent);
       background: var(--accent-2);
-      color: var(--text);
     }
 
-    .status-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+    .section {
+      padding: 22px;
+      margin-bottom: 16px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
       gap: 12px;
-      margin-top: 18px;
-    }
-
-    .status-card {
-      padding: 14px;
-      border: 1px solid color-mix(in srgb, var(--border), transparent 18%);
-      border-radius: 10px;
-      background: color-mix(in srgb, var(--panel-strong), transparent 8%);
-    }
-
-    .status-card strong {
-      display: block;
-      color: var(--text);
-      font-size: 13px;
-      letter-spacing: 0.03em;
-      text-transform: uppercase;
-    }
-
-    .status-card span {
-      display: block;
-      margin-top: 8px;
-      color: var(--muted);
-      font-size: 13px;
-    }
-
-    .reference-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 14px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-    }
-
-    .reference-table th,
-    .reference-table td {
-      padding: 10px 12px;
-      border-bottom: 1px solid color-mix(in srgb, var(--border), transparent 35%);
-      text-align: left;
-      vertical-align: top;
-      font-size: 13px;
-    }
-
-    .reference-table th {
-      color: var(--text);
-      background: color-mix(in srgb, var(--accent-3), transparent 18%);
-    }
-
-    .reference-table td {
-      color: var(--muted);
-    }
-
-    .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 5px 10px;
-      border-radius: 999px;
-      background: rgba(32, 55, 73, 0.82);
-      color: #d4e7f8;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
+      margin-bottom: 12px;
     }
 
     h1,
@@ -266,88 +203,19 @@
       line-height: 1.2;
     }
 
-    h1 {
-      margin-top: 16px;
-      font-size: clamp(32px, 5vw, 44px);
-    }
-
     h2 {
       font-size: 24px;
-      margin-bottom: 14px;
     }
 
     h3 {
-      font-size: 17px;
       margin-bottom: 8px;
       color: var(--text);
+      font-size: 17px;
     }
 
     p {
-      margin: 10px 0 0;
+      margin: 9px 0 0;
       color: var(--muted);
-    }
-
-    .hero p {
-      max-width: 760px;
-      font-size: 16px;
-    }
-
-    .hero-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 18px;
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 40px;
-      padding: 0 14px;
-      border-radius: 12px;
-      border: 1px solid #2f5673;
-      background: var(--accent-3);
-      color: #f2f8fc;
-      font-size: 14px;
-      font-weight: 700;
-      text-decoration: none;
-      transition: background 120ms ease, transform 120ms ease, border-color 120ms ease;
-    }
-
-    .btn:hover {
-      background: var(--accent-2);
-      border-color: #6da4d8;
-    }
-
-    .btn:active {
-      transform: translateY(1px);
-    }
-
-    .btn.secondary {
-      background: rgba(34, 49, 61, 0.86);
-      border-color: rgba(93, 119, 141, 0.95);
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 16px;
-      margin-top: 18px;
-    }
-
-    .section {
-      padding: 22px 22px 20px;
-      margin-bottom: 18px;
-    }
-
-    .section-header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 12px;
     }
 
     .section-note {
@@ -355,21 +223,23 @@
       font-size: 13px;
     }
 
-    .card {
-      padding: 16px;
-      border-radius: 14px;
-      border: 1px solid rgba(64, 86, 103, 0.82);
-      background: var(--panel-strong);
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-top: 16px;
     }
 
-    .card p {
-      margin-top: 8px;
-      font-size: 14px;
+    .card {
+      padding: 15px;
+      border: 1px solid rgba(67, 95, 116, 0.82);
+      border-radius: 12px;
+      background: var(--panel-strong);
     }
 
     .list {
       margin: 12px 0 0;
-      padding-left: 18px;
+      padding-left: 19px;
       color: var(--muted);
     }
 
@@ -377,63 +247,25 @@
       margin-top: 8px;
     }
 
-    .zh-summary {
-      margin-top: 12px;
-      padding: 14px 16px;
-      border-radius: 14px;
-      border: 1px solid rgba(64, 86, 103, 0.82);
-      background: var(--panel-strong);
-      color: var(--muted);
-    }
-
-    .zh-summary p:first-child {
-      margin-top: 0;
-    }
-
-    .kbd {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 24px;
-      padding: 1px 7px;
-      border-radius: 8px;
-      border: 1px solid rgba(111, 142, 166, 0.9);
-      background: rgba(24, 36, 45, 0.92);
-      color: #edf6fd;
-      font-size: 12px;
-      font-weight: 700;
-      vertical-align: middle;
-    }
-
-    code {
-      padding: 1px 6px;
-      border-radius: 7px;
-      background: rgba(23, 40, 53, 0.88);
-      color: #d7edff;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.93em;
-    }
-
     .steps {
       counter-reset: step;
       display: grid;
-      gap: 12px;
+      gap: 10px;
       margin-top: 14px;
     }
 
     .step {
+      counter-increment: step;
       display: grid;
       grid-template-columns: 34px 1fr;
       gap: 12px;
-      align-items: start;
-      padding: 14px 16px;
-      border-radius: 14px;
-      border: 1px solid rgba(66, 90, 109, 0.78);
+      padding: 14px;
+      border: 1px solid rgba(67, 95, 116, 0.82);
+      border-radius: 12px;
       background: var(--panel-strong);
     }
 
     .step::before {
-      counter-increment: step;
       content: counter(step);
       display: inline-flex;
       align-items: center;
@@ -441,806 +273,392 @@
       width: 34px;
       height: 34px;
       border-radius: 999px;
-      background: rgba(44, 81, 112, 0.92);
-      color: #f2f8fc;
-      font-weight: 800;
+      background: var(--accent-2);
+      color: var(--text);
+      font-weight: 900;
+    }
+
+    .reference-table {
+      width: 100%;
+      margin-top: 14px;
+      border: 1px solid var(--border);
+      border-collapse: collapse;
+      overflow: hidden;
+      border-radius: 12px;
+    }
+
+    .reference-table th,
+    .reference-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(72, 104, 126, 0.5);
+      text-align: left;
+      vertical-align: top;
+      font-size: 13px;
+    }
+
+    .reference-table th {
+      background: var(--accent-3);
+      color: var(--text);
+    }
+
+    .reference-table td {
+      color: var(--muted);
     }
 
     .tip-box {
-      padding: 18px 20px;
-      margin-top: 16px;
+      padding: 15px 17px;
+      margin-top: 14px;
+      color: var(--muted);
     }
 
     .tip-box strong {
       color: var(--good);
     }
 
-    .layer-stack {
-      display: grid;
-      gap: 10px;
-      margin-top: 16px;
-    }
-
-    .layer-card {
-      border: 1px solid rgba(64, 86, 103, 0.82);
-      border-radius: 14px;
-      background: var(--panel-strong);
-      overflow: hidden;
-    }
-
-    .layer-card summary {
-      cursor: pointer;
-      padding: 14px 16px;
-      color: #eaf5ff;
-      font-weight: 800;
-      list-style: none;
-    }
-
-    .layer-card summary::-webkit-details-marker {
-      display: none;
-    }
-
-    .layer-card div {
-      padding: 0 16px 16px;
-    }
-
-    .equation {
-      margin-top: 10px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: rgba(9, 19, 27, 0.9);
-      color: #dff2ff;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      overflow-x: auto;
-    }
-
-    .schematic {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-      margin-top: 14px;
-    }
-
-    .schematic span {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 64px;
-      border-radius: 12px;
-      border: 1px solid rgba(80, 119, 146, 0.86);
-      background: linear-gradient(135deg, rgba(30, 68, 96, 0.9), rgba(14, 25, 34, 0.9));
-      color: #eef9ff;
-      font-weight: 800;
-      text-align: center;
-    }
-
-    .force-chain-demo {
-      position: relative;
-      min-height: 220px;
-      margin-top: 16px;
-      border: 1px solid rgba(80, 119, 146, 0.86);
-      border-radius: 18px;
-      background:
-        linear-gradient(135deg, rgba(10, 17, 24, 0.96), rgba(18, 31, 42, 0.94)),
-        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0, rgba(255, 255, 255, 0.035) 1px, transparent 1px, transparent 28px),
-        repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.028) 0, rgba(255, 255, 255, 0.028) 1px, transparent 1px, transparent 28px);
-      overflow: hidden;
-    }
-
-    .force-chain-demo i,
-    .force-chain-demo b {
-      position: absolute;
-      display: block;
-    }
-
-    .force-chain-demo i {
-      width: 54px;
-      height: 54px;
-      border-radius: 50%;
-      border: 2px solid rgba(180, 220, 247, 0.32);
-      background: rgba(37, 76, 86, 0.38);
-    }
-
-    .force-chain-demo b {
-      height: 14px;
-      border-radius: 999px;
-      transform-origin: left center;
-      box-shadow: 0 0 18px currentColor;
-    }
-
-    .force-chain-demo .p1 { left: 13%; top: 58%; }
-    .force-chain-demo .p2 { left: 29%; top: 47%; }
-    .force-chain-demo .p3 { left: 46%; top: 56%; }
-    .force-chain-demo .p4 { left: 62%; top: 40%; }
-    .force-chain-demo .p5 { left: 76%; top: 54%; }
-    .force-chain-demo .c1 { left: 18%; top: 68%; width: 18%; transform: rotate(-25deg); color: #f89441; background: #f89441; }
-    .force-chain-demo .c2 { left: 34%; top: 60%; width: 18%; transform: rotate(18deg); color: #f0f921; background: #f0f921; height: 22px; }
-    .force-chain-demo .c3 { left: 52%; top: 64%; width: 17%; transform: rotate(-38deg); color: #cc4778; background: #cc4778; height: 18px; }
-    .force-chain-demo .c4 { left: 67%; top: 53%; width: 16%; transform: rotate(28deg); color: #7e03a8; background: #7e03a8; }
-
-    .force-chain-legend {
-      position: absolute;
-      left: 18px;
-      bottom: 16px;
-      width: min(260px, calc(100% - 36px));
-      color: #eaf5ff;
-      font-size: 12px;
-      font-weight: 800;
-    }
-
-    .force-chain-legend span {
-      display: block;
-      height: 9px;
-      margin-top: 7px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #0d0887, #7e03a8, #cc4778, #f89441, #f0f921);
+    .warning strong {
+      color: var(--warn);
     }
 
     .footer {
-      margin-top: 20px;
-      color: #94aebe;
+      margin: 22px 0 0;
+      color: #96aebd;
       font-size: 13px;
       text-align: center;
     }
 
-    @media (max-width: 720px) {
+    @media (max-width: 840px) {
+      .layout {
+        grid-template-columns: 1fr;
+        width: min(100vw - 20px, 1040px);
+        padding-top: 12px;
+      }
+
       .manual-nav {
         position: static;
-        width: min(100vw - 20px, 1040px);
-        margin: 12px auto 0;
         max-height: none;
       }
 
-      .page {
-        width: min(100vw - 20px, 1040px);
-        padding-top: 20px;
+      .section-header {
+        display: block;
       }
 
-      .hero,
-      .section {
-        padding-left: 16px;
-        padding-right: 16px;
-      }
-
-      .schematic {
-        grid-template-columns: 1fr;
-      }
-
-      .status-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .manual-logo {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    @media (min-width: 1260px) {
-      .page {
-        margin-left: 260px;
+      .section-note {
+        display: block;
+        margin-top: 5px;
       }
     }
   </style>
 </head>
-<body data-theme="ocean" data-lang="en">
-  <aside class="manual-nav">
-    <strong><span class="en-only">Engineering Manual</span><span class="zh-only">工程手册</span></strong>
-    <a href="#overview"><span class="en-only">Overview</span><span class="zh-only">总览</span></a>
-    <a href="#model-status"><span class="en-only">Model Status</span><span class="zh-only">模型状态</span></a>
-    <a href="#framework"><span class="en-only">Layered Framework</span><span class="zh-only">分层框架</span></a>
-    <a href="#quick-start"><span class="en-only">Quick Start</span><span class="zh-only">快速开始</span></a>
-    <a href="#controls"><span class="en-only">Control Panel</span><span class="zh-only">控制面板</span></a>
-    <a href="#force-chains"><span class="en-only">Force Chains</span><span class="zh-only">力链可视化</span></a>
-    <a href="#contact-models"><span class="en-only">Contact Models & Algorithms</span><span class="zh-only">接触模型与算法</span></a>
-    <a href="#sdf-levelset"><span class="en-only">SDF / Level Set</span><span class="zh-only">SDF / 水平集</span></a>
-    <a href="#validation"><span class="en-only">Validation Cases</span><span class="zh-only">验证算例</span></a>
-    <a href="#cfd-dem">CFD-DEM / VOF</a>
-    <a href="#remote"><span class="en-only">Remote Compute</span><span class="zh-only">远程计算</span></a>
-    <a href="#tips"><span class="en-only">Practical Tips</span><span class="zh-only">使用建议</span></a>
-  </aside>
-  <main class="page">
-    <section class="hero" id="overview">
-      <div class="manual-logo">
-        <i class="manual-mark" aria-hidden="true"></i>
-        <div>
-          <span class="eyebrow"><span class="en-only">Engineering DEM and CFD-DEM Manual</span><span class="zh-only">工程级 DEM 与 CFD-DEM 手册</span></span>
-          <h1>InterDEM</h1>
-        </div>
-      </div>
-      <p class="en-only">
-        InterDEM is a touch-first DEM and CFD-DEM platform for particles, finite walls, SDF irregular shapes,
-        moving boundaries, validation presets, remote compute, and live engineering diagnostics.
-      </p>
-      <p class="zh-only">
-        InterDEM 是面向触屏的 DEM 与 CFD-DEM 平台，支持颗粒、有限墙、SDF 非规则颗粒、运动边界、验证算例、远程计算和工程诊断。
-      </p>
-      <div class="manual-controls" aria-label="Manual display controls">
-        <button type="button" data-lang-button="en">English</button>
-        <button type="button" data-lang-button="zh">中文</button>
-        <button type="button" data-theme-button="ocean">Ocean</button>
-        <button type="button" data-theme-button="aurora">Aurora</button>
-      </div>
-      <div class="hero-actions">
-        <a class="btn" href="./index.html"><span class="en-only">Open InterDEM Mobile</span><span class="zh-only">打开 InterDEM</span></a>
-        <a class="btn secondary" href="https://github.com/7-Jie/InterDEM-Mobile" target="_blank" rel="noopener noreferrer"><span class="en-only">Project Repo</span><span class="zh-only">项目仓库</span></a>
-      </div>
-    </section>
+<body data-theme="ocean">
+  <div class="layout">
+    <aside class="manual-nav">
+      <strong>InterDEM Manual</strong>
+      <a href="#overview">Overview</a>
+      <a href="#quick-start">Quick Start</a>
+      <a href="#screen-layout">Screen Layout</a>
+      <a href="#dem-setup">DEM Setup</a>
+      <a href="#shapes">Particle Shapes</a>
+      <a href="#contacts">Contacts</a>
+      <a href="#network">Contact Network</a>
+      <a href="#walls">Walls and Environment</a>
+      <a href="#cfd">CFD-DEM</a>
+      <a href="#remote">Remote Compute</a>
+      <a href="#validation">Validation</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+    </aside>
 
-    <section class="section" id="model-status">
-      <div class="section-header">
-        <h2><span class="en-only">Engineering Model Status</span><span class="zh-only">工程模型状态</span></h2>
-        <span class="section-note"><span class="en-only">Implemented solver capabilities and validation direction</span><span class="zh-only">已实现的求解能力与验证方向</span></span>
-      </div>
-      <div class="status-grid">
-        <div class="status-card">
-          <strong>DEM Core</strong>
-          <span>Sphere-first validation path with linear, Hertz-Mindlin, and JKR contact laws.</span>
+    <main>
+      <section class="hero" id="overview">
+        <span class="eyebrow">Engineering DEM and CFD-DEM in the browser</span>
+        <h1>InterDEM Mobile</h1>
+        <p>
+          InterDEM Mobile is an interactive DEM workbench for spheres, ellipses, superellipses, polygons,
+          and symbolic G1/G3/G5 sand-particle slices. It supports finite walls, moving geometry,
+          contact-network visualization, post-processing, unresolved CFD-DEM with VOF, and remote compute.
+        </p>
+        <div class="actions">
+          <a class="btn" href="./index.html">Open the app</a>
+          <a class="btn secondary" href="https://github.com/7-Jie/InterDEM-Mobile" target="_blank" rel="noopener noreferrer">GitHub repository</a>
         </div>
-        <div class="status-card">
-          <strong>Walls</strong>
-          <span>Finite spherosegment walls, analytic circle contacts, and endpoint contact history.</span>
+        <div class="manual-controls" aria-label="Manual display controls">
+          <button type="button" data-theme-button="ocean">Ocean theme</button>
+          <button type="button" data-theme-button="aurora">Aurora theme</button>
         </div>
-        <div class="status-card">
-          <strong>Irregular Shapes</strong>
-          <span>Ellipse, superellipse, spheropolygon, and Symbolic radial sand-slice contacts.</span>
-        </div>
-        <div class="status-card">
-          <strong>CFD-DEM</strong>
-          <span>Unresolved VOF/grid coupling plus a browser-scale resolved LBM path for small cells.</span>
-        </div>
-      </div>
-      <table class="reference-table">
-        <thead>
-          <tr><th>Preset</th><th>Primary checks</th><th>Recommended first use</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>Simple shear</td><td>Normal load control, stress-strain response, kinetic-energy decay.</td><td>Sphere specimen, Hertz-Mindlin, small time step.</td></tr>
-          <tr><td>Hopper discharge</td><td>Mass flow trend, discharge stability, outlet sensitivity.</td><td>Sphere particles before faceted grains.</td></tr>
-          <tr><td>Settling in water</td><td>Terminal velocity, drag law sensitivity, buoyancy consistency.</td><td>Single sphere, Schiller-Naumann or Di Felice drag.</td></tr>
-        </tbody>
-      </table>
-    </section>
+      </section>
 
-    <section class="section" id="framework">
-      <div class="section-header">
-        <h2><span class="en-only">Layered Framework</span><span class="zh-only">分层框架</span></h2>
-        <span class="section-note"><span class="en-only">Click a layer to expand the theory and workflow</span><span class="zh-only">点击每一层查看理论和操作流程</span></span>
-      </div>
-      <div class="schematic">
-        <span><span class="en-only">DEM particles<br>contacts and motion</span><span class="zh-only">DEM 颗粒<br>接触与运动</span></span>
-        <span><span class="en-only">Boundaries<br>walls, factories, sinks</span><span class="zh-only">边界<br>墙体、工厂、颗粒汇</span></span>
-        <span><span class="en-only">Post<br>stress, force, flow</span><span class="zh-only">后处理<br>应力、力、流动</span></span>
-      </div>
-      <div class="layer-stack">
-        <details class="layer-card" open>
-          <summary><span class="en-only">Layer 1: DEM Contact Mechanics</span><span class="zh-only">第 1 层：DEM 接触力学</span></summary>
-          <div>
-            <p class="en-only">Particles interact through normal, tangential, damping, friction, and optional JKR adhesion terms.</p>
-            <p class="zh-only">颗粒通过法向力、切向力、阻尼、摩擦以及可选的 JKR 黏附项相互作用。</p>
-            <p class="equation">F_n = k_n delta + c_n v_n,   |F_t| &lt;= mu F_n</p>
-            <p class="equation">Hertz-Mindlin: F_n = k_n sqrt(R*) delta^(3/2),   k_t = k_t0 sqrt(R* delta)</p>
+      <section class="section" id="quick-start">
+        <div class="section-header">
+          <h2>Quick Start</h2>
+          <span class="section-note">A reliable first workflow</span>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div>
+              <h3>Choose a particle shape</h3>
+              <p>Use the generator menu in the second toolbar row. Start with <code>Sphere</code> or <code>Ellipse</code> for fast checks; use <code>Symbolic G1/G3/G5</code> when you need irregular sand-slice geometry.</p>
+            </div>
           </div>
-        </details>
-        <details class="layer-card">
-          <summary><span class="en-only">Layer 2: Walls and End Caps</span><span class="zh-only">第 2 层：墙体与端帽</span></summary>
-          <div>
-            <p class="en-only">Line walls are finite spherosegments: a small radius is swept along the segment so the wall becomes a capsule with full-strength end caps and a continuous closest-point normal.</p>
-            <p class="zh-only">线墙采用有限球扫掠线段模型：小半径沿线段扫掠形成胶囊体，端帽具有完整支撑刚度，并由连续最近点法向计算接触。</p>
-            <p class="equation">d = distance(surface point, nearest point on capped wall)</p>
+          <div class="step">
+            <div>
+              <h3>Spawn particles</h3>
+              <p>Click the canvas to add one particle, drag while clicking to throw it, or use the spawn button next to the generator to add a batch.</p>
+            </div>
           </div>
-        </details>
-        <details class="layer-card">
-          <summary><span class="en-only">Layer 3: Stepping Stability</span><span class="zh-only">第 3 层：时间步稳定性</span></summary>
-          <div>
-            <p class="en-only">The health index compares the selected DEM substep with a stiffness-based contact time estimate. A small index means the selected step can resolve the fastest contact vibration.</p>
-            <p class="zh-only">健康指数将当前 DEM 子步长与基于接触刚度估计的建议步长比较。指数越小，说明当前步长越能解析快速接触振动。</p>
-            <p class="equation">health index = (dt / substeps) / dt_advised</p>
+          <div class="step">
+            <div>
+              <h3>Add boundaries</h3>
+              <p>Open the draw menu and add a line, rectangle, circle, or triangle wall. Use the drag menu to move particles or generated wall geometry.</p>
+            </div>
           </div>
-        </details>
-        <details class="layer-card">
-          <summary><span class="en-only">Layer 4: Validation and Post Processing</span><span class="zh-only">第 4 层：验证与后处理</span></summary>
-          <div>
-            <p class="en-only">Preset cases connect geometry, physics, solver settings, and post variables so the same scene can be inspected as a stress-strain curve, distribution, or time series.</p>
-            <p class="zh-only">预设算例把几何、物理参数、求解设置和后处理变量连接起来，同一场景可以用应力-应变曲线、分布图或时间序列检查。</p>
+          <div class="step">
+            <div>
+              <h3>Tune the physics</h3>
+              <p>Open the left panel. Adjust contact model, contact algorithm, friction, stiffness, gravity, time step, substeps, and particle density.</p>
+            </div>
           </div>
-        </details>
-      </div>
-    </section>
-
-    <section class="section" id="quick-start">
-      <div class="section-header">
-        <h2><span class="en-only">Quick Start</span><span class="zh-only">快速开始</span></h2>
-        <span class="section-note"><span class="en-only">A good first path through the interface</span><span class="zh-only">建议的首次使用路径</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>建议流程：先用 <code>Generator</code> 或 <code>Spawn Burst</code> 生成颗粒，再用线、矩形、圆形或三角形绘制边界；随后在左侧面板中调整接触刚度、摩擦、重力、时间步和渲染。若需要入口、出口或运动边界，可先选择几何对象，再绑定工厂、颗粒汇或墙体运动。</p>
-      </div>
-      <div class="steps">
-        <div class="step">
-          <div>
-            <h3><span class="en-only">Spawn particles</span><span class="zh-only">生成颗粒</span></h3>
-            <p>Choose <code>Generator</code>, click once to add one particle, or use <code>Spawn Burst</code> in the top bar to add many at once.</p>
+          <div class="step">
+            <div>
+              <h3>Inspect the result</h3>
+              <p>Use the contact-network button beside the gravity sensor to show or hide force chains. The visualization is a render-only diagnostic and should not disturb particle motion.</p>
+            </div>
           </div>
         </div>
-        <div class="step">
-          <div>
-            <h3><span class="en-only">Create walls</span><span class="zh-only">创建边界墙</span></h3>
-            <p>Use <code>Line</code>, <code>Rect</code>, <code>Circle</code>, or <code>Triangle</code> and drag on the canvas to create a geometric wall.</p>
+      </section>
+
+      <section class="section" id="screen-layout">
+        <div class="section-header">
+          <h2>Screen Layout</h2>
+          <span class="section-note">What each visible control does</span>
+        </div>
+        <div class="grid">
+          <article class="card">
+            <h3>First toolbar row</h3>
+            <p>The first row contains gravity sensor on/off, contact-network visualization, run/pause, single-step, theme, help, fullscreen, and the top-bar collapse button.</p>
+          </article>
+          <article class="card">
+            <h3>Second toolbar row</h3>
+            <p>The second row contains generator shape selection, spawn batch, draw tools, drag tools, delete tools, and reset.</p>
+          </article>
+          <article class="card">
+            <h3>Left control panel</h3>
+            <p>The panel is divided into <code>DEM</code>, <code>ENV</code>, <code>CFD</code>, and <code>Post</code>. Use the side collapse handle when you need more canvas space.</p>
+          </article>
+          <article class="card">
+            <h3>Canvas</h3>
+            <p>The canvas is the live simulation view. It accepts mouse, touch, and pen interactions for generating, dragging, drawing, deleting, and selecting geometry.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="dem-setup">
+        <div class="section-header">
+          <h2>DEM Setup</h2>
+          <span class="section-note">Core settings for stable simulations</span>
+        </div>
+        <div class="grid">
+          <article class="card">
+            <h3>Stepping</h3>
+            <p><code>dt</code> is shown in milliseconds in the editor, while the panel also reports the actual value in seconds. Smaller steps and more substeps are needed for high stiffness, high gravity, or fast-moving walls.</p>
+          </article>
+          <article class="card">
+            <h3>Gravity</h3>
+            <p>Gravity magnitude <code>g</code> can be adjusted up to <code>10000</code>. Use the vector editor for direction, or the gravity sensor button on mobile devices.</p>
+          </article>
+          <article class="card">
+            <h3>Density</h3>
+            <p><code>Particle density</code> controls mass and inertia for new and existing particles. In CFD-DEM, density also controls buoyancy response relative to fluid density.</p>
+          </article>
+          <article class="card">
+            <h3>Parallel compute</h3>
+            <p>Use CPU threads and WebGPU options for acceleration. Symbolic and polygon contacts are more complex than spheres, so use moderate particle counts when exploring new contact settings.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="shapes">
+        <div class="section-header">
+          <h2>Particle Shapes</h2>
+          <span class="section-note">Geometry choices and when to use them</span>
+        </div>
+        <table class="reference-table">
+          <thead>
+            <tr><th>Shape</th><th>Best use</th><th>Notes</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Sphere</td><td>Large counts, fast tests, validation starts.</td><td>Fastest and most robust contact path.</td></tr>
+            <tr><td>Ellipse</td><td>Orientation, anisotropic packing, rotation studies.</td><td>Uses semi-axes, orientation, and support/gradient contact logic.</td></tr>
+            <tr><td>Superellipse</td><td>Rounded-square or diamond-like grains.</td><td><code>p = 2</code> is ellipse, <code>p &gt; 2</code> is boxier, and <code>1 &lt; p &lt; 2</code> is more diamond-like.</td></tr>
+            <tr><td>Polygon</td><td>Faceted grains, triangles, rectangles, pentagons, hexagons.</td><td>Uses spheropolygon-style feature contacts. Twenty or more edges switch to a circular path.</td></tr>
+            <tr><td>Symbolic G1/G3/G5</td><td>CT-derived sand-particle slices.</td><td>Uses precomputed radial tables and symbolic-gradient projection for normals, penetration, points, and torque arms.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section" id="contacts">
+        <div class="section-header">
+          <h2>Contact Models and Algorithms</h2>
+          <span class="section-note">Force law versus geometric contact search</span>
+        </div>
+        <div class="grid">
+          <article class="card">
+            <h3>Contact models</h3>
+            <p><code>Linear</code> is a spring-dashpot model. <code>Hertz-Mindlin</code> gives nonlinear normal stiffness and overlap-scaled tangential stiffness. <code>Hertz-Mindlin JKR</code> adds adhesive pull-off force using surface energy.</p>
+          </article>
+          <article class="card">
+            <h3>Contact algorithms</h3>
+            <p><code>Symbolic gradient projection</code> is the default. It projects boundary points onto the implicit/symbolic field and uses the field gradient for the normal. <code>Support manifold</code> is available for comparison and robust convex support contacts.</p>
+          </article>
+          <article class="card">
+            <h3>Friction and rolling</h3>
+            <p>The tangential spring stores contact history so static friction can build before sliding. Rolling resistance adds a contact moment that helps particles resist unrealistic slipping on shallow slopes.</p>
+          </article>
+          <article class="card">
+            <h3>Symbolic particles</h3>
+            <p>G1/G3/G5 use the visible symbolic boundary for projection. The solver avoids treating their convex support envelope as a real contact when the visible particle surfaces are still separated.</p>
+          </article>
+        </div>
+        <div class="tip-box warning">
+          <strong>Numerical note:</strong> if particles jitter, jump, or tunnel, reduce <code>dt</code>, increase <code>Substeps</code>, lower stiffness, or reduce wall speed. Hertz-Mindlin contacts can become very stiff at high overlap.
+        </div>
+      </section>
+
+      <section class="section" id="network">
+        <div class="section-header">
+          <h2>Contact Network Visualization</h2>
+          <span class="section-note">Force chains without changing the physics</span>
+        </div>
+        <ul class="list">
+          <li>The network button is on the first toolbar row, immediately after the gravity sensor button.</li>
+          <li>When active, edges are colored with the selected color map and scaled by normal, tangential, or total contact force.</li>
+          <li>The overlay uses a diagnostic copy of the current state so toggling it on or off does not reset live contact history, move particles, or change the solver path.</li>
+          <li>Use <code>Include wall contacts</code> to show or hide particle-wall edges.</li>
+          <li>Use <code>Force min</code>, <code>Force max</code>, <code>Max thickness</code>, and <code>Opacity</code> to make weak or strong contacts easier to read.</li>
+        </ul>
+      </section>
+
+      <section class="section" id="walls">
+        <div class="section-header">
+          <h2>Walls and Environment</h2>
+          <span class="section-note">Geometry, motion, factories, sinks, and gravity</span>
+        </div>
+        <div class="grid">
+          <article class="card">
+            <h3>Finite walls</h3>
+            <p>Line walls behave as finite capsule-like walls with a configurable radius. Endpoints are physical end caps, not infinite lines.</p>
+          </article>
+          <article class="card">
+            <h3>Geometric walls</h3>
+            <p>Rectangles, triangles, and circles are grouped geometry. You can drag, rotate, assign hydraulic boundary conditions, or turn them into particle factories and sinks.</p>
+          </article>
+          <article class="card">
+            <h3>Wall functions</h3>
+            <p>Select a geometry, then start wall translation or rotation. Wall motion is useful for compression, shear, mixing, and boundary-loading tests.</p>
+          </article>
+          <article class="card">
+            <h3>Factories and sinks</h3>
+            <p>Factories generate particles inside selected geometry. Sinks remove particles that enter selected geometry, giving a simple inflow/outflow mechanism.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="cfd">
+        <div class="section-header">
+          <h2>CFD-DEM and VOF</h2>
+          <span class="section-note">Browser-scale unresolved fluid-particle coupling</span>
+        </div>
+        <ul class="list">
+          <li>The CFD module is an unresolved grid model. Particles exchange drag and buoyancy with fluid cells while DEM continues to resolve particle motion.</li>
+          <li>VOF tracks liquid fraction, so low values represent air and high values represent liquid.</li>
+          <li>Fluid gravity uses the same direction and magnitude as DEM gravity.</li>
+          <li>The left and right boundaries can be velocity or pressure inlet/outlet. Top and bottom can be no-slip or other configured hydraulic types.</li>
+          <li>Generated geometry can be selected and assigned hydraulic boundary conditions such as no-slip wall, velocity inlet, velocity outlet, pressure inlet, or pressure outlet.</li>
+          <li>Display modes include liquid fraction, fluid speed, pressure, solid fraction, and velocity vectors.</li>
+        </ul>
+      </section>
+
+      <section class="section" id="remote">
+        <div class="section-header">
+          <h2>Remote Compute</h2>
+          <span class="section-note">Run physics on another computer and visualize locally</span>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div>
+              <h3>Start the compute server</h3>
+              <p>On the compute computer, run <code>npm run remote:server</code> from the project folder.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Find the address</h3>
+              <p>On Windows, run <code>ipconfig</code> and use the IPv4 address. On macOS, use <code>ipconfig getifaddr en0</code>. On Linux, use <code>hostname -I</code>.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Open the app</h3>
+              <p>From the phone or second computer, open <code>http://ADDRESS:8787/InterDEM-Mobile/</code>. If the app is served from the same remote server, leave the remote address blank and click <code>Connect Remote</code>.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Manual WebSocket address</h3>
+              <p>If needed, enter <code>ws://ADDRESS:8787/compute</code>. HTTPS pages such as GitHub Pages generally require a secure <code>wss://</code> endpoint.</p>
+            </div>
           </div>
         </div>
-        <div class="step">
-          <div>
-            <h3><span class="en-only">Adjust physics</span><span class="zh-only">调整物理参数</span></h3>
-            <p>Open the left control panel and tune contact stiffness, friction, gravity, stepping, wall radius, and rendering style.</p>
-          </div>
+      </section>
+
+      <section class="section" id="validation">
+        <div class="section-header">
+          <h2>Validation and Post Processing</h2>
+          <span class="section-note">Use preset cases before complex scenes</span>
         </div>
-        <div class="step">
-          <div>
-            <h3><span class="en-only">Drive geometry</span><span class="zh-only">驱动几何边界</span></h3>
-            <p>Use <code>Select Dynamic Wall</code> in <code>Wall Motion</code>, click a generated wall, then start linear motion or rotation.</p>
-          </div>
+        <table class="reference-table">
+          <thead>
+            <tr><th>Preset</th><th>What it checks</th><th>Suggested first settings</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Simple shear</td><td>Normal load control, shear stress, kinetic-energy decay.</td><td>Sphere particles, Hertz-Mindlin, small time step.</td></tr>
+            <tr><td>Hopper discharge</td><td>Mass-flow trend, outlet stability, wall interactions.</td><td>Sphere particles first; then try polygons or symbolic particles.</td></tr>
+            <tr><td>Settling in water</td><td>Buoyancy, drag law, terminal velocity, Reynolds number.</td><td>Single sphere, Schiller-Naumann drag, VOF off for the reference check.</td></tr>
+          </tbody>
+        </table>
+        <p>Use <code>Post</code> to choose time-series, distribution, and stress-strain plots. The floating plot window can stay open while you interact with the simulation.</p>
+      </section>
+
+      <section class="section" id="troubleshooting">
+        <div class="section-header">
+          <h2>Troubleshooting</h2>
+          <span class="section-note">Common symptoms and practical fixes</span>
         </div>
-        <div class="step">
-          <div>
-            <h3><span class="en-only">Add inflow and outflow</span><span class="zh-only">添加入口与出口</span></h3>
-            <p>Use <code>Select Factory</code> or <code>Select Sink</code>, click a geometry, then start or pause particle generation and deletion.</p>
-          </div>
-        </div>
-      </div>
-    </section>
+        <ul class="list">
+          <li><strong>Particles jump or explode:</strong> lower <code>dt</code>, increase <code>Substeps</code>, reduce stiffness, or reduce fast wall motion.</li>
+          <li><strong>Particles feel too slippery:</strong> raise friction and wall friction, then check that rolling resistance is not zero.</li>
+          <li><strong>Contact network is too thick on phone:</strong> reduce <code>Max thickness</code> and <code>Force scale</code> in <code>Post</code>.</li>
+          <li><strong>Remote connection fails on home Wi-Fi:</strong> serve the app and WebSocket from the same laptop with <code>npm run remote:server</code>, then open the laptop IP address from the phone.</li>
+          <li><strong>CFD looks too coarse:</strong> lower <code>Grid size</code>, but expect more CPU cost.</li>
+          <li><strong>Symbolic G5 appears to contact across a visible gap:</strong> use the default <code>Symbolic gradient projection</code> algorithm, which uses the visible symbolic boundary instead of a convex support envelope.</li>
+        </ul>
+      </section>
 
-    <section class="section" id="mobile-topbar">
-      <div class="section-header">
-        <h2><span class="en-only">Mobile Top Bar</span><span class="zh-only">移动端顶部栏</span></h2>
-        <span class="section-note"><span class="en-only">Grouped controls for phone-sized screens</span><span class="zh-only">适合手机屏幕的分组控制</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>顶部栏包含倾角重力、暂停/单步、批量生成、全屏、主题、帮助和隐藏按钮。手机屏幕上可把按钮面板收起到左右边界，只保留箭头按钮。</p>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>Tilt Button</h3>
-          <p>The top-left tilt button both shows tilt state and switches device tilt on or off. It can display states such as <code>Tilt Off</code>, <code>Tilt Waiting</code>, <code>Tilt Active</code>, or <code>Tilt Blocked</code>.</p>
-        </article>
-        <article class="card">
-          <h3>Run Controls</h3>
-          <p><code>Pause</code> toggles time integration. <code>Step</code> advances the simulation by one frame while paused.</p>
-        </article>
-        <article class="card">
-          <h3>Spawn Burst</h3>
-          <p><code>Spawn Burst</code> creates a batch using the current particle settings and current default shape.</p>
-        </article>
-        <article class="card">
-          <h3>Fullscreen</h3>
-          <p><code>Full</code> expands the app to the browser fullscreen view. Use <code>Exit Full</code> or the browser escape gesture to return.</p>
-        </article>
-        <article class="card">
-          <h3>Reset Menu</h3>
-          <p>The single <code>Reset</code> menu groups <code>Reset Particles</code>, <code>Reset Walls</code>, and <code>Reset All</code> so the top bar stays compact.</p>
-        </article>
-        <article class="card">
-          <h3>Help</h3>
-          <p><code>Help</code> opens this manual in a separate tab so you can keep the simulation open while reading.</p>
-        </article>
-        <article class="card">
-          <h3>Hide Buttons</h3>
-          <p>The top controls can be hidden to the left edge with the small side arrow, just like the main control panel.</p>
-        </article>
-      </div>
-    </section>
+      <p class="footer">InterDEM Mobile manual for the GitHub Pages build of InterDEM-Mobile.</p>
+    </main>
+  </div>
 
-    <section class="section" id="toolbar">
-      <div class="section-header">
-        <h2><span class="en-only">Toolbar Tools</span><span class="zh-only">工具栏</span></h2>
-        <span class="section-note"><span class="en-only">Grouped touch controls above the canvas</span><span class="zh-only">画布上方的触控工具</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>工具栏用于生成颗粒、拖拽颗粒或墙体、绘制几何边界、删除对象和清理局部堵塞。常用绘制命令已经收纳到分组菜单中，避免移动端界面过度拥挤。</p>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>Generator</h3>
-          <p>Click to create a particle. Drag while clicking to give the new particle an initial throw velocity.</p>
-        </article>
-        <article class="card">
-          <h3>Drag Menu</h3>
-          <p><code>Drag</code> now opens a small menu with <code>Drag Particle</code> and <code>Drag Wall</code>, so particle dragging and wall dragging are chosen explicitly.</p>
-        </article>
-        <article class="card">
-          <h3>Shovel</h3>
-          <p>Sweep nearby particles away from the cursor. Useful for clearing jams or redirecting flow.</p>
-        </article>
-        <article class="card">
-          <h3>Draw Menu</h3>
-          <p><code>Draw</code> groups <code>Line</code>, <code>Rect</code>, <code>Circle</code>, and <code>Triangle</code> into one touch-friendly menu.</p>
-        </article>
-        <article class="card">
-          <h3>Delete wall</h3>
-          <p>Click near a wall segment to remove it. If the last segment of a grouped geometry is removed, its motion/factory/sink setup is cleared too.</p>
-        </article>
-      </div>
-      <div class="tip-box">
-        <strong>Tip:</strong> on mobile, the grouped menus are the fastest way to switch tools without overcrowding the screen.
-      </div>
-    </section>
-
-    <section class="section" id="controls">
-      <div class="section-header">
-        <h2><span class="en-only">Control Panel</span><span class="zh-only">控制面板</span></h2>
-        <span class="section-note"><span class="en-only">The collapsible panel on the left side of the app</span><span class="zh-only">应用左侧可折叠的参数面板</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>控制面板分为 <code>DEM</code>、<code>ENV</code>、<code>CFD</code> 和 <code>Post</code> 四层。DEM 负责状态、接触模型和时间步；ENV 负责重力、墙体运动、工厂、颗粒汇和渲染；CFD 负责非解析流固耦合与 VOF；Post 用于实时曲线、分布图和验证变量。</p>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>Status</h3>
-          <p>Shows particle count, wall count, contacts, worker count, compute mode, FPS, current tool, selected wall, and wall-motion status. The same section also contains CPU thread count, WebGPU simulation, particle shape, spawn, size, and remote-compute controls.</p>
-          <p>The main panel is organized as <code>DEM</code>, <code>ENV</code>, <code>CFD</code>, and <code>Post</code> layers so setup, environment, fluid coupling, and analysis stay separate.</p>
-        </article>
-        <article class="card">
-          <h3>Contact Model</h3>
-          <p>Choose <code>Linear spring</code>, <code>Hertz-Mindlin</code>, or <code>Hertz-Mindlin JKR</code> as the force law, then choose the contact algorithm used to find contact normal, penetration, contact point, tangent direction, and torque arm.</p>
-          <p><code>Auto adaptive</code> keeps the current robust path, <code>Support manifold</code> exposes the support-function contact search, and <code>Symbolic gradient projection</code> uses the G1/G3/G5 2D implicit radial field for projection, gradient normals, contact points, and torque arms.</p>
-          <p>The JKR option adds an adhesive pull-off term controlled by <code>JKR surface energy</code>. Keep this value at zero for non-cohesive granular tests.</p>
-        </article>
-        <article class="card">
-          <h3>CFD-DEM / VOF</h3>
-          <p>Enable unresolved fluid-particle coupling, choose whether VOF is active, pick a fluid contour view, tune material values, assign hydraulic boundary conditions to selected geometry, and configure all four window boundaries.</p>
-        </article>
-        <article class="card">
-          <h3>Stepping</h3>
-          <p>Adjust <code>dt</code>, substeps, cell size, and max speed. Higher stiffness often benefits from smaller steps or more substeps.</p>
-          <p>The Rayleigh/contact health line estimates whether the current DEM substep is small enough for the selected particle size, density, and stiffness. Aim for <code>Good</code> before running high-stiffness Hertz-Mindlin cases.</p>
-        </article>
-        <article class="card">
-          <h3>Environment</h3>
-          <p>Choose <code>Sphere</code>, <code>Ellipse</code>, <code>Superellipse</code>, <code>Polygon</code>, or the <code>Symbolic G1/G3/G5</code> sand-slice shapes, set gravity magnitude, drag the gravity direction arrow, switch between <code>Manual</code> and <code>Device tilt</code>, and tune spawn count and particle size distribution.</p>
-        </article>
-        <article class="card">
-          <h3>Wall Motion</h3>
-          <p>Select a generated wall, assign linear velocity and rotation, and control start, pause, or resume for each motion mode independently.</p>
-        </article>
-        <article class="card">
-          <h3>Particle Factory</h3>
-          <p>Assign a geometry, set particles per second, initial launch speed, and launch direction, then start or pause generation.</p>
-        </article>
-        <article class="card">
-          <h3>Particle Sink</h3>
-          <p>Assign a geometry as an outflow region. Particles entering the sink geometry are deleted while the sink is active.</p>
-        </article>
-        <article class="card">
-          <h3>Rendering</h3>
-          <p>Switch filled mode, choose colors, and tune stroke width for clearer visualization of packed or flowing particles. When WebGL2 is available, particles are drawn with GPU instancing.</p>
-        </article>
-        <article class="card">
-          <h3>Force Chains</h3>
-          <p>Open <code>Post</code> and keep <code>Show contact network</code> enabled to draw DEM force chains directly on the simulation canvas. The app records the contact graph from the main-thread DEM step whenever this overlay is active.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="section" id="acceleration">
-      <div class="section-header">
-        <h2><span class="en-only">Local Acceleration</span><span class="zh-only">本地加速</span></h2>
-        <span class="section-note"><span class="en-only">CPU threads and optional WebGPU integration</span><span class="zh-only">CPU 多线程与可选 WebGPU 积分</span></span>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>CPU Threads</h3>
-          <p><code>CPU threads</code> in <code>DEM / Status</code> controls the local Web Worker pool. Worker physics uses the same DEM contact functions as the single-thread solver for sphere, ellipse, superellipse, wall, circle-wall, and boundary contacts.</p>
-        </article>
-        <article class="card">
-          <h3>Shared Memory</h3>
-          <p>When the browser is cross-origin isolated, worker snapshots use <code>SharedArrayBuffer</code> to reduce copy overhead. The local Vite server and preview build include the required isolation headers.</p>
-        </article>
-        <article class="card">
-          <h3>WebGPU Simulation</h3>
-          <p><code>WebGPU simulation</code> enables optional GPU compute. For frictionless sphere-only scenes, WebGPU computes particle-particle, wall, circle-wall, boundary forces, and integration directly on the GPU. Other scenes keep the exact CPU/worker contact solver and may still use WebGPU for integration after CPU contact forces are assembled.</p>
-        </article>
-        <article class="card">
-          <h3>GPU Fallback</h3>
-          <p>Ellipse, superellipse, polygon, Symbolic radial-slice, and frictional tangential-history contacts automatically fall back to the trusted CPU/worker contact path. This keeps accuracy for the richer contact models while the GPU solver is expanded.</p>
-        </article>
-        <article class="card">
-          <h3>Accuracy Guard</h3>
-          <p>When <code>Show contact network</code> or contacted-particle hiding is active, the app uses the main-thread DEM step so the post-processing overlay receives the exact contact graph. Disable the overlay for maximum worker/WebGPU throughput.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="section" id="force-chains">
-      <div class="section-header">
-        <h2><span class="en-only">Force-Chain Visualization</span><span class="zh-only">力链可视化</span></h2>
-        <span class="section-note"><span class="en-only">DEM contact network overlay for post processing</span><span class="zh-only">用于后处理的 DEM 接触网络叠加层</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>在 <code>Post</code> 层启用 <code>Show contact network</code> 后，画布会直接显示 DEM 接触网络。线宽与接触力大小成比例，颜色可按总力、法向力或切向力映射。若颗粒遮挡力链，可打开 <code>Hide contacted particles</code>，只隐藏当前参与接触的颗粒，不改变模拟状态。</p>
-      </div>
-      <div class="force-chain-demo" aria-hidden="true">
-        <i class="p1"></i><i class="p2"></i><i class="p3"></i><i class="p4"></i><i class="p5"></i>
-        <b class="c1"></b><b class="c2"></b><b class="c3"></b><b class="c4"></b>
-        <div class="force-chain-legend">Normal force, plasma map<span></span></div>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>What Is Drawn</h3>
-          <p>The overlay draws rounded force-chain cylinders along active DEM contacts. Particle-particle contacts span the two particle centers; particle-wall contacts span from particle center to the wall contact point.</p>
-        </article>
-        <article class="card">
-          <h3>Force Value</h3>
-          <p>Use <code>Force value</code> to color and scale by <code>Total force</code>, <code>Normal force</code>, or <code>Tangential force</code>. Normal force is the best first choice for traditional force-chain plots.</p>
-        </article>
-        <article class="card">
-          <h3>Color Map</h3>
-          <p>Choose <code>Viridis</code>, <code>Plasma</code>, <code>Turbo</code>, or <code>Fixed color</code>. Set <code>Force min</code> and <code>Force max</code> to keep the color and thickness scale fixed while the simulation evolves.</p>
-        </article>
-        <article class="card">
-          <h3>Clear View</h3>
-          <p><code>Hide contacted particles</code> removes only the particles participating in visible contacts. This makes dense packings easier to inspect without deleting or changing the DEM state.</p>
-        </article>
-      </div>
-      <div class="tip-box">
-        <strong>Tip:</strong> force-chain visualization uses the main-thread DEM step so the displayed network is the actual per-contact graph, not a per-particle resultant force approximation.
-      </div>
-    </section>
-
-    <section class="section" id="geometry">
-      <div class="section-header">
-        <h2><span class="en-only">Selecting Geometries</span><span class="zh-only">选择几何对象</span></h2>
-        <span class="section-note"><span class="en-only">How to tell InterDEM which wall you want to control</span><span class="zh-only">指定需要控制的墙体或几何对象</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>先点击 <code>Select Dynamic Wall</code>、<code>Select Factory</code> 或 <code>Select Sink</code>，再在画布上点击目标几何，即可把它绑定到对应功能。一个场景可以包含多个不同功能的几何组。</p>
-      </div>
-      <ul class="list">
-        <li>Click <code>Select Dynamic Wall</code>, then click a generated geometry on the canvas to make it the target for wall motion and rotation controls.</li>
-        <li>Click <code>Select Factory</code>, then click a generated geometry to make that geometry the active target for factory controls.</li>
-        <li>Click <code>Select Sink</code>, then click a generated geometry to make that geometry the active target for sink controls.</li>
-        <li>You can create many geometries in one scene and assign different roles to different groups. Selection is always driven by the mouse click on the canvas.</li>
-      </ul>
-      <div class="tip-box">
-        <strong>Tip:</strong> use <code>Drag Wall</code> when you want to inspect or reposition an existing geometry without drawing a new one.
-      </div>
-    </section>
-
-    <section class="section" id="mobile-gravity">
-      <div class="section-header">
-        <h2><span class="en-only">Mobile Gravity</span><span class="zh-only">手机重力控制</span></h2>
-        <span class="section-note"><span class="en-only">Phone tilt as a live gravity controller</span><span class="zh-only">用手机倾角实时控制重力方向</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>移动端可以用设备倾角实时改变重力方向。首次启用时浏览器可能要求授权；如果不支持倾角传感器，仍可在 ENV 层用箭头和数值手动设置重力。</p>
-      </div>
-      <ul class="list">
-        <li>In <code>Environment</code>, change <code>Gravity source</code> to <code>Device tilt</code>.</li>
-        <li>Tap the top-left tilt button to start the sensor. On iPhone, Safari will ask for permission the first time.</li>
-        <li>Once enabled, tilting the phone updates the gravity arrow and the particles respond in real time.</li>
-        <li>If you want to go back to a fixed gravity direction, switch <code>Gravity source</code> back to <code>Manual</code>.</li>
-      </ul>
-    </section>
-
-    <section class="section" id="dynamic-boundaries">
-      <div class="section-header">
-        <h2><span class="en-only">Factories, Sinks, and Dynamic Walls</span><span class="zh-only">颗粒工厂、颗粒汇与动态墙</span></h2>
-        <span class="section-note"><span class="en-only">Common domain-building workflow</span><span class="zh-only">常用计算域构建流程</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>动态墙用于移动或旋转边界；颗粒工厂用于在指定几何中持续生成颗粒；颗粒汇用于删除进入指定区域的颗粒。它们可以组合成料斗、入口-出口流动和剪切盒等场景。</p>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>Dynamic Wall</h3>
-          <p>After selecting a wall, set move speed and direction, or angular speed and direction, then use the start/pause/resume buttons.</p>
-        </article>
-        <article class="card">
-          <h3>Factory Geometry</h3>
-          <p>Factories generate particles at random positions inside the chosen geometry. Launch speed and direction can be zero for calm insertion or non-zero for inflow jets.</p>
-        </article>
-        <article class="card">
-          <h3>Sink Geometry</h3>
-          <p>Sinks act as non-mechanical collector regions. They remove particles that enter the selected geometry while active.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="section" id="particle-shapes">
-      <div class="section-header">
-        <h2><span class="en-only">Particle Shape Modes</span><span class="zh-only">颗粒形状模式</span></h2>
-        <span class="section-note"><span class="en-only">Choose the right shape model for the task</span><span class="zh-only">根据问题选择合适的颗粒形状</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p><code>Sphere</code> 适合大颗粒数和快速测试；<code>Ellipse</code> 能体现颗粒取向与转动；<code>Superellipse</code> 可通过指数控制颗粒棱角程度；<code>Polygon</code> 使用可选边数的规则多边形颗粒；<code>Symbolic G1/G3/G5</code> 使用 CT 砂颗粒符号/径向表的二维切片。若出现振动，应降低时间步、增加子步或减小刚度。</p>
-      </div>
-      <ul class="list">
-        <li><code>Sphere</code> mode is faster and is helpful when you want simpler contacts or larger particle counts.</li>
-        <li><code>Ellipse</code> mode captures orientation and rotation effects more clearly, which is useful for anisotropic packing and flow.</li>
-        <li><code>Superellipse</code> mode uses the same oriented-particle controls with a power <code>p</code>: <code>p = 2</code> matches an ellipse, <code>p &gt; 2</code> becomes boxier, and <code>1 &lt; p &lt; 2</code> becomes more diamond-like.</li>
-        <li><code>Polygon</code> mode adds a regular convex spheropolygon particle with 3-64 selectable edges. The contact manifold dilates the polygon core by a small sphero radius, so point-point, point-line, and line-line features are treated as sphere-sphere, sphere-line, and capsule-capsule contacts.</li>
-        <li><code>Symbolic G1/G3/G5</code> modes use equatorial 2D slices from the precomputed Level-2D radial tables generated from CT-derived natural sand-particle geometries. The DEM solver queries a smoothed convex contact envelope for support points and local normals, while mass and inertia use the same practical area approximation as the other 2D particles.</li>
-        <li>For dense polygons with 20 or more edges, InterDEM switches to the circular contact path because the particle is visually and mechanically disk-like. This avoids over-averaging many tiny edge contacts.</li>
-        <li>If a configuration becomes numerically harsh, try reducing stiffness, lowering time step, or increasing substeps.</li>
-      </ul>
-    </section>
-
-    <section class="section" id="sdf-levelset">
-      <div class="section-header">
-        <h2><span class="en-only">SDF and Level-Set Contacts</span><span class="zh-only">SDF 与水平集接触</span></h2>
-        <span class="section-note"><span class="en-only">Irregular particle geometry with gradient normals</span><span class="zh-only">带梯度法向的非规则颗粒几何</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>椭圆和超椭圆现在具有解析 SDF 查询、梯度法向和窄带采样接口。墙-颗粒接触先查询最近墙点相对颗粒的符号距离，再由 SDF 梯度给出法向，减少端点和倾斜墙附近的非物理弹射。</p>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>Signed Distance</h3>
-          <p>Each analytic particle shape can be queried in body coordinates. Negative distance means the wall point lies inside the particle, zero is the surface, and positive distance is outside.</p>
-        </article>
-        <article class="card">
-          <h3>Gradient Normals</h3>
-          <p>The contact normal is derived from the level-set gradient, then rotated back to world coordinates. This is more stable for superellipses than relying only on support-point iteration.</p>
-        </article>
-        <article class="card">
-          <h3>Narrow Band</h3>
-          <p>The SDF layer exposes boundary-band samples so imported irregular particles can later reuse the same particle-wall and particle-particle contact path.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="section" id="contact-models">
-      <div class="section-header">
-        <h2><span class="en-only">Contact Models & Algorithms</span><span class="zh-only">接触模型与算法</span></h2>
-        <span class="section-note"><span class="en-only">Force laws and geometric contact search</span><span class="zh-only">力学定律与几何接触搜索</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>接触模型决定力学定律，例如线性弹簧、Hertz-Mindlin 和 Hertz-Mindlin JKR；接触算法决定如何寻找接触法向、穿透量、投影点、切向和力矩臂。JKR 适合带黏附的粉体或湿颗粒，干颗粒可把表面能设为零。</p>
-      </div>
-      <ul class="list">
-        <li><code>Linear spring</code> keeps the original force law with normal force proportional to overlap and constant tangential stiffness.</li>
-        <li><code>Hertz-Mindlin</code> uses a nonlinear normal response proportional to overlap to the <code>3/2</code> power and a Mindlin-style tangential stiffness scaled by contact radius and overlap.</li>
-        <li><code>Hertz-Mindlin JKR</code> extends Hertz-Mindlin with an adhesive JKR pull-off force. Use it for cohesive grains, powders, or wet contacts; keep the surface energy at zero for dry non-cohesive particles.</li>
-        <li><code>Symbolic gradient projection</code> is the default contact algorithm. It uses the imported G1/G3/G5 Level-2D cross-section as a positive-inside implicit radial field, and also uses analytic projection fields for sphere, ellipse, superellipse, and polygon contacts where available.</li>
-        <li><code>Auto adaptive</code> remains available: spheres use direct radius contacts, smooth oriented particles use support contacts, and sharp symbolic/polygon interactions use the stabilized support-manifold path.</li>
-        <li><code>Support manifold</code> explicitly uses nearby support directions and contact-history locking to reduce normal jumps for non-circular particles.</li>
-        <li>The tangential spring keeps small displacement history, so static friction can build before the Coulomb limit is reached instead of behaving like immediate sliding.</li>
-        <li><code>Rolling resistance</code> adds a dry contact moment that can hold a particle on a shallow incline until the contact moment exceeds its static rolling limit. Higher particle/wall friction also raises this rolling/tipping resistance.</li>
-        <li>For symbolic particle-particle contact, the intended force placement is: apply the force to the intruding node on particle A, and apply the opposite force at the projected surface point on particle B when that projection is available. The torque is computed from those actual force application points.</li>
-        <li>The same shared contact-law module is used by particle-particle contacts, geometric walls, boundary walls, and worker physics.</li>
-        <li>Open wall endpoints are keyed as separate contact features, so tangential history stays continuous when a particle moves from a wall interior toward a finite wall end.</li>
-        <li>Hertz-Mindlin contacts can become stiff at larger overlaps, so reduce <code>dt</code> or increase <code>Substeps</code> if particles jitter or gain energy.</li>
-        <li>Finite wall endpoints are treated as physical capsule caps, not weak ghost contacts. This follows the spheropolygon/spheropolyhedra idea of a base geometry dilated by a small sphere.</li>
-      </ul>
-    </section>
-
-    <section class="section" id="cfd-dem">
-      <div class="section-header">
-        <h2><span class="en-only">CFD-DEM and VOF</span><span class="zh-only">CFD-DEM 与 VOF</span></h2>
-        <span class="section-note"><span class="en-only">Unresolved fluid-particle coupling with a free-surface field</span><span class="zh-only">包含自由液面的非解析流固耦合模型</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>CFD 层提供浏览器内的非解析 CFD-DEM：颗粒与流体网格交换阻力、浮力和固相体积分数；VOF 为可选项，用于显示液相体积分数和自由液面。边界可设为无滑移、速度入口/出口或压力入口/出口。</p>
-      </div>
-      <ul class="list">
-        <li>The default CFD-DEM module is an unresolved grid model: particles exchange drag with fluid cells, and the DEM particles remain explicitly resolved as moving bodies.</li>
-        <li>The fluid update uses a browser-grid Navier-Stokes style step: velocity advection, viscosity, pressure projection, VOF advection, and a surface-tension-like interface force.</li>
-        <li>Gravity is applied to the liquid phase using the same gravity vector as DEM. Particles also receive buoyancy from displaced liquid when <code>Buoyancy</code> is enabled.</li>
-        <li>Set <code>Particle density</code> in <code>Status</code>. Changing it updates existing particles and new particles, so density controls whether particles sink, suspend, or float relative to fluid density.</li>
-        <li>Each window side can be set to <code>No-slip wall</code>, <code>Velocity inlet</code>, <code>Velocity outlet</code>, <code>Pressure inlet</code>, or <code>Pressure outlet</code>. Velocity conditions use the specified direction and value; inlet conditions also set the injected liquid fraction.</li>
-        <li>Generated geometric walls can also act as hydraulic boundaries. Select a geometry, set the selected-geometry boundary type, value, direction, and liquid fraction, then apply it to the selected geometry.</li>
-        <li>The top and bottom fluid boundaries are impermeable walls: normal velocity is zero and the VOF liquid fraction uses a zero-gradient boundary so liquid is not injected or drained there.</li>
-        <li>The VOF field stores liquid fraction, where low values indicate air and high values indicate liquid. The initial liquid level defines the starting fluid-air interface, and the inlet supplies liquid below that level.</li>
-        <li>Visualization modes include <code>VOF liquid fraction</code>, <code>Fluid speed</code>, <code>Pressure</code>, <code>Solid fraction</code>, and <code>Velocity vectors</code>.</li>
-        <li><code>Grid size</code> controls the CFD resolution. Smaller cells reveal more detail but cost more CPU time.</li>
-        <li><code>Resolved LBM 2D</code> activates a browser-scale fully resolved scaffold using immersed solid cells and momentum exchange. It is intended for small benchmark cells before server-scale production runs.</li>
-        <li>CFD diagnostics report liquid fraction, mean speed, voidage, pressure-projection divergence, and particle-fluid momentum exchange so force balance can be checked from exported snapshots.</li>
-      </ul>
-    </section>
-
-    <section class="section" id="validation">
-      <div class="section-header">
-        <h2><span class="en-only">Preset Validation Cases</span><span class="zh-only">预设验证算例</span></h2>
-        <span class="section-note"><span class="en-only">Shear, hopper, and settling workflows with post-processing</span><span class="zh-only">剪切、料斗和沉降算例及后处理</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>预设算例包括简单双剪/单剪验证、料斗卸料和单颗粒静水沉降。剪切算例会经历无重力生成、颗粒生长、恒载压密、稳定和剪切阶段；料斗算例先闭合出口稳定颗粒，再开闸排出；沉降算例用 Schiller-Naumann 阻力平衡对比终端速度。</p>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <h3>Simple Shear</h3>
-          <p>Open <code>Post</code>, choose the <code>Shear test</code> Python preset, then run it. The current validation preset uses sphere particles first, grows them to fill the box, applies gravity, compacts with a load-controlled rough top platen, holds the specimen, then shears under constant normal load.</p>
-          <p>The default plot mode is <code>Stress-strain</code>. The x-axis is engineering shear strain from top-platen displacement divided by specimen height, and the y-axis is the top-wall shear stress from contact reaction.</p>
-          <p>The loading platens use small serrations, which is the browser equivalent of rough or glued-particle boundaries commonly used in DEM simple shear tests to reduce wall slip.</p>
-        </article>
-        <article class="card">
-          <h3>Hopper Discharge</h3>
-          <p>The hopper preset fills only the polygonal hopper interior, waits with the outlet gate closed, then removes the gate and deletes discharged particles in the sink region below the outlet.</p>
-          <p>Useful post variables include <code>Particle velocity magnitude</code>, <code>Particle number</code>, <code>Total contacts</code>, and <code>Mean contact count</code>.</p>
-        </article>
-        <article class="card">
-          <h3>Single-Particle Settling</h3>
-          <p>The settling preset creates one sphere in still water with VOF disabled, zero background velocity, buoyancy, and an isolated-sphere drag force. The reference terminal velocity is solved from the same Schiller-Naumann drag balance used by the model.</p>
-          <p>Use <code>Settling velocity</code>, <code>Schiller-Naumann terminal velocity</code>, <code>Settling velocity error</code>, <code>Particle Reynolds</code>, and <code>Drag coefficient</code> to check convergence.</p>
-        </article>
-        <article class="card">
-          <h3>Post Window</h3>
-          <p><code>Show plot on right side</code> opens an independent plot window. It has its own variable and plot selectors, can be dragged, and is useful for keeping the stress-strain or settling benchmark visible while tuning the controls.</p>
-        </article>
-      </div>
-      <div class="tip-box">
-        <strong>Tip:</strong> after changing preset parameters in the Python box, run the script again so the scene, time step, contact law, post variable, and plot mode are rebuilt together.
-      </div>
-    </section>
-
-    <section class="section" id="remote">
-      <div class="section-header">
-        <h2><span class="en-only">Remote Compute</span><span class="zh-only">远程计算</span></h2>
-        <span class="section-note"><span class="en-only">Run physics on another machine and visualize locally</span><span class="zh-only">在远程机器上计算并在本地可视化</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>远程计算模式把浏览器作为前端，把 DEM 求解发送到另一台机器的 WebSocket 服务。若连接失败、超时或返回数据无效，InterDEM 会自动回退到本地浏览器求解。</p>
-      </div>
-      <ul class="list">
-        <li>For the easiest setup, run <code>npm run remote:server</code> on the compute laptop. It serves both the app and the real DEM compute WebSocket from one port.</li>
-        <li>Open the app from the compute laptop address, for example <code>http://192.168.1.50:8787/InterDEM-Mobile/</code>. Then open <code>Status</code>, leave the remote address blank, and click <code>Connect Remote</code>.</li>
-        <li>On Linux, HPC login nodes, or WSL, run <code>hostname -I</code> on the remote device and use the first reachable address, usually in the <code>192.168.x.x</code>, <code>10.x.x.x</code>, or <code>172.x.x.x</code> range. If needed, run <code>ip addr</code> for more detail.</li>
-        <li>On macOS, run <code>ipconfig getifaddr en0</code> for Wi-Fi. For Ethernet, try <code>ipconfig getifaddr en1</code>.</li>
-        <li>On Windows, run <code>ipconfig</code> in PowerShell or Command Prompt and look for the <code>IPv4 Address</code>.</li>
-        <li>If you need to enter the address manually, include the WebSocket scheme, server port, and compute path, for example <code>ws://192.168.1.50:8787/compute</code>.</li>
-        <li>The browser sends one <code>interdem-remote-v1</code> step request per simulation step. The request includes particles, shapes, walls, contact parameters, gravity, and time-step settings.</li>
-        <li>The remote service should reply with updated arrays for <code>x</code>, <code>y</code>, <code>vx</code>, <code>vy</code>, <code>th</code>, and <code>w</code>, plus an optional contact count.</li>
-        <li>If the endpoint disconnects, times out, or returns invalid data, InterDEM automatically keeps stepping with the local browser solver.</li>
-        <li>Your browser device and remote computer usually need to be on the same network, and the remote firewall must allow the chosen port.</li>
-        <li>For a local connection test, run <code>npm run remote:test-client -- ws://127.0.0.1:8787/compute</code> in another terminal while <code>npm run remote:server</code> is running.</li>
-        <li>This one-port mode is recommended for home Wi-Fi because if the phone can open the app, it is usually allowed to reach the compute WebSocket on the same host and port.</li>
-        <li>For HPC systems, a login-node address may not be enough. You may need SSH port forwarding from the compute node or a cluster-approved web service endpoint.</li>
-        <li>On HTTPS deployments such as GitHub Pages, browsers usually require a secure <code>wss://</code> endpoint instead of plain <code>ws://</code>. To use GitHub Pages directly on iPhone with laptop computation, expose the laptop compute service through a TLS reverse proxy or tunnel that gives you a valid <code>wss://</code> address.</li>
-      </ul>
-    </section>
-
-    <section class="section" id="tips">
-      <div class="section-header">
-        <h2><span class="en-only">Practical Tips</span><span class="zh-only">使用建议</span></h2>
-        <span class="section-note"><span class="en-only">Small habits that make the app easier to use</span><span class="zh-only">让操作更顺手的小习惯</span></span>
-      </div>
-      <div class="zh-summary zh-only">
-        <p>建议先用中等刚度确认几何和边界行为，再逐步提高刚度；大颗粒数场景优先用球形颗粒；复杂流动可用工厂和颗粒汇建立持续入口/出口；高刚度 Hertz-Mindlin 算例应先检查 Rayleigh/接触时间步健康指数。</p>
-      </div>
-      <ul class="list">
-        <li>Start with moderate stiffness and increase it after the geometry behaves the way you want.</li>
-        <li>For large scenes, sphere mode and a higher worker count can improve throughput.</li>
-        <li>Use factories and sinks to build steady inflow-outflow tests without constantly clicking.</li>
-        <li>When tuning wall motion, set direction first with the arrow widget, then fine-tune speed numerically.</li>
-        <li>If the left panel covers too much of the scene, use the small edge arrow button to hide it temporarily.</li>
-      </ul>
-    </section>
-
-    <p class="footer"><span class="en-only">InterDEM Mobile manual page for the GitHub Pages build of InterDEM-Mobile.</span><span class="zh-only">InterDEM-Mobile GitHub Pages 版本使用手册。</span></p>
-  </main>
   <script>
     (() => {
-      const validLanguages = new Set(['en', 'zh']);
       const validThemes = new Set(['ocean', 'aurora']);
-      const applyPressedState = (selector, key, value) => {
-        document.querySelectorAll(selector).forEach((button) => {
+      const applyPressedState = (theme) => {
+        document.querySelectorAll('[data-theme-button]').forEach((button) => {
           if (!(button instanceof HTMLElement)) return;
-          button.setAttribute('aria-pressed', button.dataset[key] === value ? 'true' : 'false');
+          button.setAttribute('aria-pressed', button.dataset.themeButton === theme ? 'true' : 'false');
         });
-      };
-      const applyLanguage = (language) => {
-        const next = validLanguages.has(language) ? language : 'en';
-        document.body.dataset.lang = next;
-        document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en';
-        applyPressedState('[data-lang-button]', 'langButton', next);
-        try {
-          localStorage.setItem('interdem-manual-lang', next);
-        } catch (err) {
-          // Storage may be unavailable in restricted browser modes.
-        }
       };
       const applyTheme = (theme) => {
         const next = validThemes.has(theme) ? theme : 'ocean';
         document.body.dataset.theme = next;
-        applyPressedState('[data-theme-button]', 'themeButton', next);
+        applyPressedState(next);
         try {
           localStorage.setItem('interdem-manual-theme', next);
         } catch (err) {
@@ -1248,15 +666,11 @@
         }
       };
       try {
-        applyLanguage(localStorage.getItem('interdem-manual-lang') || 'en');
         applyTheme(localStorage.getItem('interdem-manual-theme') || localStorage.getItem('interdem-theme') || 'ocean');
       } catch (err) {
-        applyLanguage('en');
         applyTheme('ocean');
       }
       document.addEventListener('click', (event) => {
-        const langButton = event.target.closest('[data-lang-button]');
-        if (langButton instanceof HTMLElement) applyLanguage(langButton.dataset.langButton || 'en');
         const themeButton = event.target.closest('[data-theme-button]');
         if (themeButton instanceof HTMLElement) applyTheme(themeButton.dataset.themeButton || 'ocean');
       });

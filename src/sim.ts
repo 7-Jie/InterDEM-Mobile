@@ -133,7 +133,7 @@ const POLYGON_OVERLAP_EXTRA_FORCE_FRACTION = 0.22;
 const SYMBOLIC_AXIS_ACTIVE_OVERLAP_FRACTION = 0.35;
 const SYMBOLIC_AXIS_ACTIVE_ABSOLUTE_BAND = 0.02;
 const SYMBOLIC_AXIS_SAMPLE_OFFSETS = [-0.9, -0.6, -0.35, -0.18, 0.18, 0.35, 0.6, 0.9] as const;
-const SYMBOLIC_GRADIENT_ANGLE_OFFSETS = [-0.32, -0.16, 0, 0.16, 0.32] as const;
+const SYMBOLIC_GRADIENT_ANGLE_OFFSETS = [-1.1, -0.85, -0.62, -0.42, -0.26, -0.13, 0, 0.13, 0.26, 0.42, 0.62, 0.85, 1.1] as const;
 const SUPPORT_AXIS_LOCK_DOT = 0.85;
 const SUPPORT_AXIS_LOCK_ABSOLUTE_BAND = 0.035;
 const SUPPORT_AXIS_LOCK_OVERLAP_FRACTION = 0.12;
@@ -472,11 +472,15 @@ export class DEMSim {
     this.circleGroup.set(source.circleGroup.subarray(0, source.nCircleWalls));
     this.circleGhost.set(source.circleGhost.subarray(0, source.nCircleWalls));
 
+    const sourceHasHistory = source.pairContacts.size > 0 || source.wallContacts.size > 0 || source.boundaryContacts.size > 0;
+    const sameTopology = this.stateRevision === source.stateRevision && this.wallRevision === source.wallRevision;
+    if (sourceHasHistory || !sameTopology) {
+      this.pairContacts = new Map(source.pairContacts);
+      this.wallContacts = new Map(source.wallContacts);
+      this.boundaryContacts = new Map(source.boundaryContacts);
+    }
     this.wallRevision = source.wallRevision;
     this.stateRevision = source.stateRevision;
-    this.pairContacts.clear();
-    this.wallContacts.clear();
-    this.boundaryContacts.clear();
     this.clearContactVisualizationState();
     return true;
   }
@@ -1562,7 +1566,10 @@ export class DEMSim {
       if (this.shape[i] === PARTICLE_SHAPE_POLYGON && this.shape[j] === PARTICLE_SHAPE_POLYGON) {
         return this.solvePairContact(i, j);
       }
-      return this.solvePairContactSymbolicGradient(i, j, prev) ?? (supportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j));
+      const symbolicGradientContact = this.solvePairContactSymbolicGradient(i, j, prev);
+      if (symbolicGradientContact) return symbolicGradientContact;
+      if (symbolicPair) return null;
+      return supportPair ? this.solvePairContactSupportManifold(i, j, prev) : this.solvePairContact(i, j);
     }
     if (this.p.contactAlgorithm === 'support-manifold' && supportPair) {
       return this.solvePairContactSupportManifold(i, j, prev);

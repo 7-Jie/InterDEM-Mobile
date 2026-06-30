@@ -467,7 +467,7 @@ export function mountUI(root: HTMLElement, state: UIState, onChange: () => void,
 
   const environmentSection = makeSection('Gravity');
   envLayer.body.appendChild(environmentSection.wrap);
-  mkRangeWithNumber(environmentSection.body, 'g', 0, 2000, 10, 'g', formatInteger);
+  mkRangeWithNumber(environmentSection.body, 'g', 0, 10000, 10, 'g', formatInteger);
   mkSelect(environmentSection.body, 'Gravity source', 'gravityControlMode', [
     { label: 'Manual', value: 'manual' },
     { label: 'Gravity sensor', value: 'device' },
