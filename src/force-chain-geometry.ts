@@ -1,0 +1,26 @@
+import type { ContactNetworkEdge } from './sim';
+
+type ContactLine = Pick<ContactNetworkEdge, 'kind' | 'ax' | 'ay' | 'bx' | 'by' | 'cx' | 'cy' | 'nx' | 'ny'>;
+
+export function forceChainLine(edge: ContactLine, dpr: number, visualScale = 1) {
+  const dx = edge.bx - edge.ax;
+  const dy = edge.by - edge.ay;
+  const distance = Math.hypot(dx, dy);
+  const minLength = 20 * dpr * visualScale;
+  const maxLength = visualScale < 1 ? 84 * dpr * visualScale : Infinity;
+  const length = Number.isFinite(distance) ? Math.max(minLength, Math.min(distance, maxLength)) : minLength;
+
+  // A length clamp should never change the direction of a link. Wall contacts
+  // use the contact normal even when the contact point is off the center axis.
+  const hasCenterAxis = edge.kind === 'particle' && Number.isFinite(distance) && distance > 1e-6;
+  if (hasCenterAxis && length === distance) return { ax: edge.ax, ay: edge.ay, bx: edge.bx, by: edge.by };
+
+  const cx = hasCenterAxis ? (edge.ax + edge.bx) * 0.5 : edge.cx;
+  const cy = hasCenterAxis ? (edge.ay + edge.by) * 0.5 : edge.cy;
+  const ux = hasCenterAxis ? dx : edge.nx;
+  const uy = hasCenterAxis ? dy : edge.ny;
+  const axisLength = Math.hypot(ux, uy);
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(axisLength) || axisLength <= 1e-6) return null;
+  const scale = 0.5 * length / axisLength;
+  return { ax: cx - ux * scale, ay: cy - uy * scale, bx: cx + ux * scale, by: cy + uy * scale };
+}

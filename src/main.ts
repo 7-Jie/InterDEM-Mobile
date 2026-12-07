@@ -1,6 +1,7 @@
 import { Renderer } from './renderer';
 import { CFDVOFSim, dragCoefficient, type CFDDragLaw, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
 import { ResolvedLBM2DSim } from './resolved-cfd';
+import { forceChainLine } from './force-chain-geometry';
 import {
   DEMSim,
   Params,
@@ -1773,6 +1774,7 @@ function drawForceChains(dpr: number) {
     const t = Math.max(0, Math.min(1, normalizedForce * scale));
     const width = Math.max(0.55 * strokeScale, (0.35 + t * t) * maxWidth);
     const line = forceChainLine(edge, dpr, visualScale);
+    if (!line) continue;
     octx.globalAlpha = opacity;
     octx.strokeStyle = forceChainColor(t, uiState.forceChainColorMap);
     octx.lineWidth = width;
@@ -1844,9 +1846,7 @@ function updateForceChainDiagnostics() {
     forceChainDiagnosticsDirty = false;
     return;
   }
-  contactNetworkProbe.p.substeps = 1;
-  contactNetworkProbe.step();
-  forceChainDiagnosticEdges = contactNetworkProbe.contactNetwork.map((edge) => ({ ...edge }));
+  forceChainDiagnosticEdges = contactNetworkProbe.sampleContactNetwork();
   forceChainDiagnosticValid = true;
   forceChainDiagnosticsDirty = false;
 }
@@ -1897,31 +1897,6 @@ function forceChainVisualScale() {
   const coarsePointer = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const compactViewport = Math.min(innerWidth, innerHeight) <= 640;
   return coarsePointer && compactViewport ? 0.62 : 1;
-}
-
-function forceChainLine(edge: { ax: number; ay: number; bx: number; by: number; cx: number; cy: number; nx: number; ny: number }, dpr: number, visualScale = 1) {
-  let dx = edge.bx - edge.ax;
-  let dy = edge.by - edge.ay;
-  let length = Math.hypot(dx, dy);
-  const minLength = 20 * dpr * visualScale;
-  const maxLength = visualScale < 1 ? 84 * dpr * visualScale : Number.POSITIVE_INFINITY;
-  let targetLength = Math.max(minLength, Math.min(length, maxLength));
-  if (!Number.isFinite(targetLength) || targetLength <= 1e-6) targetLength = minLength;
-  if (length < minLength || !Number.isFinite(length) || length <= 1e-6) {
-    dx = edge.nx;
-    dy = edge.ny;
-    length = Math.max(1e-6, Math.hypot(dx, dy));
-  }
-  if (targetLength !== length) {
-    const half = 0.5 * targetLength;
-    return {
-      ax: edge.cx - (dx / length) * half,
-      ay: edge.cy - (dy / length) * half,
-      bx: edge.cx + (dx / length) * half,
-      by: edge.cy + (dy / length) * half,
-    };
-  }
-  return { ax: edge.ax, ay: edge.ay, bx: edge.bx, by: edge.by };
 }
 
 function forceChainColor(t: number, colorMap: string) {

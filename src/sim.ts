@@ -475,13 +475,9 @@ export class DEMSim {
     this.circleGroup.set(source.circleGroup.subarray(0, source.nCircleWalls));
     this.circleGhost.set(source.circleGhost.subarray(0, source.nCircleWalls));
 
-    const sourceHasHistory = source.pairContacts.size > 0 || source.wallContacts.size > 0 || source.boundaryContacts.size > 0;
-    const sameTopology = this.stateRevision === source.stateRevision && this.wallRevision === source.wallRevision;
-    if (sourceHasHistory || !sameTopology) {
-      this.pairContacts = new Map(source.pairContacts);
-      this.wallContacts = new Map(source.wallContacts);
-      this.boundaryContacts = new Map(source.boundaryContacts);
-    }
+    this.pairContacts = new Map(source.pairContacts);
+    this.wallContacts = new Map(source.wallContacts);
+    this.boundaryContacts = new Map(source.boundaryContacts);
     this.wallRevision = source.wallRevision;
     this.stateRevision = source.stateRevision;
     this.clearContactVisualizationState();
@@ -839,6 +835,15 @@ export class DEMSim {
   }
 
   step() {
+    this.solveStep(true);
+  }
+
+  sampleContactNetwork() {
+    this.solveStep(false);
+    return this.contactNetwork;
+  }
+
+  private solveStep(advance: boolean) {
     const { n, x, y, vx, vy, ax, ay, th, w, fx, fy, contactFx, contactFy, T, m, I } = this;
     if (n === 0) {
       this.contactCount = 0;
@@ -863,7 +868,7 @@ export class DEMSim {
     const contactNetworkByKey = new Map<string, ContactNetworkEdge>();
     const rollingTorqueLimit = new Float32Array(n);
 
-    for (let s = 0; s < substeps; s++) {
+    for (let s = 0; s < (advance ? substeps : 1); s++) {
       this.syncOrientationCache();
       fx.fill(0, 0, n);
       fy.fill(0, 0, n);
@@ -1243,6 +1248,9 @@ export class DEMSim {
         }
       }
 
+      // A diagnostic sample uses the current geometry without stepping the
+      // particles or advancing persistent contact history.
+      if (!advance) break;
       pairContacts = nextPairContacts;
       wallContacts = nextWallContacts;
       boundaryContacts = nextBoundaryContacts;
