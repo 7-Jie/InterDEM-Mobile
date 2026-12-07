@@ -94,7 +94,10 @@ interface SweptWallHit {
   ny: number;
   x: number;
   y: number;
+  maxClearance?: number;
 }
+
+type SegmentPose = [ax: number, ay: number, bx: number, by: number];
 
 export interface ContactNetworkEdge {
   id: string;
@@ -615,61 +618,184 @@ export class DEMSim {
 
   moveWallGroup(group: number, dx: number, dy: number) {
     if (Math.abs(dx) <= 1e-12 && Math.abs(dy) <= 1e-12) return;
-    let changed = false;
-    for (let i = 0; i < this.nWalls; i++) {
-      if (this.wallGroup[i] !== group) continue;
-      this.wx0[i] += dx;
-      this.wy0[i] += dy;
-      this.wx1[i] += dx;
-      this.wy1[i] += dy;
-      changed = true;
+    if (this.transformWallGroup(group, (x, y) => [x + dx, y + dy])) this.finishWallMotion();
+  }
+
+  dragWallGroup(group: number, dx: number, dy: number) {
+    const distanceSquared = dx * dx + dy * dy;
+    if (distanceSquared <= 1e-12) return 1;
+    this.syncOrientationCache();
+    const wallRadius = Math.max(0, this.p.wallRadius);
+    let fraction = 1;
+    for (let wall = 0; wall < this.nWalls && fraction > 0; wall++) {
+      if (this.wallGroup[wall] !== group || this.wallGhost[wall] !== 0) continue;
+      const [ax, ay, bx, by] = this.wallPose(wall);
+      const sx = bx - ax;
+      const sy = by - ay;
+      const length = Math.hypot(sx, sy);
+      if (length <= 1e-9) continue;
+      const ux = sx / length;
+      const uy = sy / length;
+      const approach = this.cross2(ux, uy, dx, dy);
+      const along = ux * dx + uy * dy;
+
+      for (let i = 0; i < this.n && fraction > 0; i++) {
+        const bounds = wallRadius + Math.hypot(this.a[i], this.b[i]) * (this.isSymbolic(i) ? 1.35 : 1);
+        const x = this.x[i];
+        const y = this.y[i];
+        const endX = x - fraction * dx;
+        const endY = y - fraction * dy;
+        if (Math.max(x, endX) < Math.min(ax, bx) - bounds || Math.min(x, endX) > Math.max(ax, bx) + bounds ||
+            Math.max(y, endY) < Math.min(ay, by) - bounds || Math.min(y, endY) > Math.max(ay, by) + bounds) continue;
+
+        // In the wall frame the particle travels opposite the pointer displacement.
+        const signedDistance = this.cross2(ux, uy, x - ax, y - ay);
+        if (signedDistance * approach > 0) {
+          const side = Math.sign(signedDistance);
+          const clearance = wallRadius + 0.9 * this.supportRadiusAlong(i, -uy * side, ux * side);
+          const time = Math.max(0, (Math.abs(signedDistance) - clearance) / Math.abs(approach));
+          const offset = ux * (x - ax) + uy * (y - ay) - time * along;
+          if (offset >= 0 && offset <= length) fraction = Math.min(fraction, time);
+        }
+        const radius = this.dragWallClearance(i);
+        fraction = Math.min(
+          fraction,
+          this.dragCircleLimit(x - ax, y - ay, dx, dy, distanceSquared, radius),
+          this.dragCircleLimit(x - bx, y - by, dx, dy, distanceSquared, radius),
+        );
+      }
     }
-    for (let i = 0; i < this.nCircleWalls; i++) {
-      if (this.circleGroup[i] !== group) continue;
-      this.circleX[i] += dx;
-      this.circleY[i] += dy;
-      changed = true;
+    for (let wall = 0; wall < this.nCircleWalls && fraction > 0; wall++) {
+      if (this.circleGroup[wall] !== group || this.circleGhost[wall] !== 0) continue;
+      const radius = this.circleR[wall];
+      for (let i = 0; i < this.n && fraction > 0; i++) {
+        const x = this.x[i] - this.circleX[wall];
+        const y = this.y[i] - this.circleY[wall];
+        const clearance = this.dragWallClearance(i);
+        const inside = x * x + y * y < radius * radius;
+        const limit = inside ? Math.max(0, radius - clearance) : radius + clearance;
+        fraction = Math.min(fraction, this.dragCircleLimit(x, y, dx, dy, distanceSquared, limit, inside));
+      }
     }
-    if (changed) {
-      this.rebuildWallEndpointMask();
-      this.wallContacts.clear();
-      this.clearContactVisualizationState();
-      this.wallRevision++;
-    }
+    this.moveWallGroup(group, dx * fraction, dy * fraction);
+    return fraction;
+  }
+
+  private dragWallClearance(i: number) {
+    const halfWidth = this.isSphere(i) ? this.particleRadius(i) : Math.min(this.a[i], this.b[i]);
+    const apothem = this.shape[i] === PARTICLE_SHAPE_POLYGON ? Math.cos(Math.PI / this.polygonEdges(i)) : 1;
+    // Keep a solid core while allowing the soft contact solver to compress the pile.
+    return Math.max(0, this.p.wallRadius) + 0.75 * halfWidth * apothem;
+  }
+
+  private dragCircleLimit(x: number, y: number, dx: number, dy: number, distanceSquared: number, radius: number, inside = false) {
+    const startSquared = x * x + y * y;
+    const approach = x * dx + y * dy;
+    if (!inside && approach <= 0) return 1;
+    // If already overlapping, allow motion that creates space without deepening the overlap.
+    const gap = inside ? Math.min(0, startSquared - radius * radius) : Math.max(0, startSquared - radius * radius);
+    const discriminant = approach * approach - distanceSquared * gap;
+    if (discriminant <= 0) return inside ? 0 : 1;
+    if (inside) return (approach + Math.sqrt(discriminant)) / distanceSquared;
+    return gap / (approach + Math.sqrt(discriminant));
   }
 
   rotateWallGroup(group: number, angle: number, cx: number, cy: number) {
     if (Math.abs(angle) <= 1e-12) return;
-    const c = Math.cos(angle);
-    const s = Math.sin(angle);
-    let changed = false;
+    // Break long arcs into short chords so that endpoints follow the rotation
+    // instead of sweeping directly from their starting pose to their final pose.
+    const parts = Math.ceil(Math.abs(angle) / (Math.PI / 36));
+    const c = Math.cos(angle / parts);
+    const s = Math.sin(angle / parts);
+    for (let part = 0; part < parts; part++) {
+      if (!this.transformWallGroup(group, (x, y) => [
+        cx + c * (x - cx) - s * (y - cy),
+        cy + s * (x - cx) + c * (y - cy),
+      ])) return;
+    }
+    this.finishWallMotion();
+  }
+
+  setWallEndpoints(index: number, ax: number, ay: number, bx: number, by: number) {
+    if (index < 0 || index >= this.nWalls) return false;
+    const from = this.wallPose(index);
+    const to: SegmentPose = [ax, ay, bx, by];
+    if (from.every((coord, i) => Math.abs(coord - to[i]) <= 1e-6)) return false;
+    this.writeWallPose(index, to);
+    if (this.wallGhost[index] === 0) {
+      this.resolveWallMotion(this.wallGroup[index], [{ from, to }], []);
+    }
+    this.finishWallMotion();
+    return true;
+  }
+
+  private transformWallGroup(group: number, transform: (x: number, y: number) => [number, number]) {
+    const segments: Array<{ from: SegmentPose; to: SegmentPose }> = [];
+    const circles: Array<{ cx: number; cy: number; dx: number; dy: number; radius: number }> = [];
+    let found = false;
     for (let i = 0; i < this.nWalls; i++) {
       if (this.wallGroup[i] !== group) continue;
-
-      const x0 = this.wx0[i] - cx;
-      const y0 = this.wy0[i] - cy;
-      const x1 = this.wx1[i] - cx;
-      const y1 = this.wy1[i] - cy;
-
-      this.wx0[i] = cx + c * x0 - s * y0;
-      this.wy0[i] = cy + s * x0 + c * y0;
-      this.wx1[i] = cx + c * x1 - s * y1;
-      this.wy1[i] = cy + s * x1 + c * y1;
-      changed = true;
+      const from = this.wallPose(i);
+      const to: SegmentPose = [...transform(from[0], from[1]), ...transform(from[2], from[3])];
+      this.writeWallPose(i, to);
+      if (this.wallGhost[i] === 0) segments.push({ from, to });
+      found = true;
     }
     for (let i = 0; i < this.nCircleWalls; i++) {
       if (this.circleGroup[i] !== group) continue;
-      const x = this.circleX[i] - cx;
-      const y = this.circleY[i] - cy;
-      this.circleX[i] = cx + c * x - s * y;
-      this.circleY[i] = cy + s * x + c * y;
-      changed = true;
+      const [cx, cy] = transform(this.circleX[i], this.circleY[i]);
+      const dx = cx - this.circleX[i];
+      const dy = cy - this.circleY[i];
+      this.circleX[i] = cx;
+      this.circleY[i] = cy;
+      if (this.circleGhost[i] === 0 && (dx !== 0 || dy !== 0)) circles.push({ cx, cy, dx, dy, radius: this.circleR[i] });
+      found = true;
     }
-    if (changed) {
-      this.rebuildWallEndpointMask();
-      this.wallContacts.clear();
-      this.clearContactVisualizationState();
-      this.wallRevision++;
+    this.resolveWallMotion(group, segments, circles);
+    return found;
+  }
+
+  private wallPose(index: number): SegmentPose {
+    return [this.wx0[index], this.wy0[index], this.wx1[index], this.wy1[index]];
+  }
+
+  private writeWallPose(index: number, [ax, ay, bx, by]: SegmentPose) {
+    this.wx0[index] = ax;
+    this.wy0[index] = ay;
+    this.wx1[index] = bx;
+    this.wy1[index] = by;
+  }
+
+  private finishWallMotion() {
+    this.rebuildWallEndpointMask();
+    this.wallContacts.clear();
+    this.clearContactVisualizationState();
+    this.wallRevision++;
+  }
+
+  private resolveWallMotion(
+    group: number,
+    segments: Array<{ from: SegmentPose; to: SegmentPose }>,
+    circles: Array<{ cx: number; cy: number; dx: number; dy: number; radius: number }>,
+  ) {
+    if (segments.length === 0 && circles.length === 0) return;
+    for (let i = 0; i < this.n; i++) {
+      const x = this.x[i];
+      const y = this.y[i];
+      let first: SweptWallHit | null = null;
+      for (const { from, to } of segments) {
+        const hit = this.sweptMovingSegmentHit(x, y, from, to);
+        if (hit && (!first || hit.t < first.t)) first = hit;
+      }
+      for (const { cx, cy, dx, dy, radius } of circles) {
+        // Evaluate the particle path relative to the moving circle's center.
+        const hit = this.sweptCircleWallHit(x + dx, y + dy, x, y, cx, cy, radius);
+        if (hit && (!first || hit.t < first.t)) first = hit;
+      }
+      if (!first) continue;
+      this.applySweptWallHit(i, first);
+      const blocker = this.findSweptWallHit(i, x, y, group);
+      if (blocker) this.applySweptWallHit(i, blocker);
     }
   }
 
@@ -1207,107 +1333,140 @@ export class DEMSim {
     return { weight, direction };
   }
 
-  private enforceSweptWallConstraints(i: number, prevX: number, prevY: number) {
-    if (this.shape[i] !== PARTICLE_SHAPE_POLYGON) return;
+  enforceSweptWallConstraints(i: number, prevX: number, prevY: number) {
     if (!Number.isFinite(prevX) || !Number.isFinite(prevY) || !Number.isFinite(this.x[i]) || !Number.isFinite(this.y[i])) return;
-    const motion = Math.hypot(this.x[i] - prevX, this.y[i] - prevY);
-    if (motion > 1e-9) {
+    if (this.x[i] !== prevX || this.y[i] !== prevY) {
       const hit = this.findSweptWallHit(i, prevX, prevY);
-      if (hit) this.applySweptWallHit(i, hit);
+      if (hit) {
+        this.applySweptWallHit(i, hit);
+        // A full clearance correction can reach another wall in a narrow gap.
+        if (this.findSweptWallHit(i, prevX, prevY)) {
+          this.x[i] = prevX;
+          this.y[i] = prevY;
+        }
+      }
     }
-    this.projectPolygonOutOfWalls(i);
-    this.projectPolygonInsideBoundary(i);
+    if (this.shape[i] === PARTICLE_SHAPE_POLYGON) {
+      const x = this.x[i];
+      const y = this.y[i];
+      this.projectPolygonOutOfWalls(i);
+      this.projectPolygonInsideBoundary(i);
+      if ((this.x[i] !== x || this.y[i] !== y) && this.findSweptWallHit(i, x, y)) {
+        this.x[i] = x;
+        this.y[i] = y;
+      }
+    }
   }
 
-  private findSweptWallHit(i: number, prevX: number, prevY: number): SweptWallHit | null {
+  private findSweptWallHit(i: number, prevX: number, prevY: number, excludedGroup?: number): SweptWallHit | null {
+    const x = this.x[i];
+    const y = this.y[i];
     let best: SweptWallHit | null = null;
     for (let widx = 0; widx < this.nWalls; widx++) {
-      if (this.wallGhost[widx] !== 0) continue;
-      const hit = this.sweptSegmentWallHit(i, prevX, prevY, this.wx0[widx], this.wy0[widx], this.wx1[widx], this.wy1[widx]);
+      if (this.wallGhost[widx] !== 0 || this.wallGroup[widx] === excludedGroup) continue;
+      const hit = this.sweptSegmentWallHit(prevX, prevY, x, y, this.wx0[widx], this.wy0[widx], this.wx1[widx], this.wy1[widx]);
       if (hit && (!best || hit.t < best.t)) best = hit;
     }
     for (let cidx = 0; cidx < this.nCircleWalls; cidx++) {
-      if (this.circleGhost[cidx] !== 0) continue;
-      const hit = this.sweptCircleWallHit(i, prevX, prevY, this.circleX[cidx], this.circleY[cidx], this.circleR[cidx]);
+      if (this.circleGhost[cidx] !== 0 || this.circleGroup[cidx] === excludedGroup) continue;
+      const hit = this.sweptCircleWallHit(prevX, prevY, x, y, this.circleX[cidx], this.circleY[cidx], this.circleR[cidx]);
       if (hit && (!best || hit.t < best.t)) best = hit;
     }
     return best;
   }
 
-  private sweptSegmentWallHit(i: number, prevX: number, prevY: number, ax: number, ay: number, bx: number, by: number): SweptWallHit | null {
-    const segx = bx - ax;
-    const segy = by - ay;
-    const segl = Math.hypot(segx, segy);
-    if (segl <= 1e-9) return null;
+  private sweptSegmentWallHit(prevX: number, prevY: number, x: number, y: number, ax: number, ay: number, bx: number, by: number): SweptWallHit | null {
+    if (Math.max(prevX, x) < Math.min(ax, bx) || Math.min(prevX, x) > Math.max(ax, bx) ||
+        Math.max(prevY, y) < Math.min(ay, by) || Math.min(prevY, y) > Math.max(ay, by)) return null;
+    const sx = bx - ax;
+    const sy = by - ay;
+    const start = this.cross2(sx, sy, prevX - ax, prevY - ay);
+    const end = this.cross2(sx, sy, x - ax, y - ay);
+    if (start === 0 || start * end > 0) return null;
 
-    const ux = segx / segl;
-    const uy = segy / segl;
-    const baseNx = -uy;
-    const baseNy = ux;
-    const startSide = (prevX - ax) * baseNx + (prevY - ay) * baseNy;
-    const endSide = (this.x[i] - ax) * baseNx + (this.y[i] - ay) * baseNy;
-    if (Math.abs(startSide) <= 1e-9 || startSide * endSide > 0) return null;
+    const t = start / (start - end);
+    const hitX = prevX + (x - prevX) * t;
+    const hitY = prevY + (y - prevY) * t;
+    const offset = (hitX - ax) * sx + (hitY - ay) * sy;
+    const lengthSquared = sx * sx + sy * sy;
+    if (offset < 0 || offset > lengthSquared) return null;
 
-    const denom = startSide - endSide;
-    if (Math.abs(denom) <= 1e-12) return null;
-    const t = startSide / denom;
-    if (t <= 0 || t >= 1) return null;
-
-    const hitX = prevX + (this.x[i] - prevX) * t;
-    const hitY = prevY + (this.y[i] - prevY) * t;
-    const wallT = (hitX - ax) * ux + (hitY - ay) * uy;
-    if (wallT < 0 || wallT > segl) return null;
-
-    const side = startSide >= 0 ? 1 : -1;
-    const nx = baseNx * side;
-    const ny = baseNy * side;
-    const clearance = this.sweptWallClearance(i, nx, ny);
-    return { t, nx, ny, x: hitX + nx * clearance, y: hitY + ny * clearance };
+    const side = Math.sign(start) / Math.sqrt(lengthSquared);
+    return { t, nx: -sy * side, ny: sx * side, x: hitX, y: hitY };
   }
 
-  private sweptCircleWallHit(i: number, prevX: number, prevY: number, cx: number, cy: number, radius: number): SweptWallHit | null {
-    if (radius <= 1e-9) return null;
-    const dx = this.x[i] - prevX;
-    const dy = this.y[i] - prevY;
+  private sweptMovingSegmentHit(x: number, y: number, [ax, ay, bx, by]: SegmentPose, [nextAx, nextAy, nextBx, nextBy]: SegmentPose): SweptWallHit | null {
+    if (x < Math.min(ax, bx, nextAx, nextBx) || x > Math.max(ax, bx, nextAx, nextBx) ||
+        y < Math.min(ay, by, nextAy, nextBy) || y > Math.max(ay, by, nextAy, nextBy)) return null;
+    const sx = bx - ax;
+    const sy = by - ay;
+    const nextSx = nextBx - nextAx;
+    const nextSy = nextBy - nextAy;
+    const nextLength = Math.hypot(nextSx, nextSy);
+    if (nextLength <= 1e-9) return null;
+
+    // The signed cross product of the line direction and relative particle
+    // position is quadratic when both wall endpoints move linearly.
+    const px = x - ax;
+    const py = y - ay;
+    const dx = ax - nextAx;
+    const dy = ay - nextAy;
+    const dsx = nextSx - sx;
+    const dsy = nextSy - sy;
+    const a = this.cross2(dsx, dsy, dx, dy);
+    const b = this.cross2(sx, sy, dx, dy) + this.cross2(dsx, dsy, px, py);
+    const c = this.cross2(sx, sy, px, py);
+    let times: number[];
+    if (Math.abs(a) <= 1e-12) {
+      if (Math.abs(b) <= 1e-12) return null;
+      times = [-c / b];
+    } else {
+      const discriminant = b * b - 4 * a * c;
+      if (discriminant <= 0) return null;
+      const q = -0.5 * (b + (b < 0 ? -1 : 1) * Math.sqrt(discriminant));
+      const t0 = q / a;
+      const t1 = c / q;
+      times = [Math.min(t0, t1), Math.max(t0, t1)];
+    }
+    for (const time of times) {
+      if (time <= 0 || time > 1 + 1e-9) continue;
+      const t = Math.min(1, time);
+      const wallX = sx + t * dsx;
+      const wallY = sy + t * dsy;
+      const lengthSquared = wallX * wallX + wallY * wallY;
+      if (lengthSquared <= 1e-18) continue;
+      const fraction = ((px + t * dx) * wallX + (py + t * dy) * wallY) / lengthSquared;
+      if (fraction < 0 || fraction > 1) continue;
+
+      const side = -Math.sign(2 * a * t + b) / nextLength;
+      return { t, nx: -nextSy * side, ny: nextSx * side, x: nextAx + fraction * nextSx, y: nextAy + fraction * nextSy };
+    }
+    return null;
+  }
+
+  private sweptCircleWallHit(prevX: number, prevY: number, x: number, y: number, cx: number, cy: number, radius: number): SweptWallHit | null {
+    if (radius <= 1e-9 ||
+        Math.max(prevX, x) < cx - radius || Math.min(prevX, x) > cx + radius ||
+        Math.max(prevY, y) < cy - radius || Math.min(prevY, y) > cy + radius) return null;
+    const dx = x - prevX;
+    const dy = y - prevY;
     const a = dx * dx + dy * dy;
     if (a <= 1e-12) return null;
 
     const sx = prevX - cx;
     const sy = prevY - cy;
-    const startSigned = Math.hypot(sx, sy) - radius;
-    const endSigned = Math.hypot(this.x[i] - cx, this.y[i] - cy) - radius;
-    if (Math.abs(startSigned) <= 1e-9 || startSigned * endSigned > 0) return null;
-
     const b = 2 * (sx * dx + sy * dy);
     const c = sx * sx + sy * sy - radius * radius;
     const disc = b * b - 4 * a * c;
-    if (disc < 0) return null;
+    if (disc <= 0 || c === 0) return null;
 
-    const sqrtDisc = Math.sqrt(disc);
-    const roots = [(-b - sqrtDisc) / (2 * a), (-b + sqrtDisc) / (2 * a)];
-    let t = Number.POSITIVE_INFINITY;
-    for (const root of roots) {
-      if (root > 0 && root < 1) t = Math.min(t, root);
-    }
-    if (!Number.isFinite(t)) return null;
-
-    const hitX = prevX + dx * t;
-    const hitY = prevY + dy * t;
-    let rx = hitX - cx;
-    let ry = hitY - cy;
-    let rl = Math.hypot(rx, ry);
-    if (rl <= 1e-9) {
-      rx = sx;
-      ry = sy;
-      rl = Math.hypot(rx, ry);
-      if (rl <= 1e-9) return null;
-    }
-
-    const side = startSigned >= 0 ? 1 : -1;
-    const nx = (rx / rl) * side;
-    const ny = (ry / rl) * side;
-    const clearance = this.sweptWallClearance(i, nx, ny);
-    return { t, nx, ny, x: hitX + nx * clearance, y: hitY + ny * clearance };
+    const outside = c > 0;
+    const t = (-b + (outside ? -1 : 1) * Math.sqrt(disc)) / (2 * a);
+    if (t <= 0 || t > 1) return null;
+    const hitX = prevX + t * dx;
+    const hitY = prevY + t * dy;
+    const side = (outside ? 1 : -1) / radius;
+    return { t, nx: (hitX - cx) * side, ny: (hitY - cy) * side, x: hitX, y: hitY, maxClearance: outside ? undefined : radius };
   }
 
   private sweptWallClearance(i: number, nx: number, ny: number) {
@@ -1322,8 +1481,10 @@ export class DEMSim {
   }
 
   private applySweptWallHit(i: number, hit: SweptWallHit) {
-    this.x[i] = hit.x;
-    this.y[i] = hit.y;
+    if (this.p.useOrientationCache) this.syncParticleOrientationCache(i);
+    const clearance = Math.min(this.sweptWallClearance(i, hit.nx, hit.ny), hit.maxClearance ?? Infinity);
+    this.x[i] = hit.x + clearance * hit.nx;
+    this.y[i] = hit.y + clearance * hit.ny;
     const vn = this.vx[i] * hit.nx + this.vy[i] * hit.ny;
     if (vn < 0) {
       const restitution = Math.max(0, Math.min(1, this.p.ew));

@@ -352,6 +352,8 @@ export class ParallelSimController {
         vy[i] *= scale;
       }
 
+      const prevX = x[i];
+      const prevY = y[i];
       x[i] += vx[i] * stepDt + 0.5 * ax[i] * stepDt * stepDt;
       y[i] += vy[i] * stepDt + 0.5 * ay[i] * stepDt * stepDt;
 
@@ -377,6 +379,8 @@ export class ParallelSimController {
         vx[i] = 0;
         vy[i] = 0;
         w[i] = 0;
+      } else {
+        this.sim.enforceSweptWallConstraints(i, prevX, prevY);
       }
     }
   }

@@ -321,6 +321,8 @@ export class WebGPUSphereForceSolver {
         sim.w[i] = 0;
         continue;
       }
+      const prevX = sim.x[i];
+      const prevY = sim.y[i];
       sim.x[i] = x;
       sim.y[i] = y;
       sim.vx[i] = particles[o + 2];
@@ -329,6 +331,7 @@ export class WebGPUSphereForceSolver {
       sim.ay[i] = particles[o + 5];
       sim.w[i] = particles[o + 6];
       sim.th[i] = particles[o + 7];
+      sim.enforceSweptWallConstraints(i, prevX, prevY);
     }
   }
 

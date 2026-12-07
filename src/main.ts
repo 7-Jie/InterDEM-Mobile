@@ -437,6 +437,8 @@ let localRunnerCpuThreads = 0;
 let localRunnerUseWebGPU = false;
 let localSimRunner: SimRunner = createSimRunner();
 const remoteSimRunner = new RemoteSimController(sim);
+let steppingSimulation = false;
+let wallDrag: { group: number; dx: number; dy: number; released: boolean } | null = null;
 
 const pointer = { active: false, x: 0, y: 0 };
 let dragging = false;
@@ -616,6 +618,7 @@ addEventListener('resize', resize);
 
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
+  wallDrag = null;
   const [px, py] = eventToPixels(e);
   pointer.active = true;
   pointer.x = px;
@@ -647,6 +650,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const wallIndex = pickWall(px, py);
     if (wallIndex >= 0) {
       wallGroupIdx = sim.getWallGroup(wallIndex);
+      wallDrag = { group: wallGroupIdx, dx: 0, dy: 0, released: false };
       selectedWallGroupId = wallGroupIdx;
       selectedWallGroupIds.clear();
       if (wallGroupIdx >= 0) selectedWallGroupIds.add(wallGroupIdx);
@@ -711,8 +715,7 @@ canvas.addEventListener('pointermove', (e) => {
     sim.vy[idx] = (py - lasty) * 10;
     markForceChainDiagnosticsDirty();
   } else if (currentTool === 'drag-wall' && wallGroupIdx >= 0) {
-    moveWallGroup(wallGroupIdx, px - lastx, py - lasty);
-    markForceChainDiagnosticsDirty();
+    dragWall(wallGroupIdx, px - lastx, py - lasty);
   }
 
   lastx = px;
@@ -721,10 +724,18 @@ canvas.addEventListener('pointermove', (e) => {
 
 canvas.addEventListener('pointerup', (e) => {
   const [px, py] = eventToPixels(e);
+  if (dragging && currentTool === 'drag-wall' && wallGroupIdx >= 0) {
+    dragWall(wallGroupIdx, px - lastx, py - lasty);
+  }
+  if (wallDrag) {
+    wallDrag.released = true;
+    if (!steppingSimulation) advanceWallDrag();
+  }
   finishPointer(px, py);
 });
 
 canvas.addEventListener('pointercancel', () => {
+  wallDrag = null;
   finishPointer(pointer.x, pointer.y);
 });
 
@@ -1418,13 +1429,36 @@ function getGeometryWorldPoints(geometry: GeometryGroup) {
   }));
 }
 
-function moveWallGroup(group: number, dx: number, dy: number) {
-  sim.moveWallGroup(group, dx, dy);
+function moveWallGroup(group: number, dx: number, dy: number, dragged = false) {
+  let fraction = 1;
+  if (dragged) fraction = sim.dragWallGroup(group, dx, dy);
+  else sim.moveWallGroup(group, dx, dy);
+
   const geometry = geometryGroups.get(group);
   if (geometry) {
-    geometry.cx += dx;
-    geometry.cy += dy;
+    geometry.cx += dx * fraction;
+    geometry.cy += dy * fraction;
   }
+  return fraction;
+}
+
+function dragWall(group: number, dx: number, dy: number) {
+  if (!wallDrag || wallDrag.group !== group) return;
+  wallDrag.dx += dx;
+  wallDrag.dy += dy;
+  if (paused && !steppingSimulation) advanceWallDrag();
+}
+
+function advanceWallDrag() {
+  if (!wallDrag) return;
+  const { group, dx, dy, released } = wallDrag;
+  if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+    const fraction = moveWallGroup(group, dx, dy, true);
+    wallDrag.dx *= 1 - fraction;
+    wallDrag.dy *= 1 - fraction;
+    if (fraction > 0) markForceChainDiagnosticsDirty();
+  }
+  if (released) wallDrag = null;
 }
 
 function rotateWallGroup(group: number, angle: number, cx: number, cy: number) {
@@ -2038,17 +2072,25 @@ function forceChainHiddenParticleMask() {
 }
 
 async function stepSimulation(resetAccumulator = true) {
-  advancePresetScenario();
-  advanceWallMotions();
-  alignActiveShearScenario();
-  advanceFactories();
-  await remoteSimRunner.step(localSimRunner);
-  applySettlingFluidCoupling(params.dt);
-  advanceCfdCoupling(params.dt);
-  applyParticleSinks();
-  simTime += params.dt;
-  markForceChainDiagnosticsDirty();
-  if (resetAccumulator) accumulator = 0;
+  if (steppingSimulation) return;
+  steppingSimulation = true;
+  try {
+    advancePresetScenario();
+    advanceWallMotions();
+    advanceWallDrag();
+    alignActiveShearScenario();
+    advanceFactories();
+    await remoteSimRunner.step(localSimRunner);
+    applySettlingFluidCoupling(params.dt);
+    advanceCfdCoupling(params.dt);
+    applyParticleSinks();
+    simTime += params.dt;
+    markForceChainDiagnosticsDirty();
+    if (resetAccumulator) accumulator = 0;
+  } finally {
+    steppingSimulation = false;
+    if (paused || wallDrag?.released) advanceWallDrag();
+  }
 }
 
 function advanceCfdCoupling(dt: number) {
@@ -3279,20 +3321,9 @@ function firstWallInGroup(group: number) {
 
 function setLineWallGroup(group: number, x0: number, y0: number, x1: number, y1: number) {
   const idx = firstWallInGroup(group);
-  if (idx < 0) return;
-  if (
-    Math.abs(sim.wx0[idx] - x0) <= 1e-6 &&
-    Math.abs(sim.wy0[idx] - y0) <= 1e-6 &&
-    Math.abs(sim.wx1[idx] - x1) <= 1e-6 &&
-    Math.abs(sim.wy1[idx] - y1) <= 1e-6
-  ) {
-    return;
+  if (sim.setWallEndpoints(idx, x0, y0, x1, y1)) {
+    geometryGroups.set(group, makeLineGeometry(x0, y0, x1, y1));
   }
-  sim.wx0[idx] = x0;
-  sim.wy0[idx] = y0;
-  sim.wx1[idx] = x1;
-  sim.wy1[idx] = y1;
-  geometryGroups.set(group, makeLineGeometry(x0, y0, x1, y1));
 }
 
 function advanceFactories() {
@@ -3915,6 +3946,7 @@ function updateTopControlsHideOffset() {
 
 function setTool(tool: Tool) {
   currentTool = tool;
+  if (tool !== 'drag-wall') wallDrag = null;
   if (tool === 'pen-line' || tool === 'pen-rect' || tool === 'pen-circle' || tool === 'pen-tri') lastDrawTool = tool;
   if (tool === 'drag-particle' || tool === 'drag-wall') lastDragTool = tool;
   if (tool === 'del-wall' || tool === 'del-particle') lastDeleteTool = tool;

@@ -221,6 +221,8 @@ export class WebGPUSimIntegrator {
         sim.w[i] = 0;
         continue;
       }
+      const prevX = sim.x[i];
+      const prevY = sim.y[i];
       sim.x[i] = x;
       sim.y[i] = y;
       sim.vx[i] = state[o + 2];
@@ -229,6 +231,7 @@ export class WebGPUSimIntegrator {
       sim.ay[i] = state[o + 5];
       sim.w[i] = state[o + 6];
       sim.th[i] = state[o + 7];
+      sim.enforceSweptWallConstraints(i, prevX, prevY);
     }
   }
 
