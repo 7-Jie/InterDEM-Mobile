@@ -26,6 +26,17 @@ grid.head[h] = i;
 }
 }
 
+export function forEachNeighborOf(grid: Grid, x: number, y: number, range: number, visit: (index: number) => void) {
+  const { cell, cols, rows, head, next } = grid;
+  const cx = Math.max(0, Math.min(cols - 1, Math.floor(x / cell)));
+  const cy = Math.max(0, Math.min(rows - 1, Math.floor(y / cell)));
+  for (let row = Math.max(0, cy - range); row <= Math.min(rows - 1, cy + range); row++) {
+    for (let col = Math.max(0, cx - range); col <= Math.min(cols - 1, cx + range); col++) {
+      for (let i = head[row * cols + col]; i !== -1; i = next[i]) visit(i);
+    }
+  }
+}
+
 
 export function forEachNeighborPair(grid: Grid, x:Float32Array, y:Float32Array, cb:(i:number,j:number)=>void, range = 1){
 const { cols, rows, head, next } = grid;

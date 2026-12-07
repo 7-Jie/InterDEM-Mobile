@@ -1,4 +1,4 @@
-import { Grid, makeGrid, rebuild, forEachNeighborPair } from './grid';
+import { Grid, makeGrid, rebuild, forEachNeighborOf, forEachNeighborPair } from './grid';
 import {
   contactStiffnessFor,
   dampingC,
@@ -622,82 +622,111 @@ export class DEMSim {
   }
 
   dragWallGroup(group: number, dx: number, dy: number) {
-    const distanceSquared = dx * dx + dy * dy;
-    if (distanceSquared <= 1e-12) return 1;
+    const travel = Math.hypot(dx, dy);
+    if (travel <= 1e-9) return;
+    const wallIndices: number[] = [];
+    for (let i = 0; i < this.nWalls; i++) {
+      if (this.wallGroup[i] === group && this.wallGhost[i] === 0) wallIndices.push(i);
+    }
+    for (let i = 0; i < this.nCircleWalls; i++) {
+      if (this.circleGroup[i] === group && this.circleGhost[i] === 0) wallIndices.push(this.circleWallContactIndex(i));
+    }
+    if (this.n === 0 || wallIndices.length === 0) {
+      this.moveWallGroup(group, dx, dy);
+      return;
+    }
+
     this.syncOrientationCache();
-    const wallRadius = Math.max(0, this.p.wallRadius);
-    let fraction = 1;
-    for (let wall = 0; wall < this.nWalls && fraction > 0; wall++) {
-      if (this.wallGroup[wall] !== group || this.wallGhost[wall] !== 0) continue;
-      const [ax, ay, bx, by] = this.wallPose(wall);
-      const sx = bx - ax;
-      const sy = by - ay;
-      const length = Math.hypot(sx, sy);
-      if (length <= 1e-9) continue;
-      const ux = sx / length;
-      const uy = sy / length;
-      const approach = this.cross2(ux, uy, dx, dy);
-      const along = ux * dx + uy * dy;
-
-      for (let i = 0; i < this.n && fraction > 0; i++) {
-        const bounds = wallRadius + Math.hypot(this.a[i], this.b[i]) * (this.isSymbolic(i) ? 1.35 : 1);
-        const x = this.x[i];
-        const y = this.y[i];
-        const endX = x - fraction * dx;
-        const endY = y - fraction * dy;
-        if (Math.max(x, endX) < Math.min(ax, bx) - bounds || Math.min(x, endX) > Math.max(ax, bx) + bounds ||
-            Math.max(y, endY) < Math.min(ay, by) - bounds || Math.min(y, endY) > Math.max(ay, by) + bounds) continue;
-
-        // In the wall frame the particle travels opposite the pointer displacement.
-        const signedDistance = this.cross2(ux, uy, x - ax, y - ay);
-        if (signedDistance * approach > 0) {
-          const side = Math.sign(signedDistance);
-          const clearance = wallRadius + 0.9 * this.supportRadiusAlong(i, -uy * side, ux * side);
-          const time = Math.max(0, (Math.abs(signedDistance) - clearance) / Math.abs(approach));
-          const offset = ux * (x - ax) + uy * (y - ay) - time * along;
-          if (offset >= 0 && offset <= length) fraction = Math.min(fraction, time);
+    let minHalfWidth = Infinity;
+    const radii = new Float32Array(this.n);
+    let maxRadius = 0;
+    for (let i = 0; i < this.n; i++) {
+      minHalfWidth = Math.min(minHalfWidth, this.a[i], this.b[i]);
+      radii[i] = this.shape[i] === PARTICLE_SHAPE_SUPERELLIPSE ? Math.hypot(this.a[i], this.b[i]) : this.particleBroadRadius(i);
+      maxRadius = Math.max(maxRadius, radii[i]);
+    }
+    // Short increments let contact propagate through the pile while the wall tracks the pointer.
+    const slices = Math.min(32, Math.ceil(travel / Math.max(0.75, 0.4 * minHalfWidth)));
+    const affected = new Set<number>();
+    for (let slice = 0; slice < slices; slice++) {
+      affected.clear();
+      this.transformWallGroup(group, (x, y) => [x + dx / slices, y + dy / slices], affected);
+      for (let i = 0; i < this.n; i++) {
+        for (const wallIndex of wallIndices) {
+          if (this.relaxDraggedWallContact(i, wallIndex, dx, dy)) affected.add(i);
         }
-        const radius = this.dragWallClearance(i);
-        fraction = Math.min(
-          fraction,
-          this.dragCircleLimit(x - ax, y - ay, dx, dy, distanceSquared, radius),
-          this.dragCircleLimit(x - bx, y - by, dx, dy, distanceSquared, radius),
-        );
       }
+      if (affected.size > 0) this.relaxDraggedPile(affected, radii, maxRadius);
     }
-    for (let wall = 0; wall < this.nCircleWalls && fraction > 0; wall++) {
-      if (this.circleGroup[wall] !== group || this.circleGhost[wall] !== 0) continue;
-      const radius = this.circleR[wall];
-      for (let i = 0; i < this.n && fraction > 0; i++) {
-        const x = this.x[i] - this.circleX[wall];
-        const y = this.y[i] - this.circleY[wall];
-        const clearance = this.dragWallClearance(i);
-        const inside = x * x + y * y < radius * radius;
-        const limit = inside ? Math.max(0, radius - clearance) : radius + clearance;
-        fraction = Math.min(fraction, this.dragCircleLimit(x, y, dx, dy, distanceSquared, limit, inside));
-      }
-    }
-    this.moveWallGroup(group, dx * fraction, dy * fraction);
-    return fraction;
+    this.finishWallMotion();
   }
 
-  private dragWallClearance(i: number) {
-    const halfWidth = this.isSphere(i) ? this.particleRadius(i) : Math.min(this.a[i], this.b[i]);
-    const apothem = this.shape[i] === PARTICLE_SHAPE_POLYGON ? Math.cos(Math.PI / this.polygonEdges(i)) : 1;
-    // Keep a solid core while allowing the soft contact solver to compress the pile.
-    return Math.max(0, this.p.wallRadius) + 0.75 * halfWidth * apothem;
+  private relaxDraggedPile(affected: Set<number>, radii: Float32Array, maxRadius: number) {
+    const visited = new Set<number>();
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false;
+      visited.clear();
+      rebuild(this.grid, this.x, this.y, this.n);
+      for (const i of [...affected]) {
+        visited.add(i);
+        const range = Math.ceil((radii[i] + maxRadius) / this.grid.cell);
+        forEachNeighborOf(this.grid, this.x[i], this.y[i], range, (j) => {
+          if (visited.has(j)) return;
+          const dx = this.x[j] - this.x[i];
+          const dy = this.y[j] - this.y[i];
+          const bound = radii[i] + radii[j];
+          if (dx * dx + dy * dy >= bound * bound) return;
+          const contact = this.solvePairContactByAlgorithm(i, j, undefined);
+          if (!contact) return;
+          const radius = Math.min(this.a[i], this.b[i], this.a[j], this.b[j]);
+          const correction = Math.min(contact.overlap - 0.12 * radius, 0.5 * radius);
+          if (correction <= 0) return;
+          const share = this.m[j] / Math.max(1e-6, this.m[i] + this.m[j]);
+          const ix = correction * share * contact.nx;
+          const iy = correction * share * contact.ny;
+          const jx = correction * (1 - share) * contact.nx;
+          const jy = correction * (1 - share) * contact.ny;
+          const movedI = this.shiftDraggedParticle(i, -ix, -iy);
+          const movedJ = this.shiftDraggedParticle(j, jx, jy);
+          if (movedI) affected.add(i);
+          if (movedJ) affected.add(j);
+          moved = moved || movedI || movedJ;
+        });
+      }
+      for (const i of affected) {
+        for (let wall = 0; wall < this.nWalls; wall++) {
+          if (this.wallGhost[wall] === 0) moved = this.relaxDraggedWallContact(i, wall) || moved;
+        }
+        for (let wall = 0; wall < this.nCircleWalls; wall++) {
+          if (this.circleGhost[wall] === 0) moved = this.relaxDraggedWallContact(i, this.circleWallContactIndex(wall)) || moved;
+        }
+      }
+      if (!moved) break;
+    }
   }
 
-  private dragCircleLimit(x: number, y: number, dx: number, dy: number, distanceSquared: number, radius: number, inside = false) {
-    const startSquared = x * x + y * y;
-    const approach = x * dx + y * dy;
-    if (!inside && approach <= 0) return 1;
-    // If already overlapping, allow motion that creates space without deepening the overlap.
-    const gap = inside ? Math.min(0, startSquared - radius * radius) : Math.max(0, startSquared - radius * radius);
-    const discriminant = approach * approach - distanceSquared * gap;
-    if (discriminant <= 0) return inside ? 0 : 1;
-    if (inside) return (approach + Math.sqrt(discriminant)) / distanceSquared;
-    return gap / (approach + Math.sqrt(discriminant));
+  private relaxDraggedWallContact(i: number, wallIndex: number, motionX = 0, motionY = 0) {
+    const contact = wallIndex >= 0 ? this.solveWallContact(i, wallIndex) : this.solveCircleWallContact(i, -wallIndex - 1);
+    if (!contact) return false;
+    if ((motionX !== 0 || motionY !== 0) && contact.nx * motionX + contact.ny * motionY <= 0) return false;
+    const correction = contact.overlap - 0.12 * Math.min(this.a[i], this.b[i]);
+    if (correction <= 0) return false;
+    return this.shiftDraggedParticle(i, correction * contact.nx, correction * contact.ny);
+  }
+
+  private shiftDraggedParticle(i: number, dx: number, dy: number, movingGroup?: number) {
+    const x = this.x[i];
+    const y = this.y[i];
+    this.x[i] = Math.max(Math.min(x, 0.05), Math.min(Math.max(x, this.width - 0.05), x + dx));
+    this.y[i] = Math.max(Math.min(y, 0.05), Math.min(Math.max(y, this.height - 0.05), y + dy));
+    const hit = this.findSweptWallHit(i, x, y, movingGroup);
+    if (hit) {
+      // Stop just before crossing a solid wall, even if there is no room for full clearance.
+      const fraction = Math.max(0, hit.t - 0.05 / Math.hypot(this.x[i] - x, this.y[i] - y));
+      this.x[i] = x + fraction * (this.x[i] - x);
+      this.y[i] = y + fraction * (this.y[i] - y);
+    }
+    return this.x[i] !== x || this.y[i] !== y;
   }
 
   rotateWallGroup(group: number, angle: number, cx: number, cy: number) {
@@ -729,7 +758,7 @@ export class DEMSim {
     return true;
   }
 
-  private transformWallGroup(group: number, transform: (x: number, y: number) => [number, number]) {
+  private transformWallGroup(group: number, transform: (x: number, y: number) => [number, number], draggedParticles?: Set<number>) {
     const segments: Array<{ from: SegmentPose; to: SegmentPose }> = [];
     const circles: Array<{ cx: number; cy: number; dx: number; dy: number; radius: number }> = [];
     let found = false;
@@ -751,7 +780,7 @@ export class DEMSim {
       if (this.circleGhost[i] === 0 && (dx !== 0 || dy !== 0)) circles.push({ cx, cy, dx, dy, radius: this.circleR[i] });
       found = true;
     }
-    this.resolveWallMotion(group, segments, circles);
+    this.resolveWallMotion(group, segments, circles, draggedParticles);
     return found;
   }
 
@@ -777,6 +806,7 @@ export class DEMSim {
     group: number,
     segments: Array<{ from: SegmentPose; to: SegmentPose }>,
     circles: Array<{ cx: number; cy: number; dx: number; dy: number; radius: number }>,
+    draggedParticles?: Set<number>,
   ) {
     if (segments.length === 0 && circles.length === 0) return;
     for (let i = 0; i < this.n; i++) {
@@ -794,6 +824,15 @@ export class DEMSim {
       }
       if (!first) continue;
       this.applySweptWallHit(i, first);
+      if (draggedParticles) {
+        const dx = this.x[i] - x;
+        const dy = this.y[i] - y;
+        this.x[i] = x;
+        this.y[i] = y;
+        this.shiftDraggedParticle(i, dx, dy, group);
+        draggedParticles.add(i);
+        continue;
+      }
       const blocker = this.findSweptWallHit(i, x, y, group);
       if (blocker) this.applySweptWallHit(i, blocker);
     }

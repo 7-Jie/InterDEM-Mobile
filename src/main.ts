@@ -1430,33 +1430,31 @@ function getGeometryWorldPoints(geometry: GeometryGroup) {
 }
 
 function moveWallGroup(group: number, dx: number, dy: number, dragged = false) {
-  let fraction = 1;
-  if (dragged) fraction = sim.dragWallGroup(group, dx, dy);
+  if (dragged) sim.dragWallGroup(group, dx, dy);
   else sim.moveWallGroup(group, dx, dy);
 
   const geometry = geometryGroups.get(group);
   if (geometry) {
-    geometry.cx += dx * fraction;
-    geometry.cy += dy * fraction;
+    geometry.cx += dx;
+    geometry.cy += dy;
   }
-  return fraction;
 }
 
 function dragWall(group: number, dx: number, dy: number) {
   if (!wallDrag || wallDrag.group !== group) return;
   wallDrag.dx += dx;
   wallDrag.dy += dy;
-  if (paused && !steppingSimulation) advanceWallDrag();
+  if (!steppingSimulation) advanceWallDrag();
 }
 
 function advanceWallDrag() {
   if (!wallDrag) return;
   const { group, dx, dy, released } = wallDrag;
   if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
-    const fraction = moveWallGroup(group, dx, dy, true);
-    wallDrag.dx *= 1 - fraction;
-    wallDrag.dy *= 1 - fraction;
-    if (fraction > 0) markForceChainDiagnosticsDirty();
+    wallDrag.dx = 0;
+    wallDrag.dy = 0;
+    moveWallGroup(group, dx, dy, true);
+    markForceChainDiagnosticsDirty();
   }
   if (released) wallDrag = null;
 }
@@ -2089,7 +2087,7 @@ async function stepSimulation(resetAccumulator = true) {
     if (resetAccumulator) accumulator = 0;
   } finally {
     steppingSimulation = false;
-    if (paused || wallDrag?.released) advanceWallDrag();
+    advanceWallDrag();
   }
 }
 
