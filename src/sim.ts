@@ -99,6 +99,13 @@ interface SweptWallHit {
 
 type SegmentPose = [ax: number, ay: number, bx: number, by: number];
 
+interface WallDisplayAnchor {
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+}
+
 export interface ContactNetworkEdge {
   id: string;
   ia: number;
@@ -115,6 +122,7 @@ export interface ContactNetworkEdge {
   normalForce: number;
   tangentialForce: number;
   kind: 'particle' | 'wall';
+  wallAnchor?: WallDisplayAnchor;
 }
 
 const WALL_KEY_STRIDE = 1 << 20;
@@ -1128,6 +1136,9 @@ export class DEMSim {
               normalForce: Math.abs(Fn),
               tangentialForce: Math.abs(tangential.force),
               kind: 'wall',
+              wallAnchor: contacts.length === 1 && contact.feature === 0
+                ? this.wallDisplayAnchor(i, wallIndex, contact)
+                : undefined,
             },
           );
         }
@@ -1243,6 +1254,7 @@ export class DEMSim {
               normalForce: Math.abs(Fn),
               tangentialForce: Math.abs(tangential.force),
               kind: 'wall',
+              wallAnchor: this.boundaryDisplayAnchor(i, segment, normal),
             },
           );
         }
@@ -1312,6 +1324,34 @@ export class DEMSim {
   private recordContactNetworkEdge(contactNetworkByKey: Map<string, ContactNetworkEdge>, key: string, edge: ContactNetworkEdge) {
     const existing = contactNetworkByKey.get(key);
     if (!existing || edge.force >= existing.force) contactNetworkByKey.set(key, edge);
+  }
+
+  private wallDisplayAnchor(i: number, index: number, contact: WallContact): WallDisplayAnchor | undefined {
+    // Keep the display tied to the particle's position. The solver's surface
+    // sample can move along the wall as the particle rotates or compresses.
+    if (index < 0) {
+      const circle = -index - 1;
+      const cx = this.circleX[circle];
+      const cy = this.circleY[circle];
+      if (Math.hypot(this.x[i] - cx, this.y[i] - cy) <= 1e-9) return undefined;
+      const point = this.closestPointOnCircle(this.x[i], this.y[i], cx, cy, this.circleR[circle]);
+      const side = point.signedDistance < 0 ? -1 : 1;
+      return { x: point.x, y: point.y, nx: side * point.ux, ny: side * point.uy };
+    }
+    const [ax, ay, bx, by] = this.wallPose(index);
+    const point = this.closestPointOnSegment(this.x[i], this.y[i], ax, ay, bx, by);
+    if (point.t <= 1e-6 || point.t >= 1 - 1e-6) return undefined;
+    const length = Math.hypot(bx - ax, by - ay);
+    if (length <= 1e-9) return undefined;
+    const nx = (ay - by) / length;
+    const ny = (bx - ax) / length;
+    const side = nx * contact.nx + ny * contact.ny < 0 ? -1 : 1;
+    return { x: point.x, y: point.y, nx: side * nx, ny: side * ny };
+  }
+
+  private boundaryDisplayAnchor(i: number, [ax, ay, bx, by]: SegmentPose, [nx, ny]: [number, number]): WallDisplayAnchor {
+    const { x, y } = this.closestPointOnSegment(this.x[i], this.y[i], ax, ay, bx, by);
+    return { x, y, nx, ny };
   }
 
   private polygonVertexDepinningTorque(i: number, wallFx: number, wallFy: number, existingTorque: number) {

@@ -52,13 +52,67 @@ const params = {
   const sim = new DEMSim(1, 500, 500, { ...params, particleShape: 'ellipse' });
   sim.addWallWithGroup(50, 250, 250, 50, 1);
   sim.add(160, 160, 24, 8);
+  const wallTangents = [];
   for (const angle of [0.3, 0.6, 0.9, 1.2]) {
     sim.setParticleOrientation(0, angle);
     const [contact] = sim.sampleContactNetwork();
     assert.equal(contact.kind, 'wall');
-    assertLineDirection(forceChainLine(contact, 1), Math.SQRT1_2, Math.SQRT1_2);
+    const line = forceChainLine(contact, 1);
+    assertLineDirection(line, Math.SQRT1_2, Math.SQRT1_2);
+    wallTangents.push(((line.ax + line.bx) - (line.ay + line.by)) * 0.5);
     assert.deepEqual(sim.sampleContactNetwork(), [contact], 'sampling the same pose should reproduce the contact');
+  }
+  assert.ok(Math.max(...wallTangents) - Math.min(...wallTangents) < 1e-8,
+    `rotating an ellipse in place shifted its marker along the wall: ${wallTangents}`);
+  sim.x[0] += 6;
+  sim.y[0] -= 6;
+  const moved = forceChainLine(sim.sampleContactNetwork()[0], 1);
+  assert.ok(Math.abs((moved.ax + moved.bx - moved.ay - moved.by) * 0.5 - wallTangents[0] - 12) < 1e-8,
+    'the marker should still move with the particle along the wall');
+}
+
+{
+  const sim = new DEMSim(12, 500, 500, { ...params, particleShape: 'ellipse' });
+  sim.addWallWithGroup(40, 320, 320, 40, 1);
+  sim.addWallWithGroup(100, 380, 380, 100, 2);
+  for (let i = 0; i < 12; i++) {
+    const x = 145 + 22 * (i % 6);
+    sim.add(x, (i < 6 ? 378 : 410) - x, 17, 12);
+    sim.setParticleOrientation(i, 0.17 * i);
+  }
+  sim.dragWallGroup(2, -38, -38);
+  const contacts = sim.sampleContactNetwork().filter((contact) => contact.kind === 'wall');
+  assert.ok(contacts.length >= 6, 'the compressed pile should have active wall contacts');
+  for (const contact of contacts) {
+    assert.ok(contact.wallAnchor, 'contacts away from the wall ends should use a wall anchor');
+    const plane = contact.wallAnchor.x + contact.wallAnchor.y;
+    assert.ok(Math.min(Math.abs(plane - 360), Math.abs(plane - 404)) < 1e-3,
+      'the marker should lie on the current wall, including after a drag');
+    const line = forceChainLine(contact, 1);
+    assertLineDirection(line, Math.SQRT1_2, Math.SQRT1_2);
+    const tangent = (line.ax + line.bx - line.ay - line.by) * 0.5;
+    assert.ok(Math.abs(tangent - (sim.x[contact.ia] - sim.y[contact.ia])) < 1e-8,
+      'compression must not offset a marker along the wall');
   }
 }
 
-console.log('Contact axes stay stable across length limits, and the overlay samples current contacts.');
+{
+  const sim = new DEMSim(1, 500, 500, { ...params });
+  sim.addWallWithGroup(100, 100, 300, 100, 1);
+  sim.add(96, 100, 6, 6);
+  const [tip] = sim.sampleContactNetwork();
+  assert.equal(tip.wallAnchor, undefined, 'an endpoint contact should retain its radial direction');
+  assertLineDirection(forceChainLine(tip, 1), 1, 0);
+}
+
+{
+  const sim = new DEMSim(1, 500, 500, { ...params, particleShape: 'ellipse' });
+  sim.addCircleWallWithGroup(200, 200, 50, 1);
+  sim.add(255, 200, 12, 7);
+  sim.setParticleOrientation(0, 0.6);
+  const [contact] = sim.sampleContactNetwork();
+  assert.deepEqual(contact.wallAnchor, { x: 250, y: 200, nx: 1, ny: 0 });
+  assertLineDirection(forceChainLine(contact, 1), 1, 0);
+}
+
+console.log('Contact markers stay aligned and anchored while particles rotate, slide, and compress.');

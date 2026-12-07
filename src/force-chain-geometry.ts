@@ -1,10 +1,11 @@
 import type { ContactNetworkEdge } from './sim';
 
-type ContactLine = Pick<ContactNetworkEdge, 'kind' | 'ax' | 'ay' | 'bx' | 'by' | 'cx' | 'cy' | 'nx' | 'ny'>;
+type ContactLine = Pick<ContactNetworkEdge, 'kind' | 'ax' | 'ay' | 'bx' | 'by' | 'cx' | 'cy' | 'nx' | 'ny' | 'wallAnchor'>;
 
 export function forceChainLine(edge: ContactLine, dpr: number, visualScale = 1) {
-  const dx = edge.bx - edge.ax;
-  const dy = edge.by - edge.ay;
+  const wallAnchor = edge.kind === 'wall' ? edge.wallAnchor : undefined;
+  const dx = (wallAnchor?.x ?? edge.bx) - edge.ax;
+  const dy = (wallAnchor?.y ?? edge.by) - edge.ay;
   const distance = Math.hypot(dx, dy);
   const minLength = 20 * dpr * visualScale;
   const maxLength = visualScale < 1 ? 84 * dpr * visualScale : Infinity;
@@ -15,10 +16,10 @@ export function forceChainLine(edge: ContactLine, dpr: number, visualScale = 1) 
   const hasCenterAxis = edge.kind === 'particle' && Number.isFinite(distance) && distance > 1e-6;
   if (hasCenterAxis && length === distance) return { ax: edge.ax, ay: edge.ay, bx: edge.bx, by: edge.by };
 
-  const cx = hasCenterAxis ? (edge.ax + edge.bx) * 0.5 : edge.cx;
-  const cy = hasCenterAxis ? (edge.ay + edge.by) * 0.5 : edge.cy;
-  const ux = hasCenterAxis ? dx : edge.nx;
-  const uy = hasCenterAxis ? dy : edge.ny;
+  const cx = hasCenterAxis ? (edge.ax + edge.bx) * 0.5 : (wallAnchor?.x ?? edge.cx);
+  const cy = hasCenterAxis ? (edge.ay + edge.by) * 0.5 : (wallAnchor?.y ?? edge.cy);
+  const ux = hasCenterAxis ? dx : (wallAnchor?.nx ?? edge.nx);
+  const uy = hasCenterAxis ? dy : (wallAnchor?.ny ?? edge.ny);
   const axisLength = Math.hypot(ux, uy);
   if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(axisLength) || axisLength <= 1e-6) return null;
   const scale = 0.5 * length / axisLength;
