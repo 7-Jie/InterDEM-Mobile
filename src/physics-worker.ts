@@ -1,5 +1,6 @@
 import { makeGrid, rebuild, forEachNeighborPair } from './grid';
-import { PARTICLE_SHAPE_KAN, PARTICLE_SHAPE_POLYGON, PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, type Params } from './sim';
+import { PARTICLE_SHAPE_ELLIPSE, PARTICLE_SHAPE_KAN, PARTICLE_SHAPE_POLYGON, PARTICLE_SHAPE_SPHERE, PARTICLE_SHAPE_SUPERELLIPSE, type Params } from './sim';
+import { ellipsesAreSeparated } from './ellipse-overlap';
 import {
   contactStiffnessFor,
   dampingC,
@@ -1471,6 +1472,17 @@ function solvePairContactEllipse(
   let ny = y[j] - y[i];
   const nr = Math.hypot(nx, ny);
   if (nr <= 1e-12) return null;
+  const sphereI = shape[i] === PARTICLE_SHAPE_SPHERE;
+  const sphereJ = shape[j] === PARTICLE_SHAPE_SPHERE;
+  if ((sphereI || shape[i] === PARTICLE_SHAPE_ELLIPSE) &&
+      (sphereJ || shape[j] === PARTICLE_SHAPE_ELLIPSE)) {
+    const radiusI = sphereI ? particleRadius(i, a, b) : 0;
+    const radiusJ = sphereJ ? particleRadius(j, a, b) : 0;
+    if (ellipsesAreSeparated(nx, ny,
+      sphereI ? radiusI : a[i], sphereI ? radiusI : b[i], orientationCos(i, th), orientationSin(i, th),
+      sphereJ ? radiusJ : a[j], sphereJ ? radiusJ : b[j], orientationCos(j, th), orientationSin(j, th),
+    )) return null;
+  }
   nx /= nr;
   ny /= nr;
 

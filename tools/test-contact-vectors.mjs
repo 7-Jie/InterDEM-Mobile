@@ -6,7 +6,7 @@ async function loadModule(entry) {
   return import(`data:text/javascript;base64,${Buffer.from(result.output[0].code).toString('base64')}`);
 }
 
-const { forceChainLine } = await loadModule('src/force-chain-geometry.ts');
+const { forceChainLine, updateForceChainDisplayEdges } = await loadModule('src/force-chain-geometry.ts');
 const { DEMSim } = await loadModule('src/sim.ts');
 
 function assertLineDirection(line, nx, ny) {
@@ -25,7 +25,12 @@ for (const bx of [19.99, 20, 20.01]) {
   const pair = forceChainLine({ ...edge, bx, kind: 'particle' }, 1);
   assertLineDirection(pair, 1, 0);
   assert.equal(pair.ay, 0, 'the particle link should stay on the axis between the centers');
+  assert.equal(pair.ax, edge.ax, 'a short particle link should start at its particle center');
+  assert.equal(pair.bx, bx, 'a short particle link should end at its neighbor center');
 }
+
+assert.equal(forceChainLine({ ...edge, bx: 0.2, kind: 'particle' }, 1), null,
+  'subpixel center distances should not become visible internal marks');
 
 const params = {
   particleShape: 'sphere', contactModel: 'linear', contactAlgorithm: 'symbolic-gradient',
@@ -35,6 +40,43 @@ const params = {
   dt: 0.1, substeps: 1, cell: 36, rollingDrag: 0, maxSpeed: 5000,
   wallRadius: 2, useOrientationCache: true,
 };
+
+{
+  const angle = Math.PI / 4;
+  let response;
+  const worker = { postMessage(result) { response = result; } };
+  globalThis.self = worker;
+  try {
+    await loadModule('src/physics-worker.ts');
+    for (const contactAlgorithm of ['auto', 'symbolic-gradient']) {
+      const sim = new DEMSim(2, 500, 500, { ...params, particleShape: 'ellipse', contactAlgorithm });
+      for (let i = 0; i < 2; i++) {
+        sim.add(100, 100, 24, 8);
+        sim.setParticleOrientation(i, angle);
+      }
+      let requestId = 0;
+      const moveAndSample = (u, v, expected) => {
+        sim.x[1] = 100 + (u - v) * Math.SQRT1_2;
+        sim.y[1] = 100 + (u + v) * Math.SQRT1_2;
+        const edges = sim.sampleContactNetwork();
+        assert.equal(edges.length, expected, `unexpected CPU contacts at (${u}, ${v})`);
+        worker.onmessage({ data: { ...sim, type: 'compute', params: sim.p, requestId: ++requestId, workerIndex: 0, workerCount: 1 } });
+        assert.equal(response.contactCount, expected, `unexpected worker contacts at (${u}, ${v})`);
+        return edges;
+      };
+      // Identical parallel ellipses stop overlapping when (u/48)² + (v/16)² exceeds one.
+      const loaded = moveAndSample(20, 12, 1);
+      const previous = updateForceChainDisplayEdges(new Map(), loaded);
+      const moved = updateForceChainDisplayEdges(previous, moveAndSample(21, 12, 1));
+      assert.equal([...moved.values()][0].bx, sim.x[1], 'existing links must track current centers');
+      const separated = moveAndSample(20, 18, 0);
+      assert.equal(updateForceChainDisplayEdges(moved, separated).size, 0, 'ended contacts must disappear immediately');
+      moveAndSample(47, 6, 0);
+    }
+  } finally {
+    delete globalThis.self;
+  }
+}
 
 {
   const sim = new DEMSim(1, 500, 500, { ...params });
@@ -115,4 +157,4 @@ const params = {
   assertLineDirection(forceChainLine(contact, 1), 1, 0);
 }
 
-console.log('Contact markers stay aligned and anchored while particles rotate, slide, and compress.');
+console.log('Live contact markers, ellipse separation on CPU and workers, and wall alignment checks passed.');

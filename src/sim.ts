@@ -1,4 +1,5 @@
 import { Grid, makeGrid, rebuild, forEachNeighborOf, forEachNeighborPair } from './grid';
+import { ellipsesAreSeparated } from './ellipse-overlap';
 import {
   contactStiffnessFor,
   dampingC,
@@ -2208,6 +2209,17 @@ export class DEMSim {
     let ny = this.y[j] - this.y[i];
     const nr = Math.hypot(nx, ny);
     if (nr <= 1e-12) return null;
+    const sphereI = this.isSphere(i);
+    const sphereJ = this.isSphere(j);
+    if ((sphereI || this.shape[i] === PARTICLE_SHAPE_ELLIPSE) &&
+        (sphereJ || this.shape[j] === PARTICLE_SHAPE_ELLIPSE)) {
+      const radiusI = sphereI ? this.particleRadius(i) : 0;
+      const radiusJ = sphereJ ? this.particleRadius(j) : 0;
+      if (ellipsesAreSeparated(nx, ny,
+        sphereI ? radiusI : this.a[i], sphereI ? radiusI : this.b[i], this.orientationCos(i), this.orientationSin(i),
+        sphereJ ? radiusJ : this.a[j], sphereJ ? radiusJ : this.b[j], this.orientationCos(j), this.orientationSin(j),
+      )) return null;
+    }
     nx /= nr;
     ny /= nr;
 

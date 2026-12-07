@@ -1,7 +1,7 @@
 import { Renderer } from './renderer';
 import { CFDVOFSim, dragCoefficient, type CFDDragLaw, type HydraulicBoundaryCondition, type GeometryHydraulicBoundary } from './cfd';
 import { ResolvedLBM2DSim } from './resolved-cfd';
-import { forceChainLine } from './force-chain-geometry';
+import { forceChainLine, updateForceChainDisplayEdges } from './force-chain-geometry';
 import {
   DEMSim,
   Params,
@@ -475,7 +475,7 @@ const deviceGravity = createDeviceGravityController();
 const postHistory: Array<{ time: number; variables: Record<PostVariable, number[]> }> = [];
 let presetScenario: PresetScenario | null = null;
 let cfdStepCounter = 0;
-const forceChainDisplayEdges = new Map<string, { edge: ContactNetworkEdge; lastSeen: number }>();
+let forceChainDisplayEdges = new Map<string, ContactNetworkEdge>();
 let forceChainDisplayWallRevision = -1;
 let forceChainDisplayStateRevision = -1;
 let forceChainDiagnosticEdges: ContactNetworkEdge[] = [];
@@ -1764,7 +1764,6 @@ function drawForceChains(dpr: number) {
   const opacity = Math.max(0.05, Math.min(1, uiState.forceChainOpacity));
 
   octx.save();
-  octx.lineCap = 'round';
   octx.lineJoin = 'round';
   for (const edge of displayEdges) {
     if (edge.kind === 'wall' && !uiState.forceChainWallContacts) continue;
@@ -1777,7 +1776,8 @@ function drawForceChains(dpr: number) {
     if (!line) continue;
     octx.globalAlpha = opacity;
     octx.strokeStyle = forceChainColor(t, uiState.forceChainColorMap);
-    octx.lineWidth = width;
+    octx.lineCap = edge.kind === 'particle' ? 'butt' : 'round';
+    octx.lineWidth = edge.kind === 'particle' ? Math.min(width, Math.hypot(line.bx - line.ax, line.by - line.ay)) : width;
     octx.beginPath();
     octx.moveTo(line.ax, line.ay);
     octx.lineTo(line.bx, line.by);
@@ -1789,39 +1789,13 @@ function drawForceChains(dpr: number) {
 }
 
 function forceChainDisplayContactEdges() {
-  const now = performance.now();
   if (forceChainDisplayWallRevision !== sim.wallRevision || forceChainDisplayStateRevision !== sim.stateRevision) {
     forceChainDisplayEdges.clear();
     forceChainDisplayWallRevision = sim.wallRevision;
     forceChainDisplayStateRevision = sim.stateRevision;
   }
-  for (const edge of forceChainSourceEdges()) {
-    const existing = forceChainDisplayEdges.get(edge.id);
-    if (!existing) {
-      forceChainDisplayEdges.set(edge.id, { edge: { ...edge }, lastSeen: now });
-      continue;
-    }
-    const alpha = 0.45;
-    const positionAlpha = forceChainPositionBlend(existing.edge, edge);
-    existing.edge = {
-      ...edge,
-      ax: blendValue(existing.edge.ax, edge.ax, positionAlpha),
-      ay: blendValue(existing.edge.ay, edge.ay, positionAlpha),
-      bx: blendValue(existing.edge.bx, edge.bx, positionAlpha),
-      by: blendValue(existing.edge.by, edge.by, positionAlpha),
-      cx: blendValue(existing.edge.cx, edge.cx, positionAlpha),
-      cy: blendValue(existing.edge.cy, edge.cy, positionAlpha),
-      force: existing.edge.force * (1 - alpha) + edge.force * alpha,
-      normalForce: existing.edge.normalForce * (1 - alpha) + edge.normalForce * alpha,
-      tangentialForce: existing.edge.tangentialForce * (1 - alpha) + edge.tangentialForce * alpha,
-    };
-    existing.lastSeen = now;
-  }
-  const holdMs = 180;
-  for (const [id, entry] of forceChainDisplayEdges) {
-    if (now - entry.lastSeen > holdMs) forceChainDisplayEdges.delete(id);
-  }
-  return Array.from(forceChainDisplayEdges.values(), (entry) => entry.edge);
+  forceChainDisplayEdges = updateForceChainDisplayEdges(forceChainDisplayEdges, forceChainSourceEdges());
+  return Array.from(forceChainDisplayEdges.values());
 }
 
 function forceChainSourceEdges() {
@@ -1849,23 +1823,6 @@ function updateForceChainDiagnostics() {
   forceChainDiagnosticEdges = contactNetworkProbe.sampleContactNetwork();
   forceChainDiagnosticValid = true;
   forceChainDiagnosticsDirty = false;
-}
-
-function forceChainPositionBlend(previous: ContactNetworkEdge, next: ContactNetworkEdge) {
-  if (next.kind !== 'wall' || previous.kind !== 'wall') return 0.45;
-  const normalDot = previous.nx * next.nx + previous.ny * next.ny;
-  if (normalDot < 0.92) return 0.45;
-  const shift = Math.hypot(next.cx - previous.cx, next.cy - previous.cy);
-  if (!Number.isFinite(shift)) return 0.45;
-  if (shift > 24) return 0.45;
-  if (shift > 8) return 0.24;
-  return 0.08;
-}
-
-function blendValue(previous: number, next: number, alpha: number) {
-  if (!Number.isFinite(previous)) return next;
-  if (!Number.isFinite(next)) return previous;
-  return previous * (1 - alpha) + next * alpha;
 }
 
 function drawForceChainStatus(dpr: number, text: string) {
